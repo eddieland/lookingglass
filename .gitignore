@@ -1,0 +1,17 @@
+# Local config and secrets
+lookingglass.conf
+*.env
+.env
+
+# Tools and dependencies
+.bin/
+node_modules/
+.cache/
+
+# Build output, runtime state and content
+.run/
+out/
+public/
+content/
+*.sock
+*.log

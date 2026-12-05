@@ -1,0 +1,30 @@
+# lookingglass config. Copy to lookingglass.conf (gitignored) and edit. Plain KEY=value lines, read by POSIX sh.
+# Secrets never go in the repo: if a future auth backend needs one (auth/github-oauth.md), it lives in lookingglass.conf
+# or an env file next to it, both gitignored.
+
+# Required. Comma-separated Tailscale logins allowed in, exactly as the Tailscale admin console shows them.
+ALLOWED_LOGINS=
+
+# The Obsidian vault /notes is built from. Read at runtime; never committed.
+VAULT_PATH=~/vault
+
+# Vault paths never built into /notes (space-separated, relative to VAULT_PATH).
+EXCLUDE="digests/ .obsidian/ .trash/ templates/"
+
+# Unix socket Caddy listens on (mode 0600). Preferred transport for tailscale serve.
+SOCKET_PATH=~/.local/state/lookingglass/caddy.sock
+
+# Fallback listener on 127.0.0.1, used only when tailscale serve cannot proxy to the socket.
+PORT=8484
+
+# Seconds between rebuild checks. Notes rebuild only when the vault changed.
+NOTES_INTERVAL=900
+STATUS_INTERVAL=60
+
+# Title on the landing page.
+SITE_TITLE=lookingglass
+
+# Optional status collectors (space-separated): vault-git, status-file.
+OPTIONAL_COLLECTORS=
+# For status-file: a STATUS.md-style file to summarise (counts and timestamps only).
+STATUS_FILE=

@@ -1,0 +1,118 @@
+# lookingglass v1 spec
+
+Eddie's personal "agentbox portal": a tailnet-only web front door for a small always-on Mac (and any box it moves to).
+Version 1 has two features: a notes viewer for the Obsidian vault at `/notes`, and a read-only status page at
+`/status`. It must be portable: an agent on any Mac or Linux box clones it, runs one command, and has the daemon
+running. The repo is private and personal, so documentation stays lean; install and test quality stay high.
+
+## Stack (decided)
+
+- **Caddy** (single Go binary) is the portal core. It serves a landing page, mounts features by path, and enforces
+  auth. A pinned release is installed into the repo-local `./.bin/` (or `~/.local/bin`), verifying the published
+  checksum. No sudo and no Homebrew requirement.
+- **Quartz v4** (<https://github.com/jackyzha0/quartz>), pinned to a release tag or commit, builds the vault into
+  static files for `/notes`. Node LTS pinned via `.nvmrc`, with a user-level Node (fnm or nvm) installed if needed.
+- **Status page**: static HTML plus a `status.json` regenerated on an interval by small collector scripts. No
+  application server.
+- Plain POSIX shell for glue. No Docker requirement.
+
+## Architecture
+
+- Caddy listens on a unix socket (mode 0600), or on `127.0.0.1:PORT` as a fallback. It never listens on `0.0.0.0`.
+- `tailscale serve --bg` exposes it on the tailnet over HTTPS. Prefer the `unix:` proxy target; if the installed
+  Tailscale CLI doesn't support it, fall back to `127.0.0.1:PORT`. Never use `tailscale funnel`, and `doctor` fails
+  loudly if Funnel is enabled for this port.
+- Routes: `/` is the landing page (cards linking to each feature), `/notes/*` is the Quartz build, `/status` plus
+  `/status.json` is the status page.
+- Each feature lives in `features/<name>/` with a small manifest (name, route, build command, interval). Adding a
+  feature means adding a directory; the core is not edited. A failing feature build must not take down the portal or
+  the other features: keep the last good build and show the failure on the status page.
+
+## Auth (swappable middleware)
+
+- v1: Tailscale identity headers. `tailscale serve` injects `Tailscale-User-Login`. Caddy rejects with 403 any request
+  whose header does not exactly equal one of `ALLOWED_LOGINS` (comma-separated, in config). A missing header is also
+  a 403.
+- The header can be forged by local processes that reach the backend directly, so the unix socket (0600) is the
+  preferred transport, and the README states this trust model in a short paragraph.
+- Auth lives in one Caddy snippet (`auth/tailscale.caddy`) that the Caddyfile imports. Also ship
+  `auth/github-oauth.md`: a documented upgrade path using oauth2-proxy with a GitHub OAuth App (callback
+  `https://<host>.<tailnet>.ts.net/oauth2/callback`, restricted to a named user). Document it only; don't build it.
+  Client ID and secret belong in the gitignored conf or an env file, never in the repo.
+- All routes are read-only. No endpoint may mutate state or trigger actions in v1 (rule in AGENTS.md, plus: any future
+  action endpoint requires an explicit design note and auth review first).
+
+## Config
+
+- Committed `lookingglass.conf.example`; the real `lookingglass.conf` is gitignored.
+- Keys: `ALLOWED_LOGINS` (required, no default), `VAULT_PATH` (default `~/vault`), `EXCLUDE` (default `digests/`,
+  `.obsidian/`, `.trash/`, `templates/`), `SOCKET_PATH`, `PORT` (fallback, default 8484), `NOTES_INTERVAL` (default
+  900), `STATUS_INTERVAL` (default 60), `SITE_TITLE`.
+- Vault content is never committed. It is read from `VAULT_PATH` at runtime.
+
+## Status page
+
+- Collectors are executable scripts in `features/status/collectors/`, each printing a JSON object. The aggregator
+  merges them into `status.json` with a per-collector timeout, so one slow or broken collector degrades one card, not
+  the page.
+- Generic collectors: host uptime, disk free, the lookingglass service state, last successful notes build time and
+  result, and Tailscale connection state.
+- Optional collectors under `collectors-optional/`, enabled via config: last-sync time of the vault git repo (from git,
+  no content), and a parser of a `STATUS.md`-style file at a configured path, showing a summary. Status and counts
+  only.
+- Hard rule (AGENTS.md): the status page never displays content from mail, news digests or notes. Only states,
+  timestamps and counts.
+- Mobile-first, readable on a phone, no external CDN or font dependencies.
+
+## CLI
+
+`./lookingglass` with subcommands: `install` (also `./install.sh`), `build [feature]`, `serve`, `start`, `stop`,
+`restart`, `status`, `logs`, `doctor`, `uninstall`.
+
+- `install` is idempotent and uses no sudo. It checks prerequisites, fetches Caddy and Node, installs deps, creates the
+  conf from the example (and stops with a clear message if `ALLOWED_LOGINS` is unset), does a first build, installs and
+  starts the service, and configures `tailscale serve`.
+- Service: macOS user LaunchAgent in `~/Library/LaunchAgents/` (label `dev.eddie.lookingglass`, KeepAlive, logs in
+  `~/Library/Logs/lookingglass/`); Linux systemd user unit. The macOS LaunchDaemon variant that needs sudo, for
+  headless boxes, is documented as a manual step only.
+- One supervised process tree: Caddy plus a scheduler loop that rebuilds features on their intervals, and only when
+  inputs changed. Output directories are swapped atomically, so nothing serves a half-built site.
+- `doctor` checks: node, caddy, tailscale CLI and login state, vault path, socket permissions, service state, Funnel
+  disabled, `/` returns 200 with a valid identity header and 403 without it, `/notes/` and `/status.json` respond, and
+  prints the tailnet URL.
+
+## Repo
+
+- Short README: what it is, quickstart (clone, copy conf, `./install.sh`), config reference, the auth trust model, how
+  to add a feature, uninstall.
+- `AGENTS.md`: how an agent installs, updates and verifies this, plus the hard rules.
+- `.gitignore` for conf, node_modules, build output, `.bin/`, content dirs. No license file (private repo).
+- CI (GitHub Actions): shellcheck, then a smoke test that builds against `tests/fixture-vault/` (a few notes with
+  wikilinks, a callout, and an excluded `digests/` folder), starts Caddy on a temp port, and asserts: the excluded
+  folder is absent from the output, a request with the right `Tailscale-User-Login` gets 200, a wrong or missing header
+  gets 403, and `status.json` is valid JSON. `tests/smoke.sh` runs the same locally.
+- Small conventional commits.
+
+## Constraints
+
+- No secrets, tokens or login links in the repo or in any output.
+- No sudo. Anything that needs it is a documented manual step for Eddie.
+- No employer or work material in this repo or on the box.
+
+## Done means
+
+Run it on the box against the real vault path and show: `./lookingglass doctor` output, the 200 and 403 checks against
+the real socket, `tailscale serve status`, and a passing `tests/smoke.sh`. Report what was verified and what could not
+be (for example the phone test, which Eddie does). If `tailscale serve` with a unix target doesn't work as the `agent`
+user, say exactly what failed and which fallback was used.
+
+## Notes
+
+- `ALLOWED_LOGINS` needs Eddie's Tailscale login (the email-style name in the Tailscale admin console); the installer
+  stops and asks for it.
+- Header auth is only as strong as the transport: that is why the unix socket is preferred and `doctor` tests the 403
+  path.
+- Mail and news digests on the box belong to another user (`digest`). Their content stays off the status page: counts
+  and states only.
+- The repo is `eddieland/lookingglass` (private). `eddie-agentbox` has Write and its token covers it; `main` requires a
+  pull request with one approval, and only admins may create `v*` tags.
