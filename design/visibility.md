@@ -200,8 +200,8 @@ design does not break it. In spirit it does go further, and that should be a dec
 - From pull request 3: a model name and a tool name, each from a fixed list.
 - From pull request 4, off by default: a project folder's basename.
 
-Proposed addition to AGENTS.md, after the status-page rule, for Eddie to accept or reject (this change does not edit
-AGENTS.md):
+Proposed addition to AGENTS.md, after the status-page rule (accepted on 2026-12-18 in a wider form that also covers
+`/tofu`; see "Decided" below and AGENTS.md):
 
 > `/sessions` follows `design/visibility.md`: fixed words, times, counts and allow-listed names only. Never a command
 > line, a prompt, a path, or anything read from a transcript's text.
@@ -256,7 +256,7 @@ one row per resource that changes, with its address, the action and the names of
 | Resource address              | `type.name` and an index, each from a strict character set and length-capped       |
 | Action                        | Enumeration: `create`, `update`, `delete`, `replace`, `import`, `read`             |
 | Changed attribute names       | Names only, from the provider's schema character set                               |
-| Attribute values, before/after | Shown only when the name is on an allow-list in the exporter AND OpenTofu does not mark the value sensitive; everything else reads "changed" |
+| Attribute values, before/after | Shown for every attribute that changes, length-capped, unless OpenTofu marks the value sensitive or not yet known; those read "sensitive" or "known after apply" |
 | Raw plan text, error text     | Never exported. A failed run shows `failed` and links nowhere                      |
 
 Resource addresses carry repository and ruleset names. That is the same step beyond "states, timestamps and counts"
@@ -329,6 +329,18 @@ with fixtures for a plan, an apply, a drift run with differences and a failed ru
 8. **How deep the OpenTofu deep dive goes.** Recommended: addresses, actions and attribute names for every change,
    with before and after values only for allow-listed, non-sensitive attributes. Cost: an allow-list to maintain,
    and the first exporter in another account. Stricter is names only; looser risks a secret on the page.
+
+### Decided, 2026-12-18
+
+Eddie answered the two that shape the rest:
+
+- **Names may be shown on pages beyond `/status`** (decisions 1 and 2): "Yes". AGENTS.md gains a rule for these
+  pages in the same change as this note, and project names are shown for the portal account's sessions.
+- **The OpenTofu deep dive** (decision 8): "Pretty deep. Access isn't my concern." So there is no allow-list: every
+  changed attribute shows its before and after values, except values OpenTofu marks sensitive, which are removed
+  by the exporter before the file is written. The drop directory is readable by other local accounts.
+
+Decisions 3 to 7 stand as recommended until he says otherwise.
 
 ## Not in this round
 
