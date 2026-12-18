@@ -1,0 +1,11 @@
+#!/bin/sh
+# Seconds since boot.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+
+up=$(lg_uptime)
+case $up in
+'' | *[!0-9]*) exit 1 ;;
+esac
+printf '{"id":"uptime","group":"box","label":"Uptime","state":"ok","value":%s,"unit":"seconds"}\n' "$up"

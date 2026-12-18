@@ -266,3 +266,41 @@ fetching `/status.json` when no fixture is loaded.
 - **History.** A strip of each check's last runs would show when a problem began. It needs the aggregator to keep a
   short log, so it is left out of version 1.
 - **Host name on the page.** The meta line shows it. Drop it if the tailnet name should not appear on screen.
+
+## Decisions made during the build
+
+What changed between this plan and what shipped. The prototype is kept as it was.
+
+- **File names.** `lib/landing.sh` became `lib/site.sh`, and `site/errors/` became `site/templates/` (the pages are
+  templates; `lg_site_build` renders them into `.run/site/`, which is what Caddy serves).
+- **The 403 page inlines its stylesheet** and gets a dedicated policy (`default-src 'none'; style-src
+  'unsafe-inline'; …`), because a denied visitor is refused `/assets/lg.css` as well. Its bar has the title as plain
+  text and no links. The 404 and 503 pages load `lg.css` normally; the 503 text is generic ("This page has not been
+  built yet"), and the 404 links `/` while the bar carries the feature links.
+- **`status.json` as shipped** is the shape under "Data the pages read", schema 1. `features[]` leaves out the status
+  feature itself, feature states count toward `counts` and the roll-up, and nullable fields are `null`, never absent.
+  Reasons beyond `timeout`, `exit` and `bad_json`: `missing`, `low_space`, `starting`, `never_synced`,
+  `sync_overdue`, `not_built`, `bad_state`, `no_output`, `publish`. Fixtures use the host `examplebox`.
+- **Quartz layout wrappers.** "Config plus one stylesheet, no custom components" could not remove two things Quartz
+  v4.5.2 always prints: a `preconnect` to a CDN and social `<meta>` tags with an absolute URL in the head, and the
+  "Created with Quartz" link in the footer. `quartz.layout.ts` wraps the built-in `Head` and `Footer` and drops those
+  elements from what they render; the footer's portal links also get `data-router-ignore` so Quartz's router does a
+  full page load. `features/notes/check-output.mjs` fails a build that names another host.
+- **The notes policy needs `'unsafe-inline'` and `'unsafe-eval'`** for scripts and `'unsafe-inline'` for styles
+  (Quartz's inline scripts, the explorer's `new Function()`, highlighting and MathJax `style` attributes). No other
+  host is allowed, so an external image or frame in a note is blocked rather than fetched.
+- **`custom.scss` has seven blocks, not three:** the dark colours under `prefers-color-scheme` (the toggle component
+  that would set them is removed), tags, callouts (with ink-coloured titles: the type colours fail 4.5:1 without
+  Quartz's tinted background), focus rings, the footer at full opacity with a top rule so the way-back links keep
+  their contrast and do not read as backlinks on a phone, table-of-contents links at full opacity (in-view shown by
+  colour), and the phone explorer panel pulled into the viewport.
+- **`status.js`** loads in `<head>` and marks `<html class="lg-js">`, corrects for a wrong browser clock from the
+  response `Date` header, and gives the fetch a 10 s timeout. `.lg-fresh` is `aria-live="off"` so the age tick is not
+  announced.
+- **CSS.** Contrast was measured: every text pair reaches 4.5:1 in both themes, so no token changed. Differences from
+  the prototype: no `data-theme` rules, a long title wraps, the card reserves its badge column, and from 600px the
+  time drops under the value when both do not fit.
+- **Transport and ports** (`LISTEN`, `TS_HTTPS_PORT`) and **Node as a pinned tarball instead of fnm or nvm** are
+  recorded in [SPEC.md](../SPEC.md), "Decisions made during the build".
+- **Gallery.** `tests/ui/gallery.html` reads `tests/ui/fixtures.js`, a generated copy of the JSON fixtures, because a
+  page opened from disk cannot fetch them; `tests/ui.sh` fails when the two drift.

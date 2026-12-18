@@ -29,11 +29,20 @@ jobs:
   test:
     name: smoke test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A cold run downloads Caddy, Node and Quartz with its packages, then builds the fixture vault several times.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pinned downloads. lib/tools.sh checks every tarball against lib/versions.sh when it fetches it, and a
+      # new pin changes the key, so a cache hit is always the versions this commit asks for.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .bin
+            .cache
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make test
 
   # The rulesets require only this check. It passes when every job in `needs` passes. Add each new job to `needs`.

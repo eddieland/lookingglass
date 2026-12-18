@@ -1,0 +1,5 @@
+#!/bin/sh
+# A well-formed object that is larger than the aggregator reads.
+printf '{"id":"huge","group":"box","label":"Huge","state":"ok","pad":"'
+awk 'BEGIN { for (i = 0; i < 1400; i++) printf "FIXTURE-SECRET-MARKER-0123456789-0123456789-0123456789" }'
+printf '"}\n'

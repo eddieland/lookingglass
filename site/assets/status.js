@@ -1,0 +1,430 @@
+// Draws /status and fills in the landing page from /status.json. Read-only: one GET, repeated on an interval.
+// Every string reaches the page through textContent, so nothing in status.json can become markup.
+(function () {
+  "use strict";
+
+  // Lets the stylesheet tell "still loading" from "JavaScript is off" before the body is drawn.
+  document.documentElement.classList.add("lg-js");
+
+  var WORD = { ok: "OK", warn: "Warning", fail: "Failing", unknown: "Unknown", stale: "Stale" };
+  var REASON = {
+    timeout: "Timed out",
+    exit: "Exited with an error",
+    bad_json: "Unreadable output",
+    missing: "Not found",
+    not_built: "Not built yet",
+    no_output: "Produced no page",
+  };
+  var BUILD = { exit: "Build failed", timeout: "Build timed out", no_output: "Build produced no page" };
+  var GROUPS = [
+    ["box", "Box"],
+    ["portal", "Portal"],
+    ["optional", "Optional"],
+  ];
+  var FETCH_TIMEOUT = 10000;
+  var TICK = 10000;
+
+  var data = null; // the last good status.json
+  var failed = false; // the last fetch did not produce one
+  var skew = 0; // browser clock minus server clock, so a wrong phone clock does not read as stale
+  var busy = false;
+  var timer = 0;
+
+  function $(sel, root) {
+    return (root || document).querySelector(sel);
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  // Writes only on change: the verdict is a live region, and an unchanged sentence must not be announced again.
+  function setText(node, text) {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+  function setState(node, state) {
+    if (node.dataset.state !== state) node.dataset.state = state;
+  }
+
+  function now() {
+    return Date.now() - skew;
+  }
+  function ms(t) {
+    var n = typeof t === "string" ? Date.parse(t) : NaN;
+    return isNaN(n) ? null : n;
+  }
+  function plural(n, one, many) {
+    return n === 1 ? one : many;
+  }
+  function words(s) {
+    return String(s).replace(/_/g, " ");
+  }
+  function pad(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+
+  function age(t) {
+    var s = Math.max(0, Math.round((now() - t) / 1000));
+    if (s < 90) return s + " s ago";
+    var m = Math.round(s / 60);
+    if (m < 90) return m + " min ago";
+    var h = Math.round(m / 60);
+    if (h < 36) return h + " h ago";
+    return Math.round(h / 24) + " d ago";
+  }
+  // Browser zone, 24-hour, with the date once it is not today.
+  function clock(t) {
+    var d = new Date(t);
+    var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    if (d.toDateString() === new Date().toDateString()) return hm;
+    return d.getDate() + " " + d.toLocaleString("en", { month: "short" }) + " " + hm;
+  }
+  function when(iso) {
+    var t = ms(iso);
+    return t == null ? "" : age(t) + " · " + clock(t);
+  }
+  function duration(s) {
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (d) return d + " d " + h + " h";
+    if (h) return h + " h " + m + " min";
+    return m + " min";
+  }
+  function join(parts) {
+    return parts
+      .filter(function (p) {
+        return p;
+      })
+      .join(" · ");
+  }
+
+  function total() {
+    var c = data.counts;
+    return c.ok + c.warn + c.fail + c.unknown;
+  }
+  function isStale() {
+    return failed || !data || now() - ms(data.generated_at) > 3 * data.interval * 1000;
+  }
+  // A state the page does not know is shown as Unknown; nothing can be trusted once the data is stale.
+  function shown(state) {
+    if (isStale()) return "stale";
+    return Object.prototype.hasOwnProperty.call(WORD, state) ? state : "unknown";
+  }
+  function overall() {
+    if (!data) return "stale";
+    return total() === 0 && !isStale() ? "unknown" : shown(data.state);
+  }
+
+  // Reuses the badge that is already there, so a change of state can animate and nothing is redrawn for no reason.
+  function badge(old, state) {
+    var b = old || el("span", "lg-badge");
+    setText(b, WORD[state]);
+    setState(b, state);
+    return b;
+  }
+
+  function reason(code) {
+    return Object.prototype.hasOwnProperty.call(REASON, code) ? REASON[code] : words(code);
+  }
+  function measure(c) {
+    if (c.value == null) return "";
+    if (c.unit === "seconds" && typeof c.value === "number") return duration(c.value);
+    if (typeof c.value !== "number") return words(c.value);
+    if (!c.unit) return String(c.value);
+    return c.value + (c.unit.charAt(0) === "%" ? "" : " ") + c.unit;
+  }
+  function featureValue(f) {
+    var size = f.count != null ? f.count + (f.count_unit ? " " + f.count_unit : "") : "";
+    if (f.state === "ok") return size;
+    if (f.state === "fail") {
+      var what = Object.prototype.hasOwnProperty.call(BUILD, f.reason) ? BUILD[f.reason] : "Build failed";
+      return what + " · " + (f.built_at ? "serving the last good build" : "nothing to serve yet");
+    }
+    return join([f.reason ? reason(f.reason) : "", size]);
+  }
+  function built(f) {
+    var w = when(f.built_at);
+    return w ? "built " + w : "";
+  }
+
+  function rows() {
+    var out = data.checks.map(function (c) {
+      var at = when(c.at);
+      var lastOk = ms(c.last_ok_at);
+      return {
+        group: c.group,
+        label: c.label,
+        state: c.state,
+        v: join([c.reason ? reason(c.reason) : "", measure(c)]),
+        t: at || (c.state !== "ok" && lastOk != null ? "last OK " + age(lastOk) : ""),
+      };
+    });
+    data.features.forEach(function (f) {
+      out.push({
+        group: "portal",
+        label: (f.title || f.name) + " build",
+        state: f.state,
+        v: featureValue(f),
+        t: built(f),
+      });
+    });
+    return out;
+  }
+
+  function sentence(state) {
+    if (failed) return "Status is unavailable";
+    var c = data.counts;
+    var n = total();
+    if (state === "stale") return "Status is stale";
+    if (n === 0) return "No checks reported";
+    if (state === "fail") return c.fail + " of " + n + " failing";
+    if (state === "unknown") return c.unknown + " of " + n + " could not be checked";
+    if (state === "warn") return c.warn + " of " + n + plural(c.warn, " needs", " need") + " attention";
+    return plural(n, "The 1 check is OK", "All " + n + " checks OK");
+  }
+
+  function verdict() {
+    var box = $(".lg-verdict");
+    if (!box) return;
+    var h = $("h1", box);
+    var fresh = $(".lg-fresh", box);
+    var old = $(".lg-badge", box);
+    if (!data && !failed) {
+      setState(box, "loading");
+      setText(h, "Reading status…");
+      setText(fresh, "");
+      if (old) old.remove();
+      return;
+    }
+    var state = overall();
+    setState(box, state);
+    setText(h, sentence(state));
+    if (!old) h.after(badge(null, state));
+    else badge(old, state);
+    setText(
+      fresh,
+      data
+        ? (state === "stale" ? "Last update " : "Updated ") + when(data.generated_at)
+        : "The page could not read status.json.",
+    );
+  }
+
+  function notice() {
+    var n = $(".lg-notice[data-lg-stale]");
+    if (!n) return;
+    var stale = !!data && !failed && isStale();
+    if (stale) {
+      // Built from text nodes and one <code>, and only when the sentence changes.
+      var since = clock(ms(data.generated_at));
+      if (n.dataset.since !== since) {
+        n.dataset.since = since;
+        n.textContent = "";
+        n.append(
+          "The status updater has not written since " +
+            since +
+            ". The values shown are the last ones it recorded. Run ",
+          el("code", null, "./lookingglass doctor"),
+          " on the box.",
+        );
+      }
+    }
+    n.hidden = !stale;
+  }
+
+  function groups() {
+    var root = $("#lg-groups");
+    if (!root || !data) return;
+    var all = rows();
+    var frag = document.createDocumentFragment();
+    GROUPS.forEach(function (g) {
+      var mine = all.filter(function (r) {
+        return r.group === g[0];
+      });
+      if (!mine.length) return;
+      var sec = el("section", "lg-group");
+      var ul = el("ul", "lg-list");
+      sec.append(el("h2", null, g[1]), ul);
+      mine.forEach(function (r) {
+        var li = el("li", "lg-check");
+        var m = el("span", "m");
+        if (r.v) m.append(el("span", "v", r.v));
+        if (r.t) m.append(el("span", "t", r.t));
+        li.append(el("span", "n", r.label), m, badge(null, shown(r.state)));
+        ul.append(li);
+      });
+      frag.append(sec);
+    });
+    root.replaceChildren(frag);
+  }
+
+  // What a landing card says: the status card carries the roll-up, any other card its own feature's build.
+  function cardFact(name) {
+    if (name === "status") {
+      var n = total();
+      var bad = n - data.counts.ok;
+      if (n === 0) return { state: "unknown", fact: "No checks reported" };
+      return {
+        state: data.state,
+        fact:
+          n +
+          plural(n, " check", " checks") +
+          " · " +
+          (bad ? bad + plural(bad, " needs", " need") + " a look" : "all OK") +
+          (isStale() ? " as of " + clock(ms(data.generated_at)) : ""),
+      };
+    }
+    var f = data.features.filter(function (x) {
+      return x.name === name;
+    })[0];
+    if (!f) return null;
+    var size = f.count != null ? f.count + (f.count_unit ? " " + f.count_unit : "") : "";
+    return { state: f.state, fact: join([size, built(f)]) || (f.reason ? reason(f.reason) : "") };
+  }
+
+  function cards() {
+    document.querySelectorAll(".lg-card").forEach(function (card) {
+      var old = $(".lg-badge", card);
+      var fact = $(".f", card);
+      var info = data ? cardFact(card.dataset.feature) : null;
+      if (!info) {
+        // No status entry (or no data at all): the card stays a plain link, without a badge.
+        if (old) old.remove();
+        setText(fact, "");
+        return;
+      }
+      var state = shown(info.state);
+      if (!old) card.insertBefore(badge(null, state), fact);
+      else badge(old, state);
+      setText(fact, info.fact);
+    });
+  }
+
+  function meta() {
+    if (!data) return;
+    document.querySelectorAll(".lg-host").forEach(function (n) {
+      setText(n, data.host);
+    });
+    document.querySelectorAll(".lg-interval").forEach(function (n) {
+      setText(n, String(data.interval));
+    });
+  }
+
+  function render() {
+    verdict();
+    notice();
+    groups();
+    cards();
+    meta();
+  }
+
+  function isObject(x) {
+    return x !== null && typeof x === "object" && !Array.isArray(x);
+  }
+  // Keeps what the page can draw and repairs the rest, so one odd field never blanks the page.
+  // Returns null when the document is not a status.json at all.
+  function clean(d) {
+    if (!isObject(d) || ms(d.generated_at) == null) return null;
+    var counts = isObject(d.counts) ? d.counts : {};
+    var count = function (k) {
+      return typeof counts[k] === "number" && counts[k] >= 0 ? counts[k] : 0;
+    };
+    var list = function (a) {
+      return Array.isArray(a) ? a.filter(isObject) : [];
+    };
+    var text = function (x) {
+      return typeof x === "string" ? x : null;
+    };
+    var value = function (x) {
+      return typeof x === "string" || (typeof x === "number" && isFinite(x)) ? x : null;
+    };
+    return {
+      generated_at: d.generated_at,
+      interval: typeof d.interval === "number" && d.interval > 0 ? d.interval : 60,
+      host: text(d.host) || "",
+      state: text(d.state) || "unknown",
+      counts: { ok: count("ok"), warn: count("warn"), fail: count("fail"), unknown: count("unknown") },
+      checks: list(d.checks).map(function (c) {
+        return {
+          group: text(c.group) || "box",
+          label: text(c.label) || text(c.id) || "Check",
+          state: text(c.state) || "unknown",
+          value: value(c.value),
+          unit: text(c.unit),
+          at: text(c.at),
+          last_ok_at: text(c.last_ok_at),
+          reason: text(c.reason),
+        };
+      }),
+      features: list(d.features).map(function (f) {
+        return {
+          name: text(f.name) || "",
+          title: text(f.title),
+          state: text(f.state) || "unknown",
+          built_at: text(f.built_at),
+          count: typeof f.count === "number" && isFinite(f.count) ? f.count : null,
+          count_unit: text(f.count_unit),
+          reason: text(f.reason),
+        };
+      }),
+    };
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    var s = data ? Math.min(Math.max(data.interval, 5), 3600) : 60;
+    timer = setTimeout(function () {
+      if (!document.hidden) load();
+    }, s * 1000);
+  }
+
+  function load() {
+    if (busy) return;
+    busy = true;
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var giveUp = setTimeout(function () {
+      if (ctl) ctl.abort();
+    }, FETCH_TIMEOUT);
+    var sent = Date.now();
+    fetch("/status.json", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
+      .then(function (r) {
+        if (!r.ok) throw new Error("status " + r.status);
+        var served = r.headers ? Date.parse(r.headers.get("Date") || "") : NaN;
+        return r.json().then(function (d) {
+          var good = clean(d);
+          if (!good) throw new Error("not a status document");
+          // The Date header has one-second resolution; ignore a difference that small.
+          var off = isNaN(served) ? 0 : (sent + Date.now()) / 2 - served;
+          skew = Math.abs(off) > 5000 ? off : 0;
+          data = good;
+          failed = false;
+        });
+      })
+      .catch(function () {
+        failed = true;
+      })
+      .then(function () {
+        clearTimeout(giveUp);
+        busy = false;
+        render();
+        schedule();
+      });
+  }
+
+  function start() {
+    render();
+    load();
+    setInterval(function () {
+      if (!document.hidden) render();
+    }, TICK);
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) return;
+      render();
+      load();
+    });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();

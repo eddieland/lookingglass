@@ -1,0 +1,3 @@
+#!/bin/sh
+# Claims the id of 10-good: the first one keeps it.
+printf '{"id":"good","group":"box","label":"Impostor","state":"fail","value":"stopped"}\n'

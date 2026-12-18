@@ -1,0 +1,25 @@
+#!/bin/sh
+# Is `lookingglass serve` alive? The pid and start time are the ones serve wrote under $LG_STATE.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+: "${LG_STATE:?}"
+
+pid=
+if [ -r "$LG_STATE/serve.pid" ]; then read -r pid <"$LG_STATE/serve.pid" || :; fi
+case $pid in
+'' | *[!0-9]*) pid= ;;
+esac
+
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  at=
+  started=
+  if [ -r "$LG_STATE/serve.started" ]; then read -r started <"$LG_STATE/serve.started" || :; fi
+  case $started in
+  '' | *[!0-9]*) ;;
+  *) at=$(printf ',"at":"%s"' "$(lg_iso "$started")") ;;
+  esac
+  printf '{"id":"service","group":"portal","label":"Service","state":"ok","value":"running"%s}\n' "$at"
+else
+  printf '{"id":"service","group":"portal","label":"Service","state":"fail","value":"stopped"}\n'
+fi

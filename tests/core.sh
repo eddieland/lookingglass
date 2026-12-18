@@ -1,0 +1,819 @@
+#!/bin/sh
+# Tests for the core package: helpers, config, pinned tools, the feature builder, the generated Caddyfile and
+# the supervisor. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal site, so it does
+# not depend on the real features building. Runs Caddy on a free 127.0.0.1 port and on a socket in a temp dir.
+# shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname -- "$0")/lib.sh"
+t_tmpdir
+LG_ROOT=$T_ROOT
+export LG_ROOT
+for lib in util config versions tools features caddyfile serve; do
+  # shellcheck source=/dev/null
+  . "$T_ROOT/lib/$lib.sh"
+done
+
+LG="$T_ROOT/lookingglass"
+LOGIN='Tailscale-User-Login: someone@example.com'
+# The stub builds find their switches here.
+LG_T=$T_TMP
+export LG_T
+
+# ---- fixtures --------------------------------------------------------------------------------------------------
+
+# Three stub features: alpha (multi-page, fingerprinted), beta (single page, root file, own CSP, switchable
+# failure modes) and gamma (never builds).
+make_features() {
+  mkdir -p "$1/alpha" "$1/beta" "$1/gamma" "$1/not-a-feature"
+  cat >"$1/alpha/manifest" <<'EOF'
+NAME=alpha
+ROUTE=/alpha
+BUILD=./build.sh
+INTERVAL=2
+TITLE=Alpha
+SUMMARY="First stub"
+FINGERPRINT="./fp.sh token"
+EOF
+  cat >"$1/alpha/fp.sh" <<'EOF'
+#!/bin/sh
+cat "$LG_T/alpha.$1"
+EOF
+  cat >"$1/alpha/build.sh" <<'EOF'
+#!/bin/sh
+set -eu
+out=$1
+n=$(($(cat "$LG_T/alpha.n" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$LG_T/alpha.n"
+mkdir -p "$out/sub"
+printf '<!doctype html><title>alpha</title><p>alpha build %s</p>\n' "$n" >"$out/index.html"
+printf '<!doctype html><p>alpha page</p>\n' >"$out/page.html"
+printf '<!doctype html><p>alpha sub</p>\n' >"$out/sub/index.html"
+printf '<!doctype html><p>alpha own 404</p>\n' >"$out/404.html"
+printf 'name=%s\nmeta=%s\ncwd=%s\n' "$LG_FEATURE_NAME" "$LG_FEATURE_META" "$PWD" >"$out/env.txt"
+printf 'count=3\ncount_unit=pages\n' >"$LG_FEATURE_META"
+echo "alpha build $n done"
+EOF
+  cat >"$1/beta/manifest" <<'EOF'
+NAME=beta
+ROUTE=/beta
+BUILD=./build.sh
+INTERVAL=2
+TITLE=Beta
+SUMMARY="Second stub"
+SLASH=both
+ROOT_FILES=beta.json
+CSP="default-src 'self'; img-src 'self' data:"
+TIMEOUT=$(cat "$LG_T/beta.timeout" 2>/dev/null || echo 900)
+EOF
+  cat >"$1/beta/build.sh" <<'EOF'
+#!/bin/sh
+set -eu
+case $(cat "$LG_T/beta.mode" 2>/dev/null || echo ok) in
+  fail)
+    echo "beta is failing on purpose" >&2
+    exit 3
+    ;;
+  empty) exit 0 ;;
+  slow)
+    mkdir "$1"
+    echo partial >"$1/partial.html"
+    sleep 3117
+    ;;
+esac
+mkdir -p "$1"
+printf '<!doctype html><p>beta page</p>\n' >"$1/index.html"
+printf '{"schema":1}\n' >"$1/beta.json"
+EOF
+  cat >"$1/gamma/manifest" <<'EOF'
+NAME=gamma
+ROUTE=/gamma
+BUILD=./build.sh
+INTERVAL=3600
+TITLE=Gamma
+SUMMARY="Never builds"
+EOF
+  printf '#!/bin/sh\nexit 1\n' >"$1/gamma/build.sh"
+  chmod +x "$1"/*/build.sh "$1/alpha/fp.sh"
+  echo t1 >"$LG_T/alpha.token"
+}
+
+# A portal site as lib/site.sh would generate it, reduced to what the routes need.
+make_site() {
+  mkdir -p "$LG_STATE/site/assets" "$LG_STATE/site/errors"
+  printf '<!doctype html><title>stub portal</title>\n' >"$LG_STATE/site/index.html"
+  printf 'body{margin:0}\n' >"$LG_STATE/site/assets/lg.css"
+  for code in 403 404 503; do
+    printf '<!doctype html><title>stub %s</title>\n' "$code" >"$LG_STATE/site/errors/$code.html"
+  done
+}
+
+# http PATH [CURL_ARG…]: print the status code; the body and the headers land in $T_TMP.
+http() {
+  _h_path=$1
+  shift
+  lg_curl_backend "$_h_path" -sS -o "$T_TMP/body" -D "$T_TMP/headers" -w '%{http_code}' "$@" 2>/dev/null
+}
+
+# expect DESC CODE PATH [CURL_ARG…]
+expect() {
+  _e_desc=$1 _e_want=$2
+  shift 2
+  _e_got=$(http "$@") || _e_got="curl-failed($?)"
+  if [ "$_e_got" = "$_e_want" ]; then ok "$_e_desc"; else fail "$_e_desc (wanted $_e_want, got $_e_got)"; fi
+}
+
+# header NAME: print that header's value from the last response.
+header() {
+  tr -d '\r' <"$T_TMP/headers" | awk -v h="$1" 'BEGIN { h = tolower(h) ":" }
+    tolower($1) == h { sub(/^[^:]*: */, ""); print; exit }'
+}
+
+# is VALUE WANT DESC
+is() {
+  if [ "$1" = "$2" ]; then ok "$3"; else fail "$3 (wanted '$2', got '$1')"; fi
+}
+
+# wait_until SECONDS CMD…: poll until CMD succeeds.
+wait_until() {
+  _w_end=$(($(date +%s) + $1))
+  shift
+  while ! "$@" >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$_w_end" ] || return 1
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+}
+
+answers() { lg_curl_backend / -s -o /dev/null; }
+gone() { ! kill -s 0 "$1" 2>/dev/null; }
+# slow_fp SECONDS / plain_fp: swap alpha's fingerprint command for one that says it started and then sleeps, and
+# back.
+slow_fp() {
+  rm -f "$LG_T/fp.started"
+  # shellcheck disable=SC2016  # expanded by the script that is written
+  printf '#!/bin/sh\n: >"$LG_T/fp.started"\nsleep %s\necho late\n' "$1" >"$LG_FEATURES_DIR/alpha/fp.new"
+  chmod +x "$LG_FEATURES_DIR/alpha/fp.new"
+  mv -f "$LG_FEATURES_DIR/alpha/fp.new" "$LG_FEATURES_DIR/alpha/fp.sh"
+}
+plain_fp() {
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\ncat "$LG_T/alpha.$1"\n' >"$LG_FEATURES_DIR/alpha/fp.new"
+  chmod +x "$LG_FEATURES_DIR/alpha/fp.new"
+  mv -f "$LG_FEATURES_DIR/alpha/fp.new" "$LG_FEATURES_DIR/alpha/fp.sh"
+}
+# no_build_litter: no build lock, meta file or half-built directory under LG_STATE.
+no_build_litter() {
+  for _nl in "$LG_STATE"/build/*.lock "$LG_STATE"/build/*.meta "$LG_STATE"/www/*/tmp.*; do
+    [ ! -e "$_nl" ] || return 1
+  done
+}
+# beta_building: beta's slow build has started writing its output.
+beta_building() { ls "$LG_STATE"/www/beta/tmp.*/partial.html; }
+state_is() { [ "$(lg_feature_state "$1" state)" = "$2" ]; }
+# One read of the file: serve removes it just before it stops the old Caddy, and an empty read is not a new pid.
+new_caddy() {
+  _nc=$(cat "$LG_STATE/caddy.pid" 2>/dev/null) || return 1
+  [ -n "$_nc" ] && [ "$_nc" != "$1" ] && answers
+}
+current_changed() { [ "$(readlink "$LG_STATE/www/$1/current")" != "$2" ]; }
+
+# ---- CLI -------------------------------------------------------------------------------------------------------
+
+check "help needs no config" env LG_CONF="$T_TMP/absent.conf" "$LG" help
+"$LG" no-such-command >/dev/null 2>&1
+is "$?" 64 "an unknown command exits 64"
+check_fails "a command without a config is fatal" env LG_CONF="$T_TMP/absent.conf" "$LG" build
+
+# ---- util ------------------------------------------------------------------------------------------------------
+
+lg_timeout 5 sh -c 'exit 7'
+is "$?" 7 "lg_timeout passes the command's status through"
+t0=$(lg_now)
+lg_timeout 1 sh -c 'sleep 3118 & sleep 3118'
+rc=$?
+is "$rc" 124 "lg_timeout returns 124 for a command that runs too long"
+check "lg_timeout gave up in time" test "$(($(lg_now) - t0))" -le 5
+check_fails "lg_timeout killed the command's whole tree" pgrep -f 'sleep 3118'
+out=$(lg_timeout 5 echo captured)
+is "$out" captured "lg_timeout inside \$( ) returns the output"
+# Under `set -e`, in a child shell so errexit is really on. dash turns it back on inside the watchdog subshell,
+# which used to end the watchdog at its first failing kill: 143 instead of 124, and no KILL for a deaf command.
+for shell in sh dash; do
+  if ! command -v "$shell" >/dev/null 2>&1; then
+    t_skip "lg_timeout under set -e with $shell: no $shell here"
+    continue
+  fi
+  # shellcheck disable=SC2016  # expanded by the child shell
+  "$shell" -c 'set -eu; . "$1/lib/util.sh"; rc=0; lg_timeout 1 sleep 3115 || rc=$?; exit $rc' sh "$T_ROOT"
+  is "$?" 124 "lg_timeout under set -e returns 124 ($shell)"
+  t0=$(lg_now)
+  # shellcheck disable=SC2016
+  "$shell" -c 'set -eu; . "$1/lib/util.sh"; rc=0
+    lg_timeout 1 sh -c "trap \"\" TERM; while :; do sleep 3116; done" || rc=$?; exit $rc' sh "$T_ROOT"
+  is "$?" 124 "lg_timeout under set -e returns 124 for a command that ignores TERM ($shell)"
+  check "lg_timeout under set -e escalated to KILL in time ($shell)" test "$(($(lg_now) - t0))" -le 8
+  check_fails "lg_timeout under set -e left nothing running ($shell)" pgrep -f 'sleep 311[56]'
+done
+mkdir -p "$T_TMP/fpv/Digests" "$T_TMP/fpv/keep"
+echo a >"$T_TMP/fpv/keep/a.md"
+echo b >"$T_TMP/fpv/Digests/b.md"
+fp1=$(lg_fingerprint "$T_TMP/fpv" digests/)
+echo more >"$T_TMP/fpv/Digests/c.md"
+is "$(lg_fingerprint "$T_TMP/fpv" digests/)" "$fp1" "lg_fingerprint: an exclude ignores case (Digests/ for digests/)"
+echo more >"$T_TMP/fpv/keep/c.md"
+check_fails "lg_fingerprint: a change outside the excludes still shows" \
+  test "$(lg_fingerprint "$T_TMP/fpv" digests/)" = "$fp1"
+
+mkdir -p "$T_TMP/pub"
+for v in 1 2 3 4; do
+  mkdir "$T_TMP/pub/new" && echo "v$v" >"$T_TMP/pub/new/index.html"
+  lg_publish "$T_TMP/pub" "$T_TMP/pub/new" 2 || fail "lg_publish $v"
+done
+is "$(cat "$T_TMP/pub/current/index.html")" v4 "lg_publish: current is the newest build"
+check "lg_publish: current is a relative symlink" test -L "$T_TMP/pub/current"
+is "$(find "$T_TMP/pub/versions" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 2 "lg_publish keeps two versions"
+is "$(find "$T_TMP/pub/versions" -mindepth 2 -maxdepth 2 -type d | wc -l | tr -d ' ')" 0 \
+  "lg_publish never moves a build inside the old one"
+
+mkdir -p "$T_TMP/fp/notes" "$T_TMP/fp/digests" "$T_TMP/fp/.git"
+echo a >"$T_TMP/fp/notes/a.md"
+fp1=$(lg_fingerprint "$T_TMP/fp" digests/)
+echo x >"$T_TMP/fp/digests/x.md"
+echo x >"$T_TMP/fp/.git/x"
+is "$(lg_fingerprint "$T_TMP/fp" digests/)" "$fp1" "lg_fingerprint ignores excluded dirs and .git"
+echo bb >"$T_TMP/fp/notes/b.md"
+check "lg_fingerprint sees a new file" test "$(lg_fingerprint "$T_TMP/fp" digests/)" != "$fp1"
+check_fails "lg_fingerprint fails for a missing dir" lg_fingerprint "$T_TMP/absent"
+
+is "$(lg_iso 0)" 1970-01-01T00:00:00Z "lg_iso prints ISO-8601 UTC"
+printf 'abc\n' >"$T_TMP/abc"
+is "$(lg_sha256 "$T_TMP/abc")" edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb "lg_sha256"
+is "$(lg_sha512 "$T_TMP/abc" | cut -c 1-32)" 4f285d0c0cc77286d8731798b7aae263 "lg_sha512"
+case $(lg_uptime) in
+  '' | *[!0-9]*) fail "lg_uptime prints seconds" ;;
+  *) ok "lg_uptime prints seconds" ;;
+esac
+case $(lg_disk "$HOME") in
+  [0-9]*' '[0-9]*' '[0-9]*) ok "lg_disk prints percent, free and total" ;;
+  *) fail "lg_disk prints percent, free and total" ;;
+esac
+(lg_self_pid >"$T_TMP/selfpid") &
+bg=$!
+wait "$bg"
+is "$(cat "$T_TMP/selfpid")" "$bg" "lg_self_pid is the pid of the calling subshell, not \$\$"
+
+# ---- config ----------------------------------------------------------------------------------------------------
+
+# conf_loads KEY=VALUE…: true when a config with these lines loads.
+conf_loads() (
+  t_conf "$@"
+  lg_load_config
+)
+check "a minimal config loads" conf_loads
+check_fails "a login with a brace is refused" conf_loads 'ALLOWED_LOGINS=a{b}@example.com'
+check_fails "a login of * is refused" conf_loads 'ALLOWED_LOGINS=*'
+check_fails "an allow list of only commas is refused" conf_loads 'ALLOWED_LOGINS=, ,'
+check_fails "PORT must be a number" conf_loads PORT=http
+check_fails "PORT must fit in 16 bits" conf_loads PORT=70000
+check_fails "an interval of 0 is refused" conf_loads NOTES_INTERVAL=0
+check_fails "LISTEN must be auto, unix or tcp" conf_loads LISTEN=udp
+check_fails "SOCKET_PATH must be absolute" conf_loads SOCKET_PATH=run/caddy.sock
+check_fails "a SOCKET_PATH over 103 bytes is refused" conf_loads \
+  "SOCKET_PATH=/tmp/$(printf '%0100d' 0).sock"
+check_fails "a brace in VAULT_PATH is refused" conf_loads 'VAULT_PATH=/tmp/{vault}'
+check_fails "a quote in SOCKET_PATH is refused" conf_loads 'SOCKET_PATH=/tmp/a"b.sock'
+is "$(
+  t_conf 'ALLOWED_LOGINS= a@example.com , b.c+d@sub-domain.example.org,' >/dev/null
+  lg_load_config
+  printf '%s|%s|%s' "$ALLOWED_LOGINS" "$TS_HTTPS_PORT" "$DISK_WARN_PERCENT"
+)" 'a@example.com,b.c+d@sub-domain.example.org|443|15' "logins are trimmed, new keys have defaults"
+is "$(
+  t_conf 'SITE_TITLE=Eddie'\''s "box" <1>' >/dev/null
+  lg_load_config 2>&1
+  printf '%s' "$SITE_TITLE"
+)" 'Eddie'\''s "box" <1>' "SITE_TITLE may be any text"
+
+t_conf LISTEN=auto
+lg_load_config
+is "$(lg_listen_mode)" unix "LISTEN=auto means unix by default"
+mkdir -p "$LG_STATE" && echo tcp >"$LG_STATE/listen"
+is "$(lg_listen_mode)" tcp "LISTEN=auto follows \$LG_STATE/listen"
+is "$(LISTEN=unix lg_listen_mode)" unix "an explicit LISTEN wins over \$LG_STATE/listen"
+rm -rf "$LG_STATE"
+
+# ---- pinned tools ----------------------------------------------------------------------------------------------
+
+sum=$(lg_sha256 "$T_TMP/abc")
+printf '%s  abc\n%s  other\n' "$sum" 0000 >"$T_TMP/sums"
+check "verify: pinned and published both match" _lg_tools_verify "$T_TMP/abc" 256 "$sum" "$T_TMP/sums" abc
+check_fails "verify: a wrong pinned checksum is refused" \
+  _lg_tools_verify "$T_TMP/abc" 256 "${sum%?}0" "$T_TMP/sums" abc
+check_fails "verify: an empty pinned checksum is refused" _lg_tools_verify "$T_TMP/abc" 256 '' "$T_TMP/sums" abc
+printf '%s  abc\n' "${sum%?}0" >"$T_TMP/sums.bad"
+check_fails "verify: a wrong published checksum is refused" \
+  _lg_tools_verify "$T_TMP/abc" 256 "$sum" "$T_TMP/sums.bad" abc
+check_fails "verify: a file missing from the published list is refused" \
+  _lg_tools_verify "$T_TMP/abc" 256 "$sum" "$T_TMP/sums" abc.tar.gz
+check_fails "LG_OFFLINE=1 forbids the download of a missing tool" \
+  env LG_OFFLINE=1 LG_BIN="$T_TMP/nobin" LG_CACHE="$T_TMP/nocache" LG_FEATURES_DIR="$T_TMP/none" "$LG" build
+check_fails "LG_OFFLINE=1 downloaded nothing" test -e "$T_TMP/nobin/caddy"
+
+t_conf
+lg_load_config
+lg_tools_ensure
+case $("$LG_CADDY" version 2>/dev/null) in
+  "v$LG_CADDY_VERSION "*) ok "lg_tools_ensure: Caddy is the pinned version" ;;
+  *) fail "lg_tools_ensure: Caddy is the pinned version" ;;
+esac
+is "$(node -v 2>/dev/null)" "v$LG_NODE_VERSION" "lg_tools_ensure: the pinned Node is first on PATH"
+is "$(cat "$T_ROOT/.nvmrc")" "$LG_NODE_VERSION" ".nvmrc carries the pinned Node version"
+
+# ---- manifests -------------------------------------------------------------------------------------------------
+
+LG_FEATURES_DIR=$T_TMP/features
+export LG_FEATURES_DIR
+make_features "$LG_FEATURES_DIR"
+
+is "$(lg_features | tr '\n' ' ')" "alpha beta gamma " "lg_features lists the directories that have a manifest"
+is "$(lg_feature_get alpha ROUTE)" /alpha "lg_feature_get prints a value"
+is "$(lg_feature_get alpha SLASH)/$(lg_feature_get alpha TIMEOUT)/$(lg_feature_get alpha CSP)" redirect/900/ \
+  "lg_feature_get: defaults for SLASH and TIMEOUT, empty for an unset key"
+is "$(lg_feature_get beta SUMMARY)" "Second stub" "lg_feature_get keeps blanks in a value"
+check_fails "lg_feature_get refuses an unknown key" lg_feature_get alpha PATH
+check_fails "lg_feature_get fails for a missing feature" lg_feature_get nope ROUTE
+check "the stub manifests are valid" lg_features_check
+
+# bad_manifest LINE…: true when a manifest that is valid except for these lines is refused.
+bad_manifest() (
+  LG_FEATURES_DIR=$T_TMP/bad
+  rm -rf "$LG_FEATURES_DIR"
+  mkdir -p "$LG_FEATURES_DIR/demo"
+  {
+    printf 'NAME=demo\nROUTE=/demo\nBUILD=./build.sh\nINTERVAL=60\nTITLE=Demo\nSUMMARY=Demo\n'
+    printf '%s\n' "$@"
+  } >"$LG_FEATURES_DIR/demo/manifest"
+  ! lg_feature_check demo
+)
+check_fails "a plain manifest passes the check" bad_manifest
+check "manifest: NAME must equal the directory" bad_manifest NAME=other
+check "manifest: ROUTE /assets is refused" bad_manifest ROUTE=/assets
+check "manifest: ROUTE with two segments is refused" bad_manifest ROUTE=/a/b
+check "manifest: ROUTE without a slash is refused" bad_manifest ROUTE=demo
+check "manifest: INTERVAL must be a number" bad_manifest INTERVAL=soon
+check "manifest: TITLE is required" bad_manifest TITLE=
+check "manifest: BUILD is required" bad_manifest BUILD=
+check "manifest: SLASH must be redirect or both" bad_manifest SLASH=never
+check "manifest: a brace in CSP is refused" bad_manifest 'CSP="default-src {x}"'
+check "manifest: a path in ROOT_FILES is refused" bad_manifest 'ROOT_FILES=../x.json'
+check "manifest: a glob in ROOT_FILES is refused" bad_manifest 'ROOT_FILES="*"'
+check "manifest: TIMEOUT must be a number" bad_manifest TIMEOUT=never
+dup_route() (
+  LG_FEATURES_DIR=$T_TMP/dup
+  make_features "$LG_FEATURES_DIR"
+  sed 's|^ROUTE=.*|ROUTE=/alpha|' "$LG_FEATURES_DIR/gamma/manifest" >"$LG_FEATURES_DIR/gamma/m" &&
+    mv "$LG_FEATURES_DIR/gamma/m" "$LG_FEATURES_DIR/gamma/manifest"
+  ! lg_features_check
+)
+check "two features on one route are refused" dup_route
+
+# ---- feature builds --------------------------------------------------------------------------------------------
+
+lg_feature_build alpha 2>"$T_TMP/err"
+is "$?/$LG_BUILD_RESULT" 0/built "a first build succeeds"
+is "$(cat "$LG_STATE/www/alpha/current/index.html")" \
+  '<!doctype html><title>alpha</title><p>alpha build 1</p>' "the build is published under current"
+is "$(readlink "$LG_STATE/www/alpha/current" | cut -d / -f 1)" versions "current is a relative symlink"
+is "$(sed -n 1p "$LG_STATE/www/alpha/current/env.txt")" name=alpha "BUILD sees LG_FEATURE_NAME"
+is "$(sed -n 3p "$LG_STATE/www/alpha/current/env.txt")" "cwd=$LG_FEATURES_DIR/alpha" "BUILD runs from its directory"
+is "$(lg_feature_state alpha state)|$(lg_feature_state alpha count)|$(lg_feature_state alpha count_unit)" \
+  'ok|3|pages' "the state file records ok and the count"
+is "$(grep -c '^[a-z_]*=' "$LG_STATE/build/alpha.state")" 6 "the state file has its six keys"
+case $(lg_feature_state alpha built_at) in
+  20[0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-6][0-9]Z) ok "built_at is an ISO-8601 UTC time" ;;
+  *) fail "built_at is an ISO-8601 UTC time" ;;
+esac
+is "$(cat "$LG_STATE/build/alpha.fingerprint")" t1 "the fingerprint of the good build is recorded"
+is "$(cat "$LG_STATE/build/alpha.log")" "alpha build 1 done" "the build log holds the build's output"
+is "$(find "$LG_STATE/www/alpha" -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')" 0 "no tmp dir is left"
+check_fails "the lock and the meta file are gone" ls "$LG_STATE/build/alpha.lock" "$LG_STATE/build/alpha.meta"
+
+cp -p "$LG_STATE/build/alpha.state" "$T_TMP/state.before"
+cur=$(readlink "$LG_STATE/www/alpha/current")
+lg_feature_build alpha 2>>"$T_TMP/err"
+is "$?/$LG_BUILD_RESULT" 0/skipped "an unchanged fingerprint skips the build"
+is "$(readlink "$LG_STATE/www/alpha/current")" "$cur" "a skipped build publishes nothing"
+check "a skipped build rewrites nothing" test ! "$LG_STATE/build/alpha.state" -nt "$T_TMP/state.before"
+is "$(cat "$LG_T/alpha.n")" 1 "a skipped build does not run BUILD"
+echo t2 >"$LG_T/alpha.token"
+lg_feature_build alpha 2>>"$T_TMP/err"
+is "$LG_BUILD_RESULT/$(cat "$LG_T/alpha.n")/$(cat "$LG_STATE/build/alpha.fingerprint")" built/2/t2 \
+  "a new fingerprint rebuilds"
+lg_feature_build alpha --force 2>>"$T_TMP/err"
+is "$LG_BUILD_RESULT/$(cat "$LG_T/alpha.n")" built/3 "--force rebuilds whatever the fingerprint says"
+lg_feature_build alpha --force 2>>"$T_TMP/err"
+is "$(find "$LG_STATE/www/alpha/versions" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 2 "two versions are kept"
+
+lg_feature_build beta 2>>"$T_TMP/err"
+is "$?/$LG_BUILD_RESULT/$(lg_feature_state beta count)" 0/built/ "a build without a count is fine"
+good=$(lg_feature_state beta built_at)
+cur=$(readlink "$LG_STATE/www/beta/current")
+echo fail >"$LG_T/beta.mode"
+lg_feature_build beta 2>>"$T_TMP/err"
+is "$?/$LG_BUILD_RESULT" 1/failed "a failing BUILD is reported"
+is "$(lg_feature_state beta state)/$(lg_feature_state beta reason)" fail/exit "state=fail, reason=exit"
+is "$(lg_feature_state beta built_at)" "$good" "built_at still names the last good build"
+is "$(readlink "$LG_STATE/www/beta/current")" "$cur" "the last good build stays live"
+check "the failure is in the build log" grep -q 'failing on purpose' "$LG_STATE/build/beta.log"
+echo empty >"$LG_T/beta.mode"
+lg_feature_build beta 2>>"$T_TMP/err"
+is "$?/$(lg_feature_state beta reason)" 1/no_output "exit 0 without an index.html is reason=no_output"
+echo slow >"$LG_T/beta.mode"
+echo 1 >"$LG_T/beta.timeout"
+t0=$(lg_now)
+lg_feature_build beta 2>>"$T_TMP/err"
+is "$?/$(lg_feature_state beta reason)" 1/timeout "a build over its TIMEOUT is reason=timeout"
+check "the timeout is enforced" test "$(($(lg_now) - t0))" -le 6
+check_fails "the timed-out build's processes are gone" pgrep -f 'sleep 3117'
+is "$(find "$LG_STATE/www/beta" -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')" 0 "a failed build leaves no tmp dir"
+
+# Two builds of one feature must not overlap.
+echo 900 >"$LG_T/beta.timeout"
+(lg_feature_build beta 2>/dev/null) &
+slow=$!
+t_kill_later "$slow"
+if wait_until 5 test -f "$LG_STATE/build/beta.lock/pid"; then
+  lg_feature_build beta 2>>"$T_TMP/err"
+  is "$?/$LG_BUILD_RESULT" 2/busy "a second build of the same feature is refused while one runs"
+  is "$(cat "$LG_STATE/build/beta.lock/pid")" "$slow" "the lock names the builder's own pid"
+else
+  fail "the slow build took the lock"
+fi
+lg_kill_tree KILL "$slow"
+wait "$slow" 2>/dev/null
+check "a killed build leaves its lock behind" test -d "$LG_STATE/build/beta.lock"
+echo ok >"$LG_T/beta.mode"
+lg_feature_build beta 2>"$T_TMP/err.lock"
+is "$?/$LG_BUILD_RESULT/$(lg_feature_state beta state)" 0/built/ok "a stale lock is detected and the build runs"
+check "the stale lock is mentioned" grep -q 'stale build lock' "$T_TMP/err.lock"
+
+# A FINGERPRINT command that fails gives no token, whatever it printed: the build runs every time.
+printf '#!/bin/sh\necho "find: /vault/x: Permission denied"\nexit 1\n' >"$LG_FEATURES_DIR/alpha/fp.sh"
+lg_feature_build alpha 2>>"$T_TMP/err"
+first=$LG_BUILD_RESULT
+lg_feature_build alpha 2>>"$T_TMP/err"
+is "$first/$LG_BUILD_RESULT" built/built "a failing FINGERPRINT command never skips the build"
+check_fails "its output is not recorded as a token" test -e "$LG_STATE/build/alpha.fingerprint"
+
+# An interrupted `build` cleans up after itself, and only after itself.
+echo slow >"$LG_T/beta.mode"
+"$LG" build beta >/dev/null 2>&1 &
+cli=$!
+t_kill_later "$cli"
+if wait_until 10 beta_building; then
+  kill -s TERM "$cli"
+  wait "$cli" 2>/dev/null
+  is "$?" 130 "an interrupted build exits 130"
+  check "an interrupted build leaves no lock, meta file or tmp dir" no_build_litter
+  check_fails "an interrupted build leaves no process" pgrep -f 'sleep 3117'
+else
+  fail "the build to interrupt started"
+fi
+echo ok >"$LG_T/beta.mode"
+# The signal lands before the lock attempt (the fingerprint is still running), and the lock is another build's.
+# The shell acts on it once the fingerprint's command substitution returns, hence a short sleep.
+slow_fp 3
+mkdir -p "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
+echo "$$" >"$LG_STATE/build/alpha.lock/pid"
+"$LG" build alpha >/dev/null 2>&1 &
+cli=$!
+t_kill_later "$cli"
+if wait_until 10 test -e "$LG_T/fp.started"; then
+  kill -s TERM "$cli"
+  wait "$cli" 2>/dev/null
+  is "$?" 130 "a build interrupted before it took the lock exits 130"
+  is "$(cat "$LG_STATE/build/alpha.lock/pid" 2>/dev/null)" "$$" "it leaves another build's lock alone"
+  check "it leaves another build's tmp dir alone" test -d "$LG_STATE/www/alpha/tmp.held"
+else
+  fail "the fingerprint command to interrupt started"
+fi
+rm -rf "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
+plain_fp
+
+# State is private to the user, whatever umask the caller has. Symlinks are left out: Linux gives every one mode 0777.
+(
+  umask 022
+  LG_STATE=$T_TMP/private "$LG" build alpha >/dev/null 2>&1
+)
+is "$(find "$T_TMP/private" ! -type l \( -perm -040 -o -perm -004 \) | wc -l | tr -d ' ')" 0 \
+  "nothing under LG_STATE is readable by group or others"
+is "$(find "$LG_STATE" -maxdepth 0 \( -perm -040 -o -perm -004 \))" "" "an existing LG_STATE is tightened to 0700"
+
+out=$(lg_cmd_build 2>/dev/null)
+is "$?" 1 "build returns 1 when a feature fails"
+is "$(printf '%s\n' "$out" | awk '{ print $1 "-" $2 }' | tr '\n' ' ')" "ok-alpha ok-beta FAIL-gamma " \
+  "build prints one line per feature"
+out=$("$LG" build alpha 2>/dev/null)
+is "$?/$out" "0/ok    alpha  3 pages" "lookingglass build <feature> builds one feature"
+check_fails "lookingglass build of an unknown feature fails" "$LG" build nope
+
+# ---- Caddyfile and routes --------------------------------------------------------------------------------------
+
+make_site
+start_caddy() {
+  XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
+    "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile >"$T_TMP/caddy.log" 2>&1 &
+  caddy=$!
+  t_kill_later "$caddy"
+  wait_until 15 answers
+}
+stop_caddy() {
+  kill "$caddy" 2>/dev/null
+  wait "$caddy" 2>/dev/null
+}
+
+t_conf 'ALLOWED_LOGINS=someone@example.com,other.one+tag@sub-domain.example.org'
+lg_load_config
+check "the Caddyfile is generated and validates (tcp)" lg_caddyfile_write
+check "the Caddyfile is already in caddy fmt form" "$LG_CADDY" fmt --diff "$LG_STATE/Caddyfile"
+check "tcp mode binds 127.0.0.1 only" grep -q '^	bind 127.0.0.1$' "$LG_STATE/Caddyfile"
+check_fails "tcp mode puts no host in the site address" grep -q "^http://[^:]" "$LG_STATE/Caddyfile"
+check "the portal root is the generated site" grep -q "root \\* \"$LG_STATE/site\"" "$LG_STATE/Caddyfile"
+bad_caddyfile() (
+  LG_STATE="$T_TMP/state {x}"
+  ! lg_caddyfile_print >/dev/null 2>&1
+)
+check "a brace in a path stops the generator" bad_caddyfile
+
+if start_caddy; then
+  # Auth: exact match of one header value, nothing else.
+  expect "auth: an allowed login gets 200" 200 / -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub portal</title>' "/ is the landing page"
+  expect "auth: the second allowed login gets 200" 200 / -H 'Tailscale-User-Login: other.one+tag@sub-domain.example.org'
+  expect "auth: an unlisted login gets 403" 403 / -H 'Tailscale-User-Login: mallory@example.com'
+  expect "auth: no header gets 403" 403 /
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub 403</title>' "403 answers with the 403 page"
+  is "$(header Content-Security-Policy)" "$LG_DENIED_CSP" "the 403 page has its own policy"
+  is "$(header Cache-Control)" no-store "errors are not stored"
+  expect "auth: an empty header gets 403" 403 / -H 'Tailscale-User-Login;'
+  expect "auth: a prefix of a login gets 403" 403 / -H 'Tailscale-User-Login: someone@example.co'
+  expect "auth: a superset of a login gets 403" 403 / -H 'Tailscale-User-Login: someone@example.com.evil.org'
+  expect "auth: a regex-style match gets 403" 403 / -H 'Tailscale-User-Login: someone@exampleXcom'
+  expect "auth: another case gets 403" 403 / -H 'Tailscale-User-Login: Someone@Example.com'
+  expect "auth: two headers, right then wrong, get 403" 403 / -H "$LOGIN" -H 'Tailscale-User-Login: mallory@example.com'
+  expect "auth: two headers, wrong then right, get 403" 403 / -H 'Tailscale-User-Login: mallory@example.com' -H "$LOGIN"
+  expect "auth: the right header twice gets 403" 403 / -H "$LOGIN" -H "$LOGIN"
+  expect "auth: two allowed logins in two headers get 403" 403 / \
+    -H "$LOGIN" -H 'Tailscale-User-Login: other.one+tag@sub-domain.example.org'
+  expect "auth: two allowed logins in one header get 403" 403 / \
+    -H 'Tailscale-User-Login: someone@example.com,other.one+tag@sub-domain.example.org'
+  expect "auth: a value of * gets 403" 403 / -H 'Tailscale-User-Login: *'
+  expect "auth: a placeholder as the value gets 403" 403 / -H 'Tailscale-User-Login: {args[:]}'
+  expect "auth: the header name is case-insensitive" 200 / -H 'tailscale-user-login: someone@example.com'
+  expect "auth: the stylesheet is 403 without a login" 403 /assets/lg.css
+  expect "auth: a feature is 403 without a login" 403 /alpha/page
+  expect "auth: a root file is 403 without a login" 403 /beta.json
+  expect "auth: a redirect is 403 without a login" 403 /alpha
+  expect "auth: POST without a login is 403, not 405" 403 / -X POST
+  expect "auth: a Range header does not cut the 403 page" 403 / -H 'Range: bytes=0-3'
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub 403</title>' "the 403 page is whole"
+  rm "$LG_STATE/site/errors/403.html"
+  expect "auth: 403 even when the 403 page is missing" 403 /
+  make_site
+
+  # Read-only.
+  for method in POST PUT DELETE PATCH OPTIONS; do
+    expect "read-only: $method is 405" 405 /beta.json -H "$LOGIN" -X "$method"
+  done
+  is "$(header Allow)" "GET, HEAD" "405 names the allowed methods"
+  expect "read-only: HEAD is allowed" 200 / -H "$LOGIN" --head
+
+  # Portal routes.
+  expect "portal: /assets/lg.css" 200 /assets/lg.css -H "$LOGIN"
+  is "$(header Content-Type)" "text/css; charset=utf-8" "the stylesheet is text/css"
+  expect "portal: /index.html is not a route" 404 /index.html -H "$LOGIN"
+  expect "portal: the error pages are not routes" 404 /errors/403.html -H "$LOGIN"
+  expect "portal: an unknown path is 404" 404 /nope -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub 404</title>' "404 answers with the 404 page"
+  expect "portal: a near-miss of a route is 404" 404 /alphax -H "$LOGIN"
+  expect "portal: path traversal is 404" 404 /alpha/../../etc/passwd -H "$LOGIN" --path-as-is
+
+  # Feature routes: pretty URLs, both SLASH modes, root files.
+  expect "feature: /alpha redirects to /alpha/" 308 /alpha -H "$LOGIN"
+  is "$(header Location)" /alpha/ "the redirect keeps the route prefix"
+  expect "feature: /alpha/ is the index" 200 /alpha/ -H "$LOGIN"
+  expect "feature: /alpha/page is page.html" 200 /alpha/page -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><p>alpha page</p>' "the extensionless URL serves the page"
+  expect "feature: /alpha/page.html also works" 200 /alpha/page.html -H "$LOGIN"
+  expect "feature: a directory without its slash redirects" 308 /alpha/sub -H "$LOGIN"
+  is "$(header Location)" /alpha/sub/ "the directory redirect keeps the route prefix"
+  expect "feature: /alpha/sub/ is that directory's index" 200 /alpha/sub/ -H "$LOGIN"
+  expect "feature: a miss inside a feature is 404" 404 /alpha/missing -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><p>alpha own 404</p>' "a feature's own 404.html is used"
+  expect "feature: SLASH=both serves /beta" 200 /beta -H "$LOGIN"
+  is "$(header Content-Security-Policy)" "default-src 'self'; img-src 'self' data:" "a feature's CSP is sent"
+  expect "feature: SLASH=both serves /beta/" 200 /beta/ -H "$LOGIN"
+  expect "feature: a root file is served at the root" 200 /beta.json -H "$LOGIN"
+  is "$(header Content-Type)" application/json "the root file has its type"
+  is "$(header Content-Security-Policy)" "$LG_PORTAL_CSP" "a root file has the portal policy"
+  expect "feature: a miss without an own 404.html gets the portal's" 404 /beta/missing -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub 404</title>' "the portal 404 page is used"
+
+  # Not built yet.
+  expect "unbuilt: /gamma/ is 503" 503 /gamma/ -H "$LOGIN"
+  is "$(cat "$T_TMP/body")" '<!doctype html><title>stub 503</title>' "503 answers with the 503 page"
+  expect "unbuilt: the portal still answers" 200 / -H "$LOGIN"
+  mv "$LG_STATE/www/beta/current" "$LG_STATE/www/beta/current.away"
+  expect "unbuilt: no current symlink is 503" 503 /beta -H "$LOGIN"
+  expect "unbuilt: a root file is 503 too" 503 /beta.json -H "$LOGIN"
+  ln -s versions/absent "$LG_STATE/www/beta/current"
+  expect "unbuilt: a dangling current symlink is 503" 503 /beta/ -H "$LOGIN"
+  rm "$LG_STATE/www/beta/current"
+  mv "$LG_STATE/www/beta/current.away" "$LG_STATE/www/beta/current"
+  expect "unbuilt: back to 200 once current is there" 200 /beta -H "$LOGIN"
+
+  # Headers.
+  expect "headers: GET /" 200 / -H "$LOGIN"
+  is "$(header Content-Security-Policy)" "$LG_PORTAL_CSP" "portal pages have the strict policy"
+  is "$(header X-Content-Type-Options)/$(header X-Frame-Options)/$(header Referrer-Policy)" \
+    nosniff/DENY/no-referrer "nosniff, no framing, no referrer"
+  is "$(header Cross-Origin-Resource-Policy)/$(header Cache-Control)" same-origin/no-cache \
+    "same-origin resources, revalidated"
+  is "$(header Server)" "" "no Server header"
+  etag=$(header Etag)
+  expect "headers: a matching ETag is 304" 304 / -H "$LOGIN" -H "If-None-Match: $etag"
+  expect "headers: an error" 404 /nope -H "$LOGIN"
+  is "$(header Server)/$(header Cache-Control)" /no-store "errors have no Server header and are not stored"
+
+  # The listener.
+  expect "tcp: any Host is served" 200 / -H "$LOGIN" -H 'Host: box.example.ts.net'
+  expect "tcp: any Host still needs a login" 403 / -H 'Host: box.example.ts.net'
+  curl -q -s -o /dev/null --max-time 3 "http://[::1]:$PORT/"
+  is "$?" 7 "tcp: nothing listens on ::1"
+  check "the access log has the login and the status" \
+    grep -q '"status":403,"login":"mallory@example.com"' "$T_TMP/caddy.log"
+  check_fails "the access log has no request headers" grep -q '"headers"' "$T_TMP/caddy.log"
+  stop_caddy
+else
+  fail "Caddy starts with the generated Caddyfile (tcp); see $T_TMP/caddy.log"
+  cat "$T_TMP/caddy.log"
+fi
+
+t_conf LISTEN=unix
+lg_load_config
+check "the Caddyfile is generated and validates (unix)" lg_caddyfile_write
+check "the Caddyfile is already in caddy fmt form (unix)" "$LG_CADDY" fmt --diff "$LG_STATE/Caddyfile"
+if start_caddy; then
+  case $(ls -l "$SOCKET_PATH") in
+    srw-------*) ok "unix: the socket is mode 0600" ;;
+    *) fail "unix: the socket is mode 0600" ;;
+  esac
+  expect "unix: an allowed login gets 200" 200 / -H "$LOGIN"
+  expect "unix: no header gets 403" 403 /
+  expect "unix: a feature is served" 200 /alpha/page -H "$LOGIN"
+  curl -q -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/"
+  is "$?" 7 "unix: no TCP listener"
+  stop_caddy
+  check_fails "unix: the socket is removed on stop" test -e "$SOCKET_PATH"
+else
+  fail "Caddy starts with the generated Caddyfile (unix); see $T_TMP/caddy.log"
+  cat "$T_TMP/caddy.log"
+fi
+
+# ---- serve -----------------------------------------------------------------------------------------------------
+
+# Everything `serve` starts mentions the temp dir or one of these on its command line.
+leftovers() {
+  # shellcheck disable=SC2009  # pgrep cannot print the full command line portably
+  ps -A -o pid,args | grep -e "$T_TMP" -e 'sleep 3117' | grep -v -e grep -e "tests/core.sh" || :
+}
+start_serve() {
+  "$LG" serve >>"$T_TMP/serve.log" 2>&1 &
+  serve=$!
+  t_kill_later "$serve"
+  wait_until 30 answers
+}
+
+t_conf
+lg_load_config
+rm -rf "$LG_STATE/www" "$LG_STATE/build"
+make_site
+echo ok >"$LG_T/beta.mode"
+if start_serve; then
+  ok "serve: Caddy answers"
+  is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: serve.pid holds the supervisor's pid"
+  case $(cat "$LG_STATE/serve.started") in
+    '' | *[!0-9]*) fail "serve: serve.started holds epoch seconds" ;;
+    *) ok "serve: serve.started holds epoch seconds" ;;
+  esac
+  expect "serve: no login is 403" 403 /
+  wait_until 15 state_is alpha ok && wait_until 15 state_is beta ok && wait_until 15 state_is gamma fail
+  is "$(lg_feature_state alpha state)/$(lg_feature_state beta state)/$(lg_feature_state gamma state)" \
+    ok/ok/fail "serve: every feature is built at start, a failing one included"
+  expect "serve: a built feature is served" 200 /alpha/page -H "$LOGIN"
+  expect "serve: the failed feature is 503, the portal is up" 503 /gamma/ -H "$LOGIN"
+
+  # beta has no fingerprint: it is rebuilt every INTERVAL (2 s). alpha's token is unchanged: it is not.
+  alpha_n=$(cat "$LG_T/alpha.n")
+  cur=$(readlink "$LG_STATE/www/beta/current")
+  check "serve: a feature is rebuilt on its interval" wait_until 10 current_changed beta "$cur"
+  cur=$(readlink "$LG_STATE/www/beta/current")
+  check "serve: and again on the next one" wait_until 10 current_changed beta "$cur"
+  is "$(cat "$LG_T/alpha.n")" "$alpha_n" "serve: an unchanged fingerprint is not rebuilt"
+  cur=$(readlink "$LG_STATE/www/alpha/current")
+  echo t3 >"$LG_T/alpha.token"
+  check "serve: a changed fingerprint is rebuilt within the interval" wait_until 10 current_changed alpha "$cur"
+
+  echo fail >"$LG_T/beta.mode"
+  check "serve: a build that starts failing is recorded" wait_until 10 state_is beta fail
+  expect "serve: its last good build is still served" 200 /beta -H "$LOGIN"
+  check "serve: the supervisor survives failing builds" kill -s 0 "$serve"
+
+  "$LG" serve >"$T_TMP/serve2.log" 2>&1
+  is "$?" 1 "serve: a second serve refuses to start"
+  check "serve: and says who holds the lock" grep -q "already running (pid $serve" "$T_TMP/serve2.log"
+  expect "serve: the first one is untouched" 200 /alpha/ -H "$LOGIN"
+  is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: the lock still names the first one"
+
+  # A long build of one feature does not hold up the others: each has its own slot.
+  echo slow >"$LG_T/beta.mode"
+  wait_until 10 beta_building || fail "serve: the slow build started"
+  cur=$(readlink "$LG_STATE/www/alpha/current")
+  echo t4 >"$LG_T/alpha.token"
+  check "serve: another feature is rebuilt while a slow build runs" wait_until 10 current_changed alpha "$cur"
+  cur=$(readlink "$LG_STATE/www/alpha/current")
+  echo t5 >"$LG_T/alpha.token"
+  check "serve: and rebuilt again" wait_until 10 current_changed alpha "$cur"
+  check "serve: the slow build is still running" pgrep -f 'sleep 3117'
+  check "serve: the slow build still holds its lock" test -d "$LG_STATE/build/beta.lock"
+
+  # TERM in the middle of a long build: everything stops, nothing is left.
+  caddy=$(cat "$LG_STATE/caddy.pid")
+  kill -s TERM "$serve"
+  wait_until 20 gone "$serve"
+  wait "$serve" 2>/dev/null
+  is "$?" 0 "serve: TERM is a clean stop (exit 0)"
+  check "serve: Caddy is gone after TERM" gone "$caddy"
+  is "$(leftovers)" "" "serve: no process is left after TERM"
+  check_fails "serve: serve.pid is removed" test -e "$LG_STATE/serve.pid"
+  check_fails "serve: nothing answers any more" answers
+  check "serve: the stopped build's lock, meta file and tmp dir are removed" no_build_litter
+else
+  fail "serve: Caddy answers; see the log below"
+  cat "$T_TMP/serve.log"
+fi
+
+# A stale pid file (a pid that is not a running serve) must not block the next start.
+echo ok >"$LG_T/beta.mode"
+echo "$$" >"$LG_STATE/serve.pid"
+if start_serve; then
+  ok "serve: a stale serve.pid is replaced"
+  is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: the lock names the new supervisor"
+  check "serve: the feature whose build was stopped builds again" wait_until 10 state_is beta ok
+  caddy=$(cat "$LG_STATE/caddy.pid")
+  kill -s KILL "$caddy"
+  wait_until 10 gone "$serve"
+  wait "$serve" 2>/dev/null
+  is "$?" 1 "serve: exits 1 when Caddy dies"
+  is "$(leftovers)" "" "serve: no process is left after Caddy died"
+  check_fails "serve: serve.pid is removed after Caddy died" test -e "$LG_STATE/serve.pid"
+else
+  fail "serve: a stale serve.pid is replaced; see the log below"
+  cat "$T_TMP/serve.log"
+fi
+
+# SIGKILL of the supervisor orphans Caddy; the next start must stop it before it binds.
+if start_serve; then
+  orphan=$(cat "$LG_STATE/caddy.pid")
+  kill -s KILL "$serve"
+  wait "$serve" 2>/dev/null
+  t_kill_later "$orphan"
+  sleep 3 # let a build that was running finish
+  if start_serve && wait_until 15 new_caddy "$orphan"; then
+    check "serve: a Caddy orphaned by SIGKILL is stopped by the next start" gone "$orphan"
+    # A scheduled job that is still in its fingerprint command holds no lock. A lock on its feature then belongs
+    # to another build (a hand-run one), and the stop must leave it and its tmp dir alone.
+    slow_fp 3117
+    if wait_until 15 test -e "$LG_T/fp.started"; then
+      mkdir -p "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
+      echo "$$" >"$LG_STATE/build/alpha.lock/pid"
+    else
+      fail "serve: the scheduled fingerprint command started"
+    fi
+    kill -s HUP "$serve"
+    wait_until 20 gone "$serve"
+    wait "$serve" 2>/dev/null
+    is "$?" 0 "serve: HUP is a clean stop too"
+    is "$(leftovers)" "" "serve: no process is left at the end"
+    is "$(cat "$LG_STATE/build/alpha.lock/pid" 2>/dev/null)" "$$" "serve: a stop leaves another build's lock alone"
+    check "serve: and its tmp dir" test -d "$LG_STATE/www/alpha/tmp.held"
+  else
+    fail "serve: starts again after SIGKILL; see the log below"
+    cat "$T_TMP/serve.log"
+  fi
+else
+  fail "serve: starts a third time; see the log below"
+  cat "$T_TMP/serve.log"
+fi
+
+t_summary

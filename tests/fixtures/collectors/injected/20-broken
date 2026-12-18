@@ -1,0 +1,5 @@
+#!/bin/sh
+# Prints something usable and then fails: the exit status wins.
+printf '{"id":"broken","group":"box","label":"FIXTURE-SECRET-MARKER","state":"ok"}\n'
+echo "FIXTURE-SECRET-MARKER on stderr" >&2
+exit 1

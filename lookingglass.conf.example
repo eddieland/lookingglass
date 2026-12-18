@@ -1,30 +1,47 @@
 # lookingglass config. Copy to lookingglass.conf (gitignored) and edit. Plain KEY=value lines, read by POSIX sh.
 # Secrets never go in the repo: if a future auth backend needs one (auth/github-oauth.md), it lives in lookingglass.conf
-# or an env file next to it, both gitignored.
+# or an env file next to it, both gitignored. A change here takes effect on `./lookingglass restart`.
 
 # Required. Comma-separated Tailscale logins allowed in, exactly as the Tailscale admin console shows them.
 ALLOWED_LOGINS=
 
-# The Obsidian vault /notes is built from. Read at runtime; never committed.
+# The Obsidian vault /notes is built from. Read at runtime; never committed. Keep it out of ~/Documents, ~/Desktop and
+# ~/Downloads on macOS: a background service may not read those (service/README.md).
 VAULT_PATH=~/vault
 
-# Vault paths never built into /notes (space-separated, relative to VAULT_PATH).
+# Vault paths never built into /notes: space-separated, no spaces inside an entry. Each entry is a glob matched
+# against the path from the top of VAULT_PATH, ignoring case: digests/ also excludes Digests/, but not
+# projects/digests/ (write */digests for that). Write a space in a folder name as ?, as in Daily?Notes/.
 EXCLUDE="digests/ .obsidian/ .trash/ templates/"
 
-# Unix socket Caddy listens on (mode 0600). Preferred transport for tailscale serve.
+# How Caddy listens: auto, unix or tcp.
+#   unix  the socket at SOCKET_PATH, mode 0600. Preferred: only this user and root can connect.
+#   tcp   127.0.0.1:PORT. Weaker: any process on the box can connect and claim any login.
+#   auto  the socket, unless the installer found that tailscale serve cannot use it and fell back to tcp
+#         (it records that in .run/listen).
+LISTEN=auto
 SOCKET_PATH=~/.local/state/lookingglass/caddy.sock
-
-# Fallback listener on 127.0.0.1, used only when tailscale serve cannot proxy to the socket.
 PORT=8484
+
+# The tailnet HTTPS port tailscale serve publishes the portal on. The installer never replaces a handler it did not
+# create: if 443 already serves something else on this node, use 8443 or 10000.
+TS_HTTPS_PORT=443
 
 # Seconds between rebuild checks. Notes rebuild only when the vault changed.
 NOTES_INTERVAL=900
 STATUS_INTERVAL=60
 
-# Title on the landing page.
+# Title in the bar of every portal page.
 SITE_TITLE=lookingglass
+
+# The disk check on /status: warn below this percentage of free space on the volume holding $HOME, fail below that one.
+DISK_WARN_PERCENT=15
+DISK_FAIL_PERCENT=5
 
 # Optional status collectors (space-separated): vault-git, status-file.
 OPTIONAL_COLLECTORS=
-# For status-file: a STATUS.md-style file to summarise (counts and timestamps only).
+# For vault-git: warn when the vault's last fetch or commit is older than this many hours. VAULT_PATH must be the top
+# of its own git repo.
+VAULT_SYNC_WARN_HOURS=24
+# For status-file: a STATUS.md-style file whose open "- [ ]" items are counted (counts and timestamps only).
 STATUS_FILE=

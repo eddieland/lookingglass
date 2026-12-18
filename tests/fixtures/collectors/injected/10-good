@@ -1,0 +1,3 @@
+#!/bin/sh
+# A healthy collector.
+printf '{"id":"good","group":"box","label":"Good","state":"ok","value":7,"unit":"things"}\n'

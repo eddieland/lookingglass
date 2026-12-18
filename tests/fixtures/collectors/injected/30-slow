@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prints a good object and then hangs: the timeout wins.
+printf '{"id":"slow","group":"box","label":"Slow","state":"ok"}\n'
+exec sleep 3117

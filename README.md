@@ -9,7 +9,7 @@ and two features in v1:
 Caddy serves everything on a unix socket (or `127.0.0.1` as a fallback) and checks who is asking. `tailscale serve`
 puts it on the tailnet over HTTPS. Nothing listens on a public interface, and nothing is ever exposed with Funnel.
 
-> Status: scaffold. [SPEC.md](SPEC.md) is the v1 design; the code is being built against it.
+[SPEC.md](SPEC.md) is the v1 design, [design/plan.md](design/plan.md) the look, and [AGENTS.md](AGENTS.md) the rules.
 
 ## Quickstart
 
@@ -20,24 +20,44 @@ cp lookingglass.conf.example lookingglass.conf   # set ALLOWED_LOGINS
 ./lookingglass doctor
 ```
 
-`install` needs no sudo and is safe to re-run. It fetches a pinned Caddy into `./.bin/`, a Node that matches `.nvmrc`
-if one is missing, builds every feature, starts the service (a user LaunchAgent on macOS, a systemd user unit on Linux)
-and configures `tailscale serve`.
+`install` needs no sudo and is safe to re-run. It needs `curl`, `tar`, `git` and a checksum tool, and it:
+
+1. fetches the pinned Caddy into `.bin/` and the pinned Node into `.cache/`, checking each against the checksum in
+   `lib/versions.sh` and the one the project publishes;
+2. builds the portal pages and every feature (the first notes build clones the pinned Quartz and runs `npm ci`);
+3. installs and starts the service: a LaunchAgent on macOS, a systemd user unit on Linux;
+4. points `tailscale serve` at it;
+5. runs `doctor`, which prints the tailnet URL.
+
+Where a step needs root it prints the one command to run and carries on. [service/README.md](service/README.md) covers
+a Mac with nobody logged in (automatic login, or the manual LaunchDaemon), the folders macOS protects, and lingering on
+Linux.
+
+Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, `doctor`. To update:
+`git pull && ./lookingglass restart`. Runtime state and build output live in `.run/`.
 
 ## Config
 
-`lookingglass.conf` is a shell file of `KEY=value` lines. It is gitignored; `lookingglass.conf.example` is the reference.
+`lookingglass.conf` is a shell file of `KEY=value` lines. It is gitignored;
+[`lookingglass.conf.example`](lookingglass.conf.example) is the reference. A change takes effect on `restart`.
 
 | Key | Default | Meaning |
 | :-- | :-- | :-- |
 | `ALLOWED_LOGINS` | none (required) | Comma-separated Tailscale logins allowed in, exactly as the admin console shows them |
 | `VAULT_PATH` | `~/vault` | The Obsidian vault `/notes` is built from |
-| `EXCLUDE` | `digests/ .obsidian/ .trash/ templates/` | Vault paths never built into `/notes` |
+| `EXCLUDE` | `digests/ .obsidian/ .trash/ templates/` | Vault paths never built into `/notes`: space-separated globs from the vault root, case ignored (a space is `?`) |
+| `LISTEN` | `auto` | `auto`, `unix` or `tcp`. `auto` uses the socket unless the installer had to fall back |
 | `SOCKET_PATH` | `~/.local/state/lookingglass/caddy.sock` | Unix socket Caddy listens on (mode 0600) |
-| `PORT` | `8484` | Fallback listener on `127.0.0.1` when `tailscale serve` cannot use the socket |
+| `PORT` | `8484` | The `127.0.0.1` port used in `tcp` mode |
+| `TS_HTTPS_PORT` | `443` | The tailnet HTTPS port `tailscale serve` uses. Pick 8443 or 10000 if 443 is taken |
 | `NOTES_INTERVAL` | `900` | Seconds between checks for vault changes |
 | `STATUS_INTERVAL` | `60` | Seconds between `status.json` refreshes |
-| `SITE_TITLE` | `lookingglass` | Title on the landing page |
+| `SITE_TITLE` | `lookingglass` | Title in the bar of every portal page |
+| `DISK_WARN_PERCENT` | `15` | The disk check warns below this much free space |
+| `DISK_FAIL_PERCENT` | `5` | The disk check fails below this much free space |
+| `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file` |
+| `VAULT_SYNC_WARN_HOURS` | `24` | `vault-git` warns when the vault's last fetch or commit is older |
+| `STATUS_FILE` | empty | For `status-file`: a Markdown file whose open `- [ ]` items are counted |
 
 ## Trust model
 
@@ -45,16 +65,58 @@ Auth is the `Tailscale-User-Login` header that `tailscale serve` adds to each re
 unless the header exactly matches one of `ALLOWED_LOGINS`. Anything that can reach Caddy directly can send that header
 itself, so the transport is the boundary: the unix socket is mode 0600, which leaves only the service's own user and
 root (tailscaled) able to connect. The `127.0.0.1` fallback is weaker: any local process could connect and claim any
-login. On a single-user box that is acceptable, and `doctor` says which transport is in use. A stronger option,
-oauth2-proxy with a GitHub OAuth App, is described in `auth/github-oauth.md`.
+login. On a single-user box that is acceptable, and `doctor` says which transport is in use.
+
+The built notes in `.run/` and the staged vault copy in `.cache/` are private to the service's user (the CLI runs with
+umask 077 and both directories are mode 0700), so another local account cannot read them from disk either.
+
+From Tailscale 1.106 only root may set a `unix:` serve target. With `LISTEN=auto` the installer tries the socket, then
+the TCP target; when both are refused it prints the one-time `sudo tailscale serve …` command to run by hand. It never
+touches a serve handler it did not create, and `doctor` fails loudly if Funnel is on for the portal's port.
+
+Every route is read-only: anything but GET and HEAD gets 405. A stronger login, oauth2-proxy with a GitHub OAuth App, is
+described in [auth/github-oauth.md](auth/github-oauth.md) and not built.
 
 ## Add a feature
 
-Add a directory `features/<name>/` with a manifest (name, route, build command, interval). The core is not edited. A
-failing build keeps the last good output and shows the failure on `/status`.
+Add a directory `features/<name>/` with a `manifest`; the core is not edited. The feature gets a route, a link in the
+bar, a card on the landing page and a row on `/status`. A failing build keeps the last good output online and shows the
+failure on `/status`. The manifest is `KEY=value` lines, sourced after the config.
+
+The service reads the manifests when it starts, so run `./lookingglass restart` after adding a feature or editing a
+manifest. An invalid manifest (a missing key, a route or root file claimed twice) stops the whole portal from starting,
+so check with `./lookingglass build <name>` or `./lookingglass doctor` first; `restart` refuses to act on one.
+
+The keys:
+
+| Key | Required | Meaning |
+| :-- | :-- | :-- |
+| `NAME` | yes | The directory name: lower-case letters, digits and `-` |
+| `ROUTE` | yes | `/` and one segment, such as `/notes` |
+| `BUILD` | yes | Run from the feature directory as `$BUILD <outdir>`; must write `<outdir>/index.html` and exit 0 |
+| `INTERVAL` | yes | Seconds between scheduler checks |
+| `TITLE` | yes | The bar link and the card title |
+| `SUMMARY` | yes | The card's one line |
+| `FINGERPRINT` | no | A command printing one token for the inputs; the build is skipped while it is unchanged |
+| `TIMEOUT` | no | Build timeout in seconds (default 900) |
+| `CSP` | no | Content-Security-Policy for the feature's pages (default `default-src 'self'` and no framing) |
+| `SLASH` | no | `redirect` (default) sends `/name` to `/name/`; `both` serves a single page at either |
+| `ROOT_FILES` | no | Files of the build also served at the site root (status uses `status.json`) |
+
+The build may write `count=<n>` and `count_unit=<word>` to the file named by `LG_FEATURE_META`; `/status` shows them.
+`features/status/collectors/README.md` describes how to add a status check.
+
+## Test
+
+```sh
+make check   # the lint, then tests/smoke.sh: needs make, uv, and the network on the first run
+```
 
 ## Uninstall
 
 ```sh
-./lookingglass uninstall   # stops and removes the service and the tailscale serve config; keeps the repo and the conf
+./lookingglass uninstall   # removes the service and lookingglass's own tailscale serve handler
 ```
+
+The checkout, `lookingglass.conf`, `.run/`, the downloads in `.bin/` and `.cache/`, and the logs stay. Delete the
+directory to remove them.

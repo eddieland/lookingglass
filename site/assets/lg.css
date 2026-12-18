@@ -1,0 +1,429 @@
+/* lookingglass portal stylesheet: tokens, then the seven components. No shadows, one radius, one breakpoint. */
+/* The colour pairs are measured (WCAG 2): every text pair is at least 4.8:1 in both themes. */
+:root {
+  --lg-ground: #f5f6f7;
+  --lg-surface: #ffffff;
+  --lg-ink: #16181d;
+  --lg-ink-2: #5a616c;
+  --lg-rule: #dde0e4;
+  --lg-accent: #2456d6;
+  --lg-ok: #18794e;
+  --lg-warn: #8f5200;
+  --lg-warn-tint: #fbebc8;
+  --lg-fail: #c4281c;
+  --lg-fail-on: #ffffff;
+  --lg-fail-tint: #fcebe9;
+  --lg-mute: #5f6670;
+  --lg-mute-tint: #e9ebee;
+  --lg-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --lg-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lg-ground: #0f1114;
+    --lg-surface: #181b20;
+    --lg-ink: #e8eaed;
+    --lg-ink-2: #a0a7b2;
+    --lg-rule: #2a2f37;
+    --lg-accent: #8ab0ff;
+    --lg-ok: #5fd08f;
+    --lg-warn: #edb95e;
+    --lg-warn-tint: #33290f;
+    --lg-fail: #ff8e82;
+    --lg-fail-on: #1a0e0c;
+    --lg-fail-tint: #33191a;
+    --lg-mute: #9aa1ab;
+    --lg-mute-tint: #23272e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--lg-ground);
+  color: var(--lg-ink);
+  font: 1.0625rem/1.5 var(--lg-ui);
+  font-variant-numeric: tabular-nums;
+}
+a {
+  color: var(--lg-accent);
+  text-underline-offset: 0.18em;
+}
+:focus-visible {
+  outline: 2px solid var(--lg-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+::selection {
+  background: var(--lg-accent);
+  color: var(--lg-surface);
+}
+code {
+  font: 0.875em var(--lg-code);
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
+}
+.lg-wrap {
+  width: 100%;
+  max-width: 752px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+/* bar */
+.lg-bar {
+  background: var(--lg-surface);
+  border-bottom: 1px solid var(--lg-rule);
+}
+.lg-bar .lg-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0 24px;
+  min-height: 52px;
+}
+.lg-bar a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--lg-ink-2);
+  font-size: 0.9375rem;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 0 2px;
+}
+.lg-bar a:hover {
+  color: var(--lg-ink);
+}
+/* A long title wraps inside the bar and pushes the links to a second row. */
+.lg-bar .lg-title {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--lg-ink);
+  font-weight: 600;
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.lg-bar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+.lg-bar nav a {
+  min-height: 44px;
+}
+.lg-bar [aria-current="page"] {
+  color: var(--lg-ink);
+  border-bottom-color: var(--lg-ink);
+}
+
+/* page */
+.lg-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+  padding-bottom: 24px;
+}
+
+/* badge */
+.lg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  font: 500 0.8125rem/1 var(--lg-ui);
+  padding: 0.4em 0.7em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: var(--lg-ok);
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease-out,
+    color 0.15s ease-out;
+}
+.lg-badge::before {
+  content: "";
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.lg-badge[data-state="warn"] {
+  color: var(--lg-warn);
+  background: var(--lg-warn-tint);
+}
+.lg-badge[data-state="fail"] {
+  color: var(--lg-fail-on);
+  background: var(--lg-fail);
+  border-color: var(--lg-fail);
+}
+.lg-badge[data-state="unknown"],
+.lg-badge[data-state="stale"] {
+  color: var(--lg-mute);
+  border-style: dashed;
+}
+.lg-badge[data-state="stale"] {
+  background: var(--lg-mute-tint);
+}
+
+/* verdict */
+.lg-verdict {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: start;
+  min-height: 84px;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+  padding: 16px;
+  transition: background-color 0.15s ease-out;
+}
+/* Without JavaScript nothing will ever fill the verdict in: the <noscript> notice stands in for it. */
+html:not(.lg-js) .lg-verdict[data-state="loading"] {
+  display: none;
+}
+.lg-verdict h1 {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 600;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.lg-verdict[data-state="warn"] {
+  background: var(--lg-warn-tint);
+  border-color: var(--lg-warn);
+}
+.lg-verdict[data-state="fail"] {
+  background: var(--lg-fail-tint);
+  border-color: var(--lg-fail);
+}
+.lg-verdict[data-state="stale"],
+.lg-verdict[data-state="unknown"] {
+  background: var(--lg-mute-tint);
+  border-color: var(--lg-mute);
+}
+.lg-verdict[data-state="warn"] .lg-badge,
+.lg-verdict[data-state="stale"] .lg-badge {
+  background: var(--lg-surface);
+}
+.lg-fresh {
+  grid-column: 1/-1;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+  margin: 0;
+  /* One line is reserved while loading, so nothing below moves when the data lands. */
+  min-height: 1.5em;
+}
+.lg-verdict:not([data-state="ok"]):not([data-state="loading"]) .lg-fresh {
+  color: var(--lg-ink);
+}
+
+/* notice */
+.lg-notice {
+  margin: 0;
+  font-size: 0.9375rem;
+  border: 1px solid var(--lg-rule);
+  background: var(--lg-surface);
+  border-radius: 6px;
+  padding: 12px 16px;
+}
+
+/* groups and rows */
+.lg-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.lg-groups:empty {
+  display: none;
+}
+.lg-group h2 {
+  margin: 0 0 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--lg-ink-2);
+}
+.lg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+}
+.lg-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  padding: 11px 0;
+}
+.lg-check + .lg-check {
+  border-top: 1px solid var(--lg-rule);
+}
+.lg-check .n {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.lg-check .m {
+  grid-column: 1;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+  overflow-wrap: anywhere;
+}
+.lg-check .m:empty {
+  display: none;
+}
+.lg-check .v:not(:empty) + .t:not(:empty)::before {
+  content: " · ";
+}
+.lg-check .lg-badge {
+  grid-row: 1/3;
+  grid-column: 2;
+  justify-self: end;
+}
+
+/* cards */
+.lg-cards {
+  display: grid;
+  gap: 12px;
+}
+/* The badge column is reserved before the badge exists, so the summary does not rewrap when status lands. */
+.lg-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, auto);
+  gap: 2px 12px;
+  align-items: start;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+  padding: 16px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s ease-out;
+}
+.lg-card:hover,
+.lg-card:focus-visible {
+  border-color: var(--lg-accent);
+}
+.lg-card:focus-visible {
+  border-radius: 6px;
+}
+.lg-card .n {
+  grid-column: 1;
+  font-weight: 600;
+  color: var(--lg-accent);
+  overflow-wrap: anywhere;
+}
+.lg-card .s {
+  grid-column: 1;
+  font-size: 0.9375rem;
+  color: var(--lg-ink-2);
+  overflow-wrap: anywhere;
+}
+.lg-card .f {
+  grid-column: 1/-1;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+  margin-top: 10px;
+  min-height: 1.5em;
+}
+.lg-card .lg-badge {
+  grid-row: 1/3;
+  grid-column: 2;
+  justify-self: end;
+}
+
+/* meta */
+.lg-meta {
+  margin: auto 0 0;
+  padding-top: 16px;
+  font-size: 0.8125rem;
+  color: var(--lg-ink-2);
+}
+.lg-meta a {
+  color: inherit;
+}
+.lg-host:not(:empty)::after {
+  content: " · ";
+}
+
+/* error pages */
+.lg-prose {
+  margin: 0;
+  max-width: 60ch;
+}
+
+@media (min-width: 600px) {
+  .lg-wrap {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  .lg-page {
+    gap: 20px;
+    padding-top: 28px;
+  }
+  .lg-verdict {
+    padding: 20px;
+  }
+  .lg-verdict h1 {
+    font-size: 1.5rem;
+  }
+  .lg-cards {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .lg-groups {
+    gap: 20px;
+  }
+  .lg-check {
+    grid-template-columns: 10rem minmax(0, 1fr) 6.5rem;
+  }
+  /* Value left, time right. When both do not fit on one line the time moves under the value, still on the right. */
+  .lg-check .m {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 16px;
+  }
+  .lg-check .v:not(:empty) + .t:not(:empty)::before {
+    content: none;
+  }
+  .lg-check .t {
+    margin-left: auto;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .lg-check .lg-badge {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

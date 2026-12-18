@@ -1,0 +1,31 @@
+#!/bin/sh
+# Free space on the volume that holds $HOME, as a percentage of what this user can use.
+# $HOME and not /: on macOS / is the sealed system volume, which never fills.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+
+warn=${DISK_WARN_PERCENT:-15}
+fail=${DISK_FAIL_PERCENT:-5}
+case $warn$fail in
+'' | *[!0-9]*) exit 1 ;;
+esac
+
+# lg_disk prints "free_percent free_kb total_kb".
+disk=$(lg_disk "$HOME")
+free=${disk%% *}
+case $free in
+'' | *[!0-9]*) exit 1 ;;
+esac
+
+if [ "$free" -lt "$fail" ]; then
+  state=fail
+elif [ "$free" -lt "$warn" ]; then
+  state=warn
+else
+  state=ok
+fi
+reason=
+[ "$state" = ok ] || reason=',"reason":"low_space"'
+printf '{"id":"disk","group":"box","label":"Disk","state":"%s","value":%s,"unit":"%% free"%s}\n' \
+  "$state" "$free" "$reason"

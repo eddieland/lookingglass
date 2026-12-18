@@ -1,0 +1,3 @@
+#!/bin/sh
+# Free text in a required field: the check cannot be trusted.
+printf '{"id":"badlabel","group":"portal","label":"<script>FIXTURE-SECRET-MARKER</script>","state":"ok","value":1}\n'

@@ -1,0 +1,4 @@
+#!/bin/sh
+# A check that ran and found something broken.
+printf '{"id":"failing","group":"portal","label":"Failing","state":"fail",'
+printf '"value":"stopped","at":"2026-12-18T14:00:00Z"}\n'

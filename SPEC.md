@@ -116,3 +116,50 @@ user, say exactly what failed and which fallback was used.
   and states only.
 - The repo is `eddieland/lookingglass` (private). `eddie-agentbox` has Write and its token covers it; `main` requires a
   pull request with one approval, and only admins may create `v*` tags.
+
+## Decisions made during the build
+
+Where these differ from the text above, these are what shipped.
+
+- **`LISTEN` and the fallback.** A new key, `LISTEN=auto|unix|tcp` (default `auto`). From Tailscale 1.106 only root
+  may set a `unix:` serve target, so "the CLI doesn't support it" became "the CLI refuses it". In `auto` the installer
+  tries the socket, then `127.0.0.1:PORT`; if the TCP target is accepted it writes `tcp` to `.run/listen` and
+  restarts the service onto it. If both are refused it prints the one-time `sudo tailscale serve …` command, prefers
+  the socket in it, and carries on to `doctor`.
+- **`TS_HTTPS_PORT`** (default 443) is the tailnet port `tailscale serve` uses. The installer never replaces a
+  handler it did not create, so a box whose 443 is taken sets 8443 or 10000.
+- **More config keys:** `DISK_WARN_PERCENT` (15), `DISK_FAIL_PERCENT` (5), `VAULT_SYNC_WARN_HOURS` (24),
+  `OPTIONAL_COLLECTORS` and `STATUS_FILE`. `lookingglass.conf.example` documents each.
+- **The 403 page inlines its stylesheet.** A denied visitor is refused `/assets/lg.css` too, so the page carries its
+  CSS in a `<style>` element and the 403 response has its own policy: `default-src 'none'; style-src
+  'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. Every other portal page keeps
+  `default-src 'self'`.
+- **Notes need a looser policy.** Quartz v4.5.2 does not run under `default-src 'self'`: its pages have an inline
+  script, the explorer uses `new Function()`, and syntax highlighting and MathJax write `style` attributes. The notes
+  manifest therefore sets `script-src 'self' 'unsafe-inline' 'unsafe-eval'` and `style-src 'self' 'unsafe-inline'`,
+  still with no other host allowed. A manifest `CSP` key carries this; `X-Frame-Options` follows the policy's
+  `frame-ancestors`.
+- **Node comes as a pinned tarball,** not through fnm or nvm: `lib/tools.sh` downloads it from nodejs.org into
+  `.cache/node/` and checks it against `lib/versions.sh` and the published `SHASUMS256.txt`, the same way as Caddy.
+  `.nvmrc` carries the same version. Quartz is pinned by tag and commit and installed with `npm ci --ignore-scripts`.
+- **`status.json` as shipped** is schema 1 as written in `design/plan.md`, with these points settled: `features[]`
+  lists every feature but status itself, each with `name, route, title, state, built_at, attempted_at, count,
+  count_unit, reason`; feature states count toward `counts` and the roll-up; a feature never built is `unknown` with
+  reason `not_built`; a build failure reason is `exit`, `timeout`, `no_output` or `publish`.
+- **Manifest keys** grew to `NAME ROUTE BUILD INTERVAL TITLE SUMMARY` plus the optional `FINGERPRINT TIMEOUT CSP
+  SLASH ROOT_FILES` (README, "Add a feature").
+- **Runtime state** lives in `.run/` (`LG_STATE`), downloads in `.bin/` and `.cache/`. Builds go to
+  `.run/www/<name>/versions/<id>/` behind a `current` symlink that is swapped with one rename; two versions are kept.
+- **The scheduler** gives every feature its own build slot: a feature never overlaps itself, but different features
+  build side by side, so a slow or hung notes build does not make `/status` stale. Stopping the service mid-build
+  removes that build's lock and half-built directory.
+- **An invalid manifest is fatal by design.** A missing key, or a route or root file claimed twice, stops `serve` and a
+  full `build` (a failing build does not). `restart` checks the manifests first and leaves a running service alone.
+- **State is private.** The CLI runs with umask 077 and keeps `.run/` and `.cache/` at mode 0700: they hold
+  note text, and the box has other local accounts.
+- **`EXCLUDE` entries are globs** matched from the vault root, ignoring case on every filesystem, so `digests/` also
+  leaves out `Digests/`.
+- **Doctor checks more than listed:** POST is 405, every feature route answers, Funnel on another port warns,
+  `status.json` is not stale, and the tailnet URL is probed from the box.
+- **CI** runs the full lint (`make lint`) and `tests/smoke.sh`, which runs the five package tests and then the
+  end-to-end assertions on a TCP port and on a unix socket.

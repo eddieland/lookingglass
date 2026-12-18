@@ -1,0 +1,110 @@
+@use "./base.scss";
+
+// lookingglass stylesheet for Quartz v4.5.2. Colours and fonts are set in quartz.config.ts; Quartz writes them as the
+// variables used here (--light, --lightgray, --gray, --dark, --secondary, --bodyFont, --codeFont).
+// With fontOrigin "local" and the names in quartz.config.ts, Quartz writes:
+//   --bodyFont: "system-ui", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, <emoji fonts>
+//   --codeFont: "ui-monospace", ui-monospace, SFMono-Regular, SF Mono, Menlo, monospace
+
+// 0. Follow the system theme. Quartz only switches to its dark colours when <html saved-theme="dark"> is set, and
+// only the Darkmode component's script sets it. That component is removed, so the dark colours are repeated here
+// under the media query. Keep them in step with darkMode in quartz.config.ts. `:root:root` outranks the plain
+// `:root` block Quartz appends after this file.
+:root {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:root {
+    --light: #181b20;
+    --lightgray: #2a2f37;
+    --gray: #9aa1ab;
+    --darkgray: #e8eaed;
+    --dark: #e8eaed;
+    --secondary: #8ab0ff;
+    --tertiary: #e8eaed;
+    --highlight: rgba(138, 176, 255, 0.1);
+    --textHighlight: #33290f;
+  }
+
+  // Code blocks carry both syntax themes; pick the dark one.
+  code[data-theme*=" "] {
+    color: var(--shiki-dark);
+    background-color: var(--shiki-dark-bg);
+  }
+
+  code[data-theme*=" "] span {
+    color: var(--shiki-dark);
+  }
+}
+
+// 1. Tags as small bordered labels.
+a.internal.tag-link {
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  background-color: transparent;
+  padding: 0 8px;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  color: var(--gray);
+}
+
+// 2. Callouts with a full 1px border and no side bar. Without Quartz's tinted background the per-type title
+// colours fall below 4.5:1, so the title is ink and only the icon and the fold chevron keep the type colour.
+// Quartz sets the colour on the inner <p>, hence the second selector.
+.callout {
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  background-color: transparent;
+}
+
+.callout .callout-title,
+.callout .callout-title > .callout-title-inner > p {
+  color: var(--dark);
+}
+
+// 3. Focus rings in the accent colour. Quartz removes the outline on several controls, hence !important.
+:focus-visible {
+  outline: 2px solid var(--secondary) !important;
+  outline-offset: 2px;
+}
+
+// 4. The footer is the way back to the portal. Quartz fades it to 70%, which takes the links below 4.5:1.
+// `body footer` outranks Quartz's `footer` rule wherever it lands in the bundle. Below desktop width the footer
+// sits right under the Backlinks list, so a top rule keeps its links from reading as backlinks; Quartz pulls the
+// list up by 1rem, which would put it on the rule.
+body footer {
+  opacity: 1;
+  border-top: 1px solid var(--lightgray);
+  margin-top: 2rem;
+  padding-top: 1rem;
+}
+
+body footer ul {
+  margin-top: 0;
+}
+
+// 5. Table of contents. Quartz fades headings that are not in view to 35% (and those in view to 75%), which is
+// under 4.5:1. Colour carries the in-view cue instead.
+ul.toc-content.overflow > li > a {
+  opacity: 1;
+  color: var(--gray);
+}
+
+ul.toc-content.overflow > li > a.in-view {
+  opacity: 1;
+  color: var(--dark);
+}
+
+// 6. The phone explorer panel is 100vw wide but starts inside the body's 1rem padding, so it ran 1rem off the
+// screen and clipped long titles. 800px is Quartz's $mobile breakpoint (quartz/styles/variables.scss): re-check
+// on a Quartz bump.
+@media all and (max-width: 800px) {
+  .explorer .explorer-content {
+    left: -1rem;
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+}
