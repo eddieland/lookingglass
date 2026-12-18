@@ -1,0 +1,7 @@
+# Feature manifest: KEY=value lines, sourced by POSIX sh after the config is loaded.
+# BUILD is run from this directory as `$BUILD <outdir>` and must write the finished site into <outdir>.
+# The core swaps <outdir> into place only when BUILD exits 0, so a failed build keeps the last good one.
+NAME=notes
+ROUTE=/notes
+BUILD=./build.sh
+INTERVAL=$NOTES_INTERVAL

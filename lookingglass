@@ -1,0 +1,43 @@
+#!/bin/sh
+# lookingglass: the one entry point. See SPEC.md ("CLI") for what each subcommand must do.
+set -eu
+
+LG_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export LG_ROOT
+
+# shellcheck source=lib/config.sh
+. "$LG_ROOT/lib/config.sh"
+
+usage() {
+  cat <<USAGE
+usage: lookingglass <command>
+
+  install            fetch pinned tools, build, install the service, configure tailscale serve
+  build [feature]    build every feature, or one
+  serve              run Caddy and the rebuild scheduler in the foreground
+  start|stop|restart control the service
+  status             show the service state
+  logs               show the service logs
+  doctor             verify the whole install
+  uninstall          remove the service and the tailscale serve config
+USAGE
+}
+
+todo() {
+  lg_die "'$1' is not implemented yet (see SPEC.md)"
+}
+
+cmd=${1:-help}
+case $cmd in
+  help | -h | --help)
+    usage
+    ;;
+  install | build | serve | start | stop | restart | status | logs | doctor | uninstall)
+    lg_load_config
+    todo "$cmd"
+    ;;
+  *)
+    usage >&2
+    exit 64
+    ;;
+esac

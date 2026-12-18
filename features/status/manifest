@@ -1,0 +1,5 @@
+# Feature manifest: see features/notes/manifest for the format.
+NAME=status
+ROUTE=/status
+BUILD=./build.sh
+INTERVAL=$STATUS_INTERVAL
