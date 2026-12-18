@@ -277,6 +277,8 @@ fetching `/status.json` when no fixture is loaded.
 - **History.** A strip of each check's last runs would show when a problem began. It needs the aggregator to keep a
   short log, so it is left out of version 1.
 - **Host name on the page.** The meta line shows it. Drop it if the tailnet name should not appear on screen.
+- **More visibility.** A sessions page, and what else the box could show, are proposed in
+  [visibility.md](visibility.md).
 
 ## Decisions made during the build
 
