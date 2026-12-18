@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Status · lookingglass</title>
+    <link rel="stylesheet" href="lg.css" />
+    <script src="fixtures.js"></script>
+  </head>
+  <body>
+    <header class="lg-bar">
+      <div class="lg-wrap">
+        <a class="lg-title" href="landing.html">lookingglass</a>
+        <nav aria-label="Features">
+          <a href="notes.html">Notes</a><a href="status.html" aria-current="page">Status</a>
+        </nav>
+      </div>
+    </header>
+    <main class="lg-wrap lg-page">
+      <section class="lg-verdict" data-state="loading" aria-live="polite">
+        <h1>Reading status…</h1>
+        <p class="lg-fresh"></p>
+      </section>
+      <p class="lg-notice" hidden></p>
+      <div id="lg-groups"></div>
+      <p class="lg-meta"><span id="lg-host"></span> · updates every 60 s · <a href="#">status.json</a></p>
+    </main>
+    <script src="status.js"></script>
+  </body>
+</html>
