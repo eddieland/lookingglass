@@ -1,0 +1,402 @@
+<!doctype html>
+<!--
+  Component gallery, never served. Open this file from disk: it needs no server and no network.
+  The frames are the real stylesheet and the real status.js, fed by tests/fixtures/status/*.json through
+  fixtures.js and gallery.js. Check it in light and dark (it follows the system) at 390px and 1280px.
+-->
+<html lang="en" class="lg-js">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>lookingglass component gallery</title>
+    <link rel="stylesheet" href="../../site/assets/lg.css" />
+    <style>
+      /* Gallery chrome only. Everything inside a .g-box or a frame is styled by lg.css alone. */
+      .g-page {
+        display: block;
+        padding: 16px 0 48px;
+      }
+      .g-page > * {
+        margin-left: 16px;
+        margin-right: 16px;
+      }
+      .g-page > h1 {
+        font-size: 1.5rem;
+        margin-top: 0;
+        margin-bottom: 4px;
+      }
+      .g-page > h2 {
+        font-size: 1.25rem;
+        margin-top: 32px;
+        margin-bottom: 8px;
+        padding-top: 16px;
+        border-top: 1px solid var(--lg-rule);
+      }
+      .g-case > h3 {
+        font-size: 0.9375rem;
+        margin: 24px 0 0;
+      }
+      .g-page > p,
+      .g-case > p {
+        font-size: 0.875rem;
+        color: var(--lg-ink-2);
+        margin-top: 0;
+        margin-bottom: 8px;
+        max-width: 80ch;
+      }
+      .g-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+      .g-box {
+        border: 1px dashed var(--lg-rule);
+        margin-bottom: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .g-box.g-pad {
+        padding: 16px;
+      }
+      .g-case {
+        margin: 0;
+      }
+      .g-case > h3,
+      .g-case > p {
+        margin-left: 16px;
+        margin-right: 16px;
+      }
+      .g-frames {
+        display: grid;
+        gap: 16px;
+      }
+      .g-frame {
+        display: block;
+        width: 100%;
+        height: 520px;
+        border: 0;
+        border-top: 1px dashed var(--lg-rule);
+        border-bottom: 1px dashed var(--lg-rule);
+      }
+      .g-frame.g-tall {
+        height: 1500px;
+      }
+      @media (min-width: 600px) {
+        .g-frames {
+          grid-template-columns: 1fr 1fr;
+          margin: 0 16px;
+        }
+        .g-frame {
+          height: 620px;
+          border: 1px dashed var(--lg-rule);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="g-page">
+      <h1>lookingglass components</h1>
+      <p>
+        Seven components: bar, verdict, badge, freshness, check row, feature card, notice. Each state below is the
+        shipped stylesheet and script with a fixture in place of <code>/status.json</code>.
+      </p>
+
+      <h2>Badge</h2>
+      <div class="g-box g-pad">
+        <div class="g-row">
+          <span class="lg-badge" data-state="ok">OK</span>
+          <span class="lg-badge" data-state="warn">Warning</span>
+          <span class="lg-badge" data-state="fail">Failing</span>
+          <span class="lg-badge" data-state="unknown">Unknown</span>
+          <span class="lg-badge" data-state="stale">Stale</span>
+        </div>
+      </div>
+
+      <h2>Bar</h2>
+      <p>With the current page marked, with a long title (it wraps and the links drop to a second row), and bare.</p>
+      <div class="g-box">
+        <header class="lg-bar">
+          <div class="lg-wrap">
+            <a class="lg-title" href="#">lookingglass</a>
+            <nav aria-label="Features"><a href="#">Notes</a><a href="#" aria-current="page">Status</a></nav>
+          </div>
+        </header>
+        <header class="lg-bar">
+          <div class="lg-wrap">
+            <a class="lg-title" href="#"
+              >The looking glass on the small always-on box in the cupboard under the stairs, second floor</a
+            >
+            <nav aria-label="Features, long title"><a href="#">Notes</a><a href="#">Status</a></nav>
+          </div>
+        </header>
+        <header class="lg-bar">
+          <div class="lg-wrap">
+            <a class="lg-title" href="#">Averyveryverylongsitetitlewithoutasinglespaceinitanywhereatallnotone</a>
+            <nav aria-label="Features, unbroken title"><a href="#">Notes</a><a href="#">Status</a></nav>
+          </div>
+        </header>
+        <header class="lg-bar">
+          <div class="lg-wrap"><span class="lg-title">lookingglass</span></div>
+        </header>
+      </div>
+
+      <h2>Verdict and freshness</h2>
+      <p>Static copies of every state; the frames further down show the same component filled in by the script.</p>
+      <div class="g-box g-pad">
+        <section class="lg-verdict" data-state="loading">
+          <h1>Reading status…</h1>
+          <p class="lg-fresh"></p>
+        </section>
+        <section class="lg-verdict" data-state="ok">
+          <h1>All 7 checks OK</h1>
+          <span class="lg-badge" data-state="ok">OK</span>
+          <p class="lg-fresh">Updated 40 s ago · 14:02</p>
+        </section>
+        <section class="lg-verdict" data-state="warn">
+          <h1>1 of 7 needs attention</h1>
+          <span class="lg-badge" data-state="warn">Warning</span>
+          <p class="lg-fresh">Updated 40 s ago · 14:02</p>
+        </section>
+        <section class="lg-verdict" data-state="fail">
+          <h1>1 of 7 failing</h1>
+          <span class="lg-badge" data-state="fail">Failing</span>
+          <p class="lg-fresh">Updated 40 s ago · 14:02</p>
+        </section>
+        <section class="lg-verdict" data-state="unknown">
+          <h1>3 of 7 could not be checked</h1>
+          <span class="lg-badge" data-state="unknown">Unknown</span>
+          <p class="lg-fresh">Updated 40 s ago · 14:02</p>
+        </section>
+        <section class="lg-verdict" data-state="stale">
+          <h1>Status is stale</h1>
+          <span class="lg-badge" data-state="stale">Stale</span>
+          <p class="lg-fresh">Last update 14 min ago · 13:49</p>
+        </section>
+        <section class="lg-verdict" data-state="stale">
+          <h1>Status is unavailable</h1>
+          <span class="lg-badge" data-state="stale">Stale</span>
+          <p class="lg-fresh">The page could not read status.json.</p>
+        </section>
+      </div>
+
+      <h2>Notice</h2>
+      <p>The stale notice, and the one a visitor without JavaScript gets in place of the verdict.</p>
+      <div class="g-box g-pad">
+        <p class="lg-notice">
+          The status updater has not written since 13:49. The values shown are the last ones it recorded. Run
+          <code>./lookingglass doctor</code> on the box.
+        </p>
+        <p class="lg-notice">
+          The state of the box needs JavaScript. The links below still work, and the raw data is at
+          <a href="#">status.json</a>.
+        </p>
+      </div>
+
+      <h2>Check rows</h2>
+      <p>Each state, with a reason, with a "last OK" time, with no value at all, and with a value that wraps.</p>
+      <div class="g-box g-pad">
+        <section class="lg-group">
+          <h2>Box</h2>
+          <ul class="lg-list">
+            <li class="lg-check">
+              <span class="n">Uptime</span><span class="m"><span class="v">12 d 4 h</span></span
+              ><span class="lg-badge" data-state="ok">OK</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">Vault sync</span
+              ><span class="m"><span class="v">behind</span><span class="t">3 h ago · 10:58</span></span
+              ><span class="lg-badge" data-state="warn">Warning</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">Notes build</span
+              ><span class="m"
+                ><span class="v">Build failed · serving the last good build</span
+                ><span class="t">built 18 min ago · 13:45</span></span
+              ><span class="lg-badge" data-state="fail">Failing</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">Tailscale</span
+              ><span class="m"><span class="v">Timed out</span><span class="t">last OK 3 min ago</span></span
+              ><span class="lg-badge" data-state="unknown">Unknown</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">Disk</span><span class="m"><span class="v">81% free</span></span
+              ><span class="lg-badge" data-state="stale">Stale</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">No value</span><span class="m"></span><span class="lg-badge" data-state="ok">OK</span>
+            </li>
+            <li class="lg-check">
+              <span class="n">A label of thirty two characters</span
+              ><span class="m"
+                ><span class="v">abcdefghijklmnopqrstuvwx · abcdefghijklmnopqrstuvwx abcdefghijklmnop</span
+                ><span class="t">last OK 40 s ago</span></span
+              ><span class="lg-badge" data-state="warn">Warning</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <h2>Feature cards</h2>
+      <p>Each state, and a card with no status entry (no badge, an empty fact line).</p>
+      <div class="g-box g-pad">
+        <div class="lg-cards">
+          <a class="lg-card" href="#"
+            ><span class="n">Notes</span><span class="s">The vault, built by Quartz</span
+            ><span class="lg-badge" data-state="ok">OK</span
+            ><span class="f">212 pages · built 3 min ago · 14:00</span></a
+          >
+          <a class="lg-card" href="#"
+            ><span class="n">Status</span><span class="s">Checks on this box</span
+            ><span class="lg-badge" data-state="warn">Warning</span
+            ><span class="f">7 checks · 1 needs a look</span></a
+          >
+          <a class="lg-card" href="#"
+            ><span class="n">Notes</span><span class="s">The vault, built by Quartz</span
+            ><span class="lg-badge" data-state="fail">Failing</span
+            ><span class="f">212 pages · built 18 min ago · 13:45</span></a
+          >
+          <a class="lg-card" href="#"
+            ><span class="n">Notes</span><span class="s">The vault, built by Quartz</span
+            ><span class="lg-badge" data-state="unknown">Unknown</span><span class="f">Not built yet</span></a
+          >
+          <a class="lg-card" href="#"
+            ><span class="n">Status</span><span class="s">Checks on this box</span
+            ><span class="lg-badge" data-state="stale">Stale</span
+            ><span class="f">7 checks · all OK as of 13:49</span></a
+          >
+          <a class="lg-card" href="#"
+            ><span class="n">Extra</span><span class="s">A feature with no status entry</span><span class="f"></span
+          ></a>
+        </div>
+      </div>
+
+      <h2>Error pages</h2>
+      <p>The body of 403, 404 and 503. The 403 page has the bare bar and no link.</p>
+      <div class="g-box g-pad">
+        <section class="lg-verdict" data-state="unknown">
+          <h1>You are not on the allow list</h1>
+          <span class="lg-badge" data-state="unknown">403</span>
+          <p class="lg-fresh">This portal only admits named Tailscale logins.</p>
+        </section>
+        <p class="lg-prose">
+          If this box is yours, add your Tailscale login to <code>ALLOWED_LOGINS</code> in
+          <code>lookingglass.conf</code>, then run <code>./lookingglass restart</code>.
+        </p>
+        <section class="lg-verdict" data-state="unknown">
+          <h1>Nothing at this address</h1>
+          <span class="lg-badge" data-state="unknown">404</span>
+          <p class="lg-fresh">The portal has no page here.</p>
+        </section>
+        <p class="lg-prose">Go back to the <a href="#">front page</a>, or pick a feature from the bar above.</p>
+        <section class="lg-verdict" data-state="unknown">
+          <h1>This page has not been built yet</h1>
+          <span class="lg-badge" data-state="unknown">503</span>
+          <p class="lg-fresh">The feature at this address has no build to serve.</p>
+        </section>
+        <p class="lg-prose">
+          The first build may still be running. <a href="#">Status</a> shows the state of each build, and the
+          <a href="#">front page</a> lists what is ready.
+        </p>
+      </div>
+
+      <h2>Pages in every state</h2>
+      <p>Left (or first): the landing page. Right (or second): the status page. Both run the shipped status.js.</p>
+      <section class="g-case" id="loading">
+        <h3>Loading</h3>
+        <p>The fetch never answers. No badge anywhere; nothing moves when data lands.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Loading" src="landing.html?state=loading"></iframe>
+          <iframe class="g-frame" title="Status page: Loading" src="status.html?state=loading"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="ok">
+        <h3>All OK</h3>
+        <p>ok.json</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: All OK" src="landing.html?state=ok"></iframe>
+          <iframe class="g-frame" title="Status page: All OK" src="status.html?state=ok"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="warn">
+        <h3>Warning</h3>
+        <p>warn.json: the vault sync is behind.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Warning" src="landing.html?state=warn"></iframe>
+          <iframe class="g-frame" title="Status page: Warning" src="status.html?state=warn"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="fail">
+        <h3>Failing</h3>
+        <p>fail.json: a failed build keeps its row and its last good build; one collector timed out.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Failing" src="landing.html?state=fail"></iframe>
+          <iframe class="g-frame" title="Status page: Failing" src="status.html?state=fail"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="unknown">
+        <h3>Unknown</h3>
+        <p>unknown.json: unreadable collector output, and a feature that has never been built (all nulls).</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Unknown" src="landing.html?state=unknown"></iframe>
+          <iframe class="g-frame" title="Status page: Unknown" src="status.html?state=unknown"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="stale">
+        <h3>Stale</h3>
+        <p>stale.json: generated more than three intervals ago. Every badge reads Stale; the values stay.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Stale" src="landing.html?state=stale"></iframe>
+          <iframe class="g-frame" title="Status page: Stale" src="status.html?state=stale"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="failed">
+        <h3>Status is unavailable</h3>
+        <p>The fetch fails before any data was read.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Status is unavailable" src="landing.html?state=failed"></iframe>
+          <iframe class="g-frame" title="Status page: Status is unavailable" src="status.html?state=failed"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="empty">
+        <h3>No checks reported</h3>
+        <p>empty.json: zero checks and zero features, treated as unknown.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: No checks reported" src="landing.html?state=empty"></iframe>
+          <iframe class="g-frame" title="Status page: No checks reported" src="status.html?state=empty"></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="edge">
+        <h3>Long title, a card with no status entry, long values</h3>
+        <p>The title wraps, the links drop to a second row, the third card has no badge, the long value wraps.</p>
+        <div class="g-frames">
+          <iframe
+            class="g-frame"
+            title="Landing page: Long title, a card with no status entry, long values"
+            src="landing.html?state=warn&amp;title=long&amp;extra=1&amp;long=1"
+          ></iframe>
+          <iframe
+            class="g-frame"
+            title="Status page: Long title, a card with no status entry, long values"
+            src="status.html?state=warn&amp;title=long&amp;extra=1&amp;long=1"
+          ></iframe>
+        </div>
+      </section>
+      <section class="g-case" id="twenty">
+        <h3>Twenty rows</h3>
+        <p>The status page just gets longer: no pagination, no collapsing.</p>
+        <div class="g-frames">
+          <iframe class="g-frame" title="Landing page: Twenty rows" src="landing.html?state=ok&amp;rows=20"></iframe>
+          <iframe
+            class="g-frame g-tall"
+            title="Status page: Twenty rows"
+            src="status.html?state=ok&amp;rows=20"
+          ></iframe>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

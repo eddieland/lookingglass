@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-18T14:03:00Z",
+  "interval": 60,
+  "host": "examplebox",
+  "state": "unknown",
+  "counts": {
+    "ok": 4,
+    "warn": 0,
+    "fail": 0,
+    "unknown": 3
+  },
+  "checks": [
+    {
+      "id": "uptime",
+      "group": "box",
+      "label": "Uptime",
+      "state": "ok",
+      "value": 1051200,
+      "unit": "seconds",
+      "at": null,
+      "last_ok_at": "2026-12-18T14:03:00Z",
+      "reason": null
+    },
+    {
+      "id": "disk",
+      "group": "box",
+      "label": "Disk",
+      "state": "unknown",
+      "value": null,
+      "unit": null,
+      "at": null,
+      "last_ok_at": "2026-12-18T13:58:00Z",
+      "reason": "bad_json"
+    },
+    {
+      "id": "tailscale",
+      "group": "box",
+      "label": "Tailscale",
+      "state": "ok",
+      "value": "connected",
+      "unit": null,
+      "at": null,
+      "last_ok_at": "2026-12-18T14:03:00Z",
+      "reason": null
+    },
+    {
+      "id": "service",
+      "group": "portal",
+      "label": "Service",
+      "state": "unknown",
+      "value": null,
+      "unit": null,
+      "at": null,
+      "last_ok_at": null,
+      "reason": "exit"
+    },
+    {
+      "id": "vault_git",
+      "group": "optional",
+      "label": "Vault sync",
+      "state": "ok",
+      "value": null,
+      "unit": null,
+      "at": "2026-12-18T13:41:00Z",
+      "last_ok_at": "2026-12-18T14:03:00Z",
+      "reason": null
+    },
+    {
+      "id": "status_file",
+      "group": "optional",
+      "label": "Status file",
+      "state": "ok",
+      "value": 4,
+      "unit": "open",
+      "at": "2026-12-18T09:15:00Z",
+      "last_ok_at": "2026-12-18T14:03:00Z",
+      "reason": null
+    }
+  ],
+  "features": [
+    {
+      "name": "notes",
+      "route": "/notes",
+      "title": "Notes",
+      "state": "unknown",
+      "built_at": null,
+      "attempted_at": null,
+      "count": null,
+      "count_unit": null,
+      "reason": "not_built"
+    }
+  ]
+}
