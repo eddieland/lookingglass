@@ -139,6 +139,12 @@ Where these differ from the text above, these are what shipped.
   manifest therefore sets `script-src 'self' 'unsafe-inline' 'unsafe-eval'` and `style-src 'self' 'unsafe-inline'`,
   still with no other host allowed. A manifest `CSP` key carries this; `X-Frame-Options` follows the policy's
   `frame-ancestors`.
+- **Notes carry the portal's bar and never have an empty home page.** The Quartz layout adds the same bar as `/` and
+  `/status` to every notes page (`SITE_TITLE` and one link per feature, passed in by the build), and the notes sit
+  on the portal's grey ground in bordered panels. A vault with no `index.md` gets a home page listing its top-level
+  folders and the ten notes changed last; a vault with one keeps it and gets the recent notes under it. A note that
+  opens with its own `# Heading` takes it as its title, printed once. The notes rebuild when `SITE_TITLE` or a
+  feature's title or route changes. `design/plan.md` has the details.
 - **Node comes as a pinned tarball,** not through fnm or nvm: `lib/tools.sh` downloads it from nodejs.org into
   `.cache/node/` and checks it against `lib/versions.sh` and the published `SHASUMS256.txt`, the same way as Caddy.
   `.nvmrc` carries the same version. Quartz is pinned by tag and commit and installed with `npm ci --ignore-scripts`.

@@ -100,11 +100,13 @@ check_fails "a missing template is an error" lg_site_render "$T_TMP/no-such.tmpl
 # --- lg_site_build with the stub features -----------------------------------------------------------------
 
 check "lg_site_build succeeds" lg_site_build
-for f in index.html assets/lg.css assets/status.js errors/403.html errors/404.html errors/503.html; do
+for f in index.html assets/lg.css assets/status.js assets/icon.png errors/403.html errors/404.html \
+  errors/503.html; do
   check "site/$f exists and is not empty" test -s "$SITE/$f"
 done
 check "assets/lg.css is the source file" cmp -s "$ROOT/site/assets/lg.css" "$SITE/assets/lg.css"
 check "assets/status.js is the source file" cmp -s "$ROOT/site/assets/status.js" "$SITE/assets/status.js"
+check "assets/icon.png is the source file" cmp -s "$ROOT/site/assets/icon.png" "$SITE/assets/icon.png"
 check "no scratch directory is left behind" sh -c '! ls -d "$1"/site.tmp.* 2>/dev/null | grep -q .' sh "$LG_STATE"
 check "lg_site_build can run again over its own output" lg_site_build
 
@@ -167,6 +169,7 @@ for f in "$SITE/index.html" "$SITE/errors/404.html" "$SITE/errors/503.html" "$pa
   check_fails "$n: every <script> is a same-origin file" sh -c '
     grep -i "<script" "$1" | grep -vq "<script src=\"/assets/[a-z.]*\"></script>"' sh "$f"
   check "$n: loads the stylesheet by absolute path" has "$f" '<link rel="stylesheet" href="/assets/lg.css" />'
+  check "$n: links the icon, so no browser asks for /favicon.ico" has "$f" '<link rel="icon" href="/assets/icon.png" />'
 done
 check "landing: loads status.js by absolute path" has "$index" '<script src="/assets/status.js"></script>'
 check "status page: loads status.js by absolute path" has "$page" '<script src="/assets/status.js"></script>'

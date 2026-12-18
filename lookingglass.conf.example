@@ -31,7 +31,7 @@ TS_HTTPS_PORT=443
 NOTES_INTERVAL=900
 STATUS_INTERVAL=60
 
-# Title in the bar of every portal page.
+# Title in the bar of every page, the notes included.
 SITE_TITLE=lookingglass
 
 # The disk check on /status: warn below this percentage of free space on the volume holding $HOME, fail below that one.

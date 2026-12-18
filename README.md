@@ -52,7 +52,7 @@ Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, 
 | `TS_HTTPS_PORT` | `443` | The tailnet HTTPS port `tailscale serve` uses. Pick 8443 or 10000 if 443 is taken |
 | `NOTES_INTERVAL` | `900` | Seconds between checks for vault changes |
 | `STATUS_INTERVAL` | `60` | Seconds between `status.json` refreshes |
-| `SITE_TITLE` | `lookingglass` | Title in the bar of every portal page |
+| `SITE_TITLE` | `lookingglass` | Title in the bar of every page, the notes included |
 | `DISK_WARN_PERCENT` | `15` | The disk check warns below this much free space |
 | `DISK_FAIL_PERCENT` | `5` | The disk check fails below this much free space |
 | `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file` |

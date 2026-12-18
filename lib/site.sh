@@ -111,7 +111,8 @@ lg_site_build() {
   mkdir -p "$_lg_site_tmp/assets" "$_lg_site_tmp/errors" "$_lg_site_out/assets" "$_lg_site_out/errors" || return 1
 
   _lg_site_rc=0
-  cp "$_lg_site_src/assets/lg.css" "$_lg_site_src/assets/status.js" "$_lg_site_tmp/assets/" || _lg_site_rc=1
+  cp "$_lg_site_src/assets/lg.css" "$_lg_site_src/assets/status.js" "$_lg_site_src/assets/icon.png" \
+    "$_lg_site_tmp/assets/" || _lg_site_rc=1
   lg_site_render "$_lg_site_src/templates/index.html" "$_lg_site_tmp/index.html" / || _lg_site_rc=1
   lg_site_render "$_lg_site_src/templates/404.html" "$_lg_site_tmp/errors/404.html" || _lg_site_rc=1
   lg_site_render "$_lg_site_src/templates/503.html" "$_lg_site_tmp/errors/503.html" || _lg_site_rc=1
@@ -121,7 +122,8 @@ lg_site_build() {
   unset _LG_SITE_INLINE_CSS
 
   if [ "$_lg_site_rc" -eq 0 ]; then
-    for _lg_site_f in assets/lg.css assets/status.js errors/403.html errors/404.html errors/503.html index.html; do
+    for _lg_site_f in assets/lg.css assets/status.js assets/icon.png errors/403.html errors/404.html \
+      errors/503.html index.html; do
       if [ -s "$_lg_site_tmp/$_lg_site_f" ]; then
         mv -f "$_lg_site_tmp/$_lg_site_f" "$_lg_site_out/$_lg_site_f" || _lg_site_rc=1
       else

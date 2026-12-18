@@ -42,8 +42,9 @@ on `/status`.
 - Mobile-first and readable on a phone. No external CDN or font dependencies.
 - No secrets, tokens or login links in the repo or in any output. No employer or work material.
 - The landing page is cards linking to each feature, and its title comes from `SITE_TITLE` (default `lookingglass`).
-- The Quartz theme uses Quartz configuration plus one custom stylesheet. The only custom code is a wrapper around the
-  built-in Head and Footer (see [design/plan.md](design/plan.md), "Decisions made during the build").
+- The Quartz theme uses Quartz configuration, one custom stylesheet and a layout with little custom code: a wrapper
+  around the built-in Head, the portal's bar, and the folder list of the home page (see
+  [design/plan.md](design/plan.md), "Decisions made during the build").
 
 ## Brand Commitments
 

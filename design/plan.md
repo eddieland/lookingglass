@@ -11,7 +11,8 @@ are the reference for packages A, C and D below. Where they and this page differ
 Decisions taken with Eddie:
 
 - The landing page carries the health verdict.
-- The notes theme may use Quartz config plus one custom stylesheet, with no custom Quartz components.
+- The notes theme may use Quartz config plus one custom stylesheet, with no custom Quartz components. (Widened after
+  the first build, when Eddie saw the result: see "Decisions made during the build".)
 - The look is plain and conventional, with no visual metaphor.
 
 ## Surfaces
@@ -20,14 +21,14 @@ Decisions taken with Eddie:
 | -------------- | -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------- |
 | `/`            | Working screen | See whether the box is fine at a glance, then go on     | HTML generated from the feature manifests; state filled in by `status.js` | `site/`, `lib/landing.sh`    |
 | `/status`      | Working screen | See which check is not fine and since when              | Static HTML shell; rows drawn by `status.js` from `/status.json`          | `features/status/page/`      |
-| `/notes/*`     | Reading page   | Find and read a note                                    | Quartz v4, themed by config and one stylesheet                            | `features/notes/theme/`      |
+| `/notes/*`     | Reading page   | Find and read a note                                    | Quartz v4, themed by config, a layout and one stylesheet                  | `features/notes/theme/`      |
 | 403, 404, 503  | Dead end       | Understand why, and get back to `/`                     | Static HTML through Caddy `handle_errors`                                 | `site/errors/`               |
 | `/status.json` | Data           | Agents and `doctor` read it                             | Status aggregator                                                         | `features/status/`           |
 
 Rules that hold on every surface:
 
-- One bar at the top of every portal page: the site title (links to `/`) and one link per feature. The current page
-  is marked with `aria-current="page"`.
+- One bar at the top of every page, the notes included: the site title (links to `/`) and one link per feature. The
+  current page is marked with `aria-current="page"`.
 - One breakpoint at 600px. Below it everything is one column. Above it the content column is capped at 720px for
   working screens. Nothing stretches to fill a desktop window.
 - No control changes anything. The only interactive elements are links. No buttons, forms, toggles or menus on `/` and
@@ -137,29 +138,40 @@ reported", treated as unknown), a value that is too long (wraps under the name, 
 
 ### Notes `/notes/*`
 
-Quartz keeps its own page structure. The plan changes its colours, its type and which built-in parts show.
-`prototype/notes.html` is a hand-made stand-in for that layout, not a Quartz build.
+Quartz keeps its own parts (search, explorer, breadcrumbs, backlinks). The theme gives them the portal's frame: the
+bar, the grey ground and white bordered panels. This section describes what shipped; the first plan (config and one
+stylesheet, a way back in the footer) is under "Decisions made during the build". `prototype/notes.html` is a
+hand-made stand-in from before the build, not a Quartz build.
 
-- **Phones.** Top: page title "Notes", search, the explorer as Quartz's own collapsible menu. Then breadcrumbs, the
-  note title, date and reading time, tags, the body, backlinks, the footer.
-- **Desktop.** Left column: title, search, explorer. Centre: the note at 68 characters wide. Right column: table of
-  contents, backlinks.
-- **Shown:** page title, search, explorer, breadcrumbs, article title, content meta, tag list, table of contents,
-  backlinks, footer. **Removed:** the graph view and the dark-mode toggle (the theme follows the system, like the rest
-  of the portal).
-- **Way back.** The footer's `links` option carries "lookingglass" to `/` and "Status" to `/status`. With no custom
-  components allowed, this is the only place Quartz config can put them.
-- **Type.** Everything in `--lg-ui`, code in `--lg-code`. Set `fontOrigin: "local"` so Quartz fetches nothing from
+- **Bar.** The same bar as on `/` and `/status`, on every notes page including Quartz's 404: the same markup, height,
+  type and wrapping, `SITE_TITLE` linking to `/`, one link per feature, Notes marked current (it links to the notes
+  home). Each link does a full page load.
+- **Phones.** The bar, then one row with the explorer button (Quartz's own collapsible menu) and search. Then
+  breadcrumbs, the note title, date and reading time, tags, the body in a panel, backlinks.
+- **Desktop.** Under the bar, left column: search, explorer. Centre: the note in a panel on the portal's 704px
+  content column, about 68 characters wide. Right column: table of contents, backlinks.
+- **Home page.** A vault with no `index.md` gets a page that starts at two lists, as `/status` starts at its first
+  panel (the bar already says "Notes"; the page's `<h1>` is for the outline only). Each list is a small heading over
+  a panel of rows like a group on `/status`: the vault's top-level folders with their note counts, each linking to
+  its folder page, and the ten notes changed last with their dates. A vault with its own `index.md` keeps its text
+  and gets the recent notes under it. Nothing has to be opened to see either list on a phone.
+- **Titles.** A note that opens with its own `# Heading` is known by it everywhere (page title, explorer, listings,
+  search), and the heading is not printed a second time in the body. The breadcrumbs stop at the folder.
+- **Rows.** Folder and tag listings, the recent notes and the backlinks use the home page's row: the name on the
+  left, the date or count on the right, a rule between rows, 44px tall, and the whole row is the link.
+- **Icon.** `site/assets/icon.png` is the tab icon of the portal's pages and, copied over Quartz's own by
+  `build.sh`, of the notes.
+- **Shown:** bar, search, explorer, breadcrumbs, article title, content meta, tag list, table of contents, backlinks.
+  **Removed:** Quartz's page title and footer (the bar does both jobs), the graph view and the dark-mode toggle (the
+  theme follows the system, like the rest of the portal).
+- **Type.** Everything in `--lg-ui`, code in `--lg-code`. `fontOrigin: "local"`, so Quartz fetches nothing from
   Google Fonts.
-- **Colour.** Quartz's nine theme colours take these tokens: `light` = surface, `lightgray` = rule, `gray` = mute,
+- **Colour.** Quartz's nine theme colours take these tokens: `light` = ground, `lightgray` = rule, `gray` = mute,
   `darkgray` and `dark` = ink, `secondary` = accent, `tertiary` = ink, `highlight` = accent at 10% opacity,
-  `textHighlight` = warn tint.
-- **Stylesheet.** `custom.scss` does three things only: tags as small bordered labels, callouts with a full 1px border
-  and no side bar, and focus rings in the accent.
+  `textHighlight` = warn tint. Quartz paints the page and its overlays with `light`; the bar and the panels use
+  `--lg-surface`, which `custom.scss` defines beside `--lg-ink-2`.
 - **Nothing external.** The built site must reference no other host. Any Quartz plugin that pulls a script, font or
   stylesheet from a CDN is turned off or pointed at a local copy.
-
-The Quartz option names above are from memory. Check each against the pinned Quartz version before relying on it.
 
 States to build: a note, a folder listing, a tag listing, search with no results, Quartz's 404, and "notes have not
 been built yet" (the portal's own 503 page, since Quartz has produced nothing to serve).
@@ -178,7 +190,7 @@ All three use the bar and the verdict component, and load only `lg.css`. The 403
 
 | Component    | Class                     | Anatomy                                                      | States                                                  |
 | ------------ | ------------------------- | ------------------------------------------------------------ | ------------------------------------------------------- |
-| Bar          | `.lg-bar`                 | `<header>`: title link, `<nav>` of feature links             | Current link; wrapped title; no links (403)             |
+| Bar          | `.lg-bar`                 | `<header>`: title link, `<nav>` of feature links             | Current link; wrapped title; no links (403); on notes   |
 | Verdict      | `.lg-verdict`             | `<section aria-live="polite">`: sentence, badge, freshness   | Loading, each of the five states, unavailable           |
 | Badge        | `.lg-badge`               | A dot and one word, `data-state` on the element              | `ok warn fail unknown stale`                            |
 | Freshness    | `.lg-fresh`               | Relative age, then absolute time                             | Ticking, stale, unavailable                             |
@@ -186,7 +198,8 @@ All three use the bar and the verdict component, and load only `lg.css`. The 403
 | Feature card | `.lg-card`                | `<a>`: title, summary, badge, fact line                      | Each state; no status entry; hover and focus            |
 | Notice       | `.lg-notice`              | A bordered paragraph                                         | Stale, JavaScript off                                   |
 
-The meta line is plain small text and needs no component. There are no icons, no charts, no modals and no tooltips.
+The meta line is plain small text and needs no component. There are no icons on the pages (the one image is the
+tab icon, `site/assets/icon.png`), no charts, no modals and no tooltips.
 
 ## Data the pages read
 
@@ -259,8 +272,6 @@ fetching `/status.json` when no fixture is loaded.
 
 ## Open decisions
 
-- **A link home at the top of notes.** Config and CSS alone can only put it in the footer. One small custom Quartz
-  component would put "lookingglass" in the notes header. Recommended, but outside what was agreed.
 - **Thresholds.** When disk space or vault sync age becomes `warn` or `fail` is for the collector authors and Eddie.
   The design only needs the three states.
 - **History.** A strip of each check's last runs would show when a problem began. It needs the aggregator to keep a
@@ -281,19 +292,59 @@ What changed between this plan and what shipped. The prototype is kept as it was
   feature itself, feature states count toward `counts` and the roll-up, and nullable fields are `null`, never absent.
   Reasons beyond `timeout`, `exit` and `bad_json`: `missing`, `low_space`, `starting`, `never_synced`,
   `sync_overdue`, `not_built`, `bad_state`, `no_output`, `publish`. Fixtures use the host `examplebox`.
-- **Quartz layout wrappers.** "Config plus one stylesheet, no custom components" could not remove two things Quartz
-  v4.5.2 always prints: a `preconnect` to a CDN and social `<meta>` tags with an absolute URL in the head, and the
-  "Created with Quartz" link in the footer. `quartz.layout.ts` wraps the built-in `Head` and `Footer` and drops those
-  elements from what they render; the footer's portal links also get `data-router-ignore` so Quartz's router does a
-  full page load. `features/notes/check-output.mjs` fails a build that names another host.
+- **Quartz layout wrapper.** "Config plus one stylesheet, no custom components" could not remove what Quartz v4.5.2
+  always prints in the head: a `preconnect` to a CDN and social `<meta>` tags with an absolute URL.
+  `quartz.layout.ts` wraps the built-in `Head` and drops those elements from what it renders.
+  `features/notes/check-output.mjs` fails a build that names another host.
+- **The portal bar on notes, and a home page that is not empty.** This was the open decision "a link home at the
+  top of notes". The first build kept to config and CSS: a white Quartz page with its own "Notes" title and the way
+  back in the footer, and for a vault with no `index.md` a home page with a title and nothing else. Eddie opened it
+  on his phone and found the home page empty and the notes unlike the rest of the site, so the decision was taken:
+  `quartz.layout.ts` now defines two small components.
+  - `Bar` goes in Quartz's header slot. `build.sh` passes `SITE_TITLE` and the feature list (`bar.sh`, the same
+    rules as `lib/site.sh`) in the environment; the component prints them as text. Every link has
+    `data-router-ignore`, so Quartz's router does not fetch a portal page and morph it into the notes shell. The
+    notes fingerprint covers both inputs, so a new title or feature rebuilds the notes.
+  - `HomeFolders` lists the top-level folders on the stub home page `build.sh` writes (front matter only, marked
+    `lg-home: generated`). It reads the notes Quartz parsed from the staged copy, so an excluded, hidden or empty
+    folder cannot appear, and it uses Quartz's own slugs, so a name needs no escaping and a link cannot resolve to a
+    same-named note. Quartz's built-in `RecentNotes` follows it, on the home page only.
+  - Quartz's `PageTitle` and `Footer` are gone: the bar says "Notes" and carries the way back.
+- **What the second look at the notes changed.** A review of the above on the owner's vault found every note title
+  printed two or three times, and smaller differences from the portal. Since then:
+  - A `LeadingTitle` transformer in `quartz.config.ts` makes a note's first `# Heading` its title and removes it
+    from the body, when the front matter names no title or the same one. Breadcrumbs no longer end with the page.
+  - `Bar` carries a script for `prescript.js`. Quartz's explorer calls `scrollIntoView` on the current note when
+    a tab has no saved explorer position, which scrolled the window and took the bar off the screen on a note's
+    first load at desktop width. The script saves a position first and scrolls only the explorer's own list.
+  - The generated home page has no visible "Notes" heading under the bar, lists no folder called `tags` (Quartz
+    builds no page for a note in it) and gives two folders with the same slug a row each. "Recently changed" is
+    left out when there is no note to list.
+  - One row style for every list, with the whole row as the link. Page titles are 24px semibold and headings in a
+    note are no larger. A word found by search takes the colours of a `==mark==`; Quartz's ink-on-grey failed
+    4.5:1.
+  - The closed phone explorer panel has no height (every short page scrolled by the bar's height), and between
+    800px and 1200px the bar's contents stand over the notes column.
+  - The portal got a tab icon, shared with the notes, so `/favicon.ico` is no longer a 404 on `/` and `/status`.
+  - `build.sh` and `fingerprint.sh` run `bar.sh` on its own, so its failure stops the build. In a pipeline it
+    was lost, and the notes would have been published with a bar that had lost its links.
+  - Left as it is: the note text stays at Quartz's 16px against the portal's 17px.
+- **Notes sit on the ground, in panels.** Quartz's `light` colour changed from surface to ground, and `custom.scss`
+  gives the bar, the note, the listings and the two overlays (search, link preview) `--lg-surface` with the 1px rule
+  and the 6px radius. Quartz renders the header slot inside its centre column, so the stylesheet takes that
+  column's two wrappers out of the layout (`display: contents`) and places the pieces on Quartz's grid itself: the
+  bar is the first row, edge to edge and as tall as a wrapped title needs, and the centre column is the portal's
+  704px. Quartz's sidebars are at most one screen tall instead of exactly one, or every page would scroll by the
+  height of the bar.
 - **The notes policy needs `'unsafe-inline'` and `'unsafe-eval'`** for scripts and `'unsafe-inline'` for styles
   (Quartz's inline scripts, the explorer's `new Function()`, highlighting and MathJax `style` attributes). No other
   host is allowed, so an external image or frame in a note is blocked rather than fetched.
-- **`custom.scss` has seven blocks, not three:** the dark colours under `prefers-color-scheme` (the toggle component
-  that would set them is removed), tags, callouts (with ink-coloured titles: the type colours fail 4.5:1 without
-  Quartz's tinted background), focus rings, the footer at full opacity with a top rule so the way-back links keep
-  their contrast and do not read as backlinks on a phone, table-of-contents links at full opacity (in-view shown by
-  colour), and the phone explorer panel pulled into the viewport.
+- **`custom.scss` does more than the three things planned** (tags as bordered labels, callouts with a full 1px
+  border, focus rings in the accent). Besides the page grid, the bar and the panels above: the dark colours under
+  `prefers-color-scheme` (the toggle component that would set them is removed), ink-coloured callout titles (the
+  type colours fail 4.5:1 without Quartz's tinted background), dates in listings and table-of-contents links at full
+  opacity, the phone explorer panel pulled into the viewport, and a formula wider than the panel scaled to fit (it
+  widened the whole page on a phone).
 - **`status.js`** loads in `<head>` and marks `<html class="lg-js">`, corrects for a wrong browser clock from the
   response `Date` header, and gives the fetch a 10 s timeout. `.lg-fresh` is `aria-live="off"` so the age tick is not
   announced.
