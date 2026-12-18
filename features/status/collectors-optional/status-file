@@ -1,0 +1,27 @@
+#!/bin/sh
+# Counts the open checkbox items in STATUS_FILE and reports the file's modification time.
+# Counts only: `grep -c` prints a number, so no text from the file can reach the output.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+
+file=${STATUS_FILE:-}
+if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+  printf '{"id":"status_file","group":"optional","label":"Status file","state":"fail","reason":"missing"}\n'
+  exit 0
+fi
+
+# "- [ ] item", also with * or + or "1." as the list marker. Done items ("[x]") are not counted.
+open=$(grep -c -E '^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+\[ \]' "$file") || :
+case $open in
+'' | *[!0-9]*) exit 1 ;;
+esac
+
+at=
+mtime=$(lg_mtime "$file" 2>/dev/null) || mtime=
+case $mtime in
+'' | *[!0-9]*) ;;
+*) at=$(printf ',"at":"%s"' "$(lg_iso "$mtime")") ;;
+esac
+printf '{"id":"status_file","group":"optional","label":"Status file","state":"ok","value":%s,"unit":"open"%s}\n' \
+  "$open" "$at"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Healthy while the file named by LG_TEST_TOGGLE exists, broken otherwise: the last_ok_at test flips it.
+[ -e "${LG_TEST_TOGGLE:-/nonexistent}" ] || exit 1
+printf '{"id":"toggle","group":"portal","label":"Toggle check","state":"ok","value":"running"}\n'

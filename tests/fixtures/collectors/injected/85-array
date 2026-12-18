@@ -1,0 +1,3 @@
+#!/bin/sh
+# Valid JSON, but not one object.
+printf '[{"id":"array","group":"box","label":"Array","state":"ok"}]\n'

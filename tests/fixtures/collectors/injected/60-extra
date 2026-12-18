@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keys nobody asked for, some of them hostile, and a value of the wrong type.
+printf '{"id":"extra","group":"optional","label":"Extra keys","state":"warn","reason":"low_space",'
+printf '"note":"FIXTURE-SECRET-MARKER","__proto__":{"state":"fail","polluted":true},'
+printf '"constructor":{"prototype":{"polluted":true}},"last_ok_at":"1999-01-01T00:00:00Z",'
+printf '"value":{"nested":["FIXTURE-SECRET-MARKER"]},"checks":[1,2,3]}\n'

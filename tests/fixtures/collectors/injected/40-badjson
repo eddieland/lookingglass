@@ -1,0 +1,3 @@
+#!/bin/sh
+# Not JSON.
+echo 'disk is fine {FIXTURE-SECRET-MARKER'

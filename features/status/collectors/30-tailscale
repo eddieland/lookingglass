@@ -1,0 +1,26 @@
+#!/bin/sh
+# Tailscale connection state, from the read-only `tailscale status --json`. Only BackendState is read:
+# no peer, tailnet or login name leaves this script.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+
+emit() {
+  printf '{"id":"tailscale","group":"box","label":"Tailscale","state":"%s","value":"%s"%s}\n' "$1" "$2" "${3:-}"
+}
+
+ts=$(lg_ts_cli) || {
+  emit fail missing
+  exit 0
+}
+
+# A stopped daemon makes the CLI exit non-zero with nothing on stdout: that is "stopped", not a broken collector.
+json=$("$ts" status --json --peers=false </dev/null 2>/dev/null) || json=
+backend=$(printf '%s\n' "$json" | sed -n 's/^[[:space:]]*"BackendState":[[:space:]]*"\([A-Za-z]*\)".*/\1/p' | head -n 1)
+
+case $backend in
+Running) emit ok connected ;;
+NeedsLogin | NeedsMachineAuth) emit fail logged_out ;;
+Starting) emit warn stopped ',"reason":"starting"' ;;
+*) emit fail stopped ;;
+esac

@@ -1,0 +1,63 @@
+#!/bin/sh
+# When the vault's git repo last synced: the newer of its last fetch and its last commit.
+# git empties FETCH_HEAD when a fetch starts and a failed fetch leaves it empty, so an empty file is not a sync:
+# its fresh mtime would hide exactly the broken sync this check exists to show.
+# Git metadata only (a file's mtime and a commit's timestamp): never a file name, a branch or a commit subject.
+set -eu
+# shellcheck source=lib/util.sh
+. "$LG_ROOT/lib/util.sh"
+
+emit() {
+  printf '{"id":"vault_git","group":"optional","label":"Vault sync","state":"%s"%s}\n' "$1" "${2:-}"
+}
+
+vault=${VAULT_PATH:-}
+hours=${VAULT_SYNC_WARN_HOURS:-24}
+case $hours in
+'' | *[!0-9]*) hours=24 ;;
+esac
+
+# Reading must not write: no index refresh, no lock files in someone's vault.
+GIT_OPTIONAL_LOCKS=0
+export GIT_OPTIONAL_LOCKS
+
+gitdir=
+if [ -n "$vault" ] && [ -d "$vault" ] && command -v git >/dev/null 2>&1; then
+  gitdir=$(cd -- "$vault" && git rev-parse --git-dir 2>/dev/null) || gitdir=
+  # The vault must be the top of its own repo: a vault that merely sits inside some other repo does not count.
+  [ -z "$(cd -- "$vault" && git rev-parse --show-prefix 2>/dev/null)" ] || gitdir=
+fi
+if [ -z "$gitdir" ]; then
+  emit fail ',"reason":"missing"'
+  exit 0
+fi
+case $gitdir in
+/*) ;;
+*) gitdir=$vault/$gitdir ;;
+esac
+
+last=0
+if [ -s "$gitdir/FETCH_HEAD" ]; then
+  t=$(lg_mtime "$gitdir/FETCH_HEAD" 2>/dev/null) || t=
+  case $t in
+  '' | *[!0-9]*) ;;
+  *) last=$t ;;
+  esac
+fi
+t=$(cd -- "$vault" && git log -1 --format=%ct 2>/dev/null) || t=
+case $t in
+'' | *[!0-9]*) ;;
+*) if [ "$t" -gt "$last" ]; then last=$t; fi ;;
+esac
+
+if [ "$last" -eq 0 ]; then
+  emit warn ',"reason":"never_synced"'
+  exit 0
+fi
+
+at=$(printf ',"at":"%s"' "$(lg_iso "$last")")
+if [ $(($(lg_now) - last)) -gt $((hours * 3600)) ]; then
+  emit warn "$at"',"reason":"sync_overdue"'
+else
+  emit ok "$at"
+fi
