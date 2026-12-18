@@ -22,7 +22,8 @@ lg_load_config() {
   OPTIONAL_COLLECTORS=
   STATUS_FILE=
 
-  [ -f "$LG_CONF" ] || lg_die "no config at $LG_CONF: cp lookingglass.conf.example lookingglass.conf and set ALLOWED_LOGINS"
+  [ -f "$LG_CONF" ] ||
+    lg_die "no config at $LG_CONF: cp lookingglass.conf.example lookingglass.conf and set ALLOWED_LOGINS"
   case $LG_CONF in
     /*) ;;
     *) LG_CONF=$PWD/$LG_CONF ;;
@@ -30,7 +31,8 @@ lg_load_config() {
   # shellcheck source=/dev/null
   . "$LG_CONF"
 
-  [ -n "$ALLOWED_LOGINS" ] || lg_die "ALLOWED_LOGINS is not set in $LG_CONF (your Tailscale login, as the admin console shows it)"
+  [ -n "$ALLOWED_LOGINS" ] ||
+    lg_die "ALLOWED_LOGINS is not set in $LG_CONF (your Tailscale login, as the admin console shows it)"
 
   export LG_CONF ALLOWED_LOGINS VAULT_PATH EXCLUDE SOCKET_PATH PORT NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE \
     OPTIONAL_COLLECTORS STATUS_FILE

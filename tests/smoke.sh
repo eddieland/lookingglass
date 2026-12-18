@@ -32,7 +32,11 @@ check_fails "unknown command is rejected" "$ROOT/lookingglass" no-such-command
 printf 'ALLOWED_LOGINS=\n' >"$TMP/empty.conf"
 printf 'ALLOWED_LOGINS=someone@example.com\nPORT=9999\n' >"$TMP/good.conf"
 load() {
-  LG_ROOT=$ROOT LG_CONF=$1 sh -c '. "$LG_ROOT/lib/config.sh"; lg_load_config; printf "%s %s %s\n" "$ALLOWED_LOGINS" "$PORT" "$NOTES_INTERVAL"'
+  LG_ROOT=$ROOT LG_CONF=$1 sh -c '
+    . "$LG_ROOT/lib/config.sh"
+    lg_load_config
+    printf "%s %s %s\n" "$ALLOWED_LOGINS" "$PORT" "$NOTES_INTERVAL"
+  '
 }
 check_fails "missing config is fatal" load "$TMP/absent.conf"
 check_fails "empty ALLOWED_LOGINS is fatal" load "$TMP/empty.conf"
