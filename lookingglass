@@ -1,12 +1,23 @@
 #!/bin/sh
 # lookingglass: the one entry point. See SPEC.md ("CLI") for what each subcommand must do.
+# The work is in lib/: this file finds the repo, sources the libraries and calls lg_cmd_<command>.
 set -eu
+# State, cache and build output hold note text: private to the service user, whatever umask the caller had.
+umask 077
 
 LG_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-export LG_ROOT
+LG_STATE=${LG_STATE:-$LG_ROOT/.run}
+LG_CACHE=${LG_CACHE:-$LG_ROOT/.cache}
+LG_BIN=${LG_BIN:-$LG_ROOT/.bin}
+export LG_ROOT LG_STATE LG_CACHE LG_BIN
 
-# shellcheck source=lib/config.sh
-. "$LG_ROOT/lib/config.sh"
+for lg_lib in util config versions tools features site caddyfile serve service tailscale doctor install; do
+  if [ -f "$LG_ROOT/lib/$lg_lib.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$LG_ROOT/lib/$lg_lib.sh"
+  fi
+done
+unset lg_lib
 
 usage() {
   cat <<USAGE
@@ -20,11 +31,8 @@ usage: lookingglass <command>
   logs               show the service logs
   doctor             verify the whole install
   uninstall          remove the service and the tailscale serve config
+  help               show this text
 USAGE
-}
-
-todo() {
-  lg_die "'$1' is not implemented yet (see SPEC.md)"
 }
 
 cmd=${1:-help}
@@ -33,8 +41,16 @@ case $cmd in
     usage
     ;;
   install | build | serve | start | stop | restart | status | logs | doctor | uninstall)
-    lg_load_config
-    todo "$cmd"
+    shift
+    command -v "lg_cmd_$cmd" >/dev/null 2>&1 ||
+      lg_die "'$cmd' is not available: no library under $LG_ROOT/lib defines lg_cmd_$cmd"
+    # install loads the config itself: on a fresh clone it first has to create one. stop and logs read no config
+    # value, and uninstall loads it tolerantly: a service that crash-loops on a bad config must still be stoppable.
+    case $cmd in
+      install | stop | logs | uninstall) ;;
+      *) lg_load_config ;;
+    esac
+    "lg_cmd_$cmd" "$@"
     ;;
   *)
     usage >&2
