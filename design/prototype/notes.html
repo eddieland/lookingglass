@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reading list · Notes</title>
+    <link rel="stylesheet" href="lg.css" />
+    <script src="fixtures.js"></script>
+    <style>
+      /* Stand-in for Quartz's page layout, wearing the portal tokens. The real page is built by Quartz. */
+      body {
+        background: var(--lg-surface);
+        display: block;
+      }
+      .q {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 20px 16px 32px;
+        display: grid;
+        gap: 20px;
+      }
+      .q-side {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .q-title {
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: var(--lg-ink);
+        text-decoration: none;
+      }
+      .q-search {
+        border: 1px solid var(--lg-rule);
+        background: var(--lg-ground);
+        border-radius: 6px;
+        padding: 8px 12px;
+        font-size: 0.9375rem;
+        color: var(--lg-ink-2);
+      }
+      .q-side h2,
+      .q-right h2 {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--lg-ink-2);
+        margin: 0 0 6px;
+      }
+      .q-tree,
+      .q-right ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-size: 0.9375rem;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .q-tree ul {
+        list-style: none;
+        margin: 6px 0 0;
+        padding: 0 0 0 14px;
+        border-left: 1px solid var(--lg-rule);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .q-tree a,
+      .q-right a {
+        text-decoration: none;
+        color: var(--lg-ink-2);
+      }
+      .q-tree a:hover,
+      .q-right a:hover {
+        color: var(--lg-accent);
+      }
+      .q-tree [aria-current] {
+        color: var(--lg-ink);
+        font-weight: 600;
+      }
+      .q-tree .folder {
+        color: var(--lg-ink);
+        font-weight: 500;
+      }
+      details.q-exp summary {
+        font-size: 0.9375rem;
+        color: var(--lg-ink-2);
+        cursor: pointer;
+      }
+      details.q-exp[open] summary {
+        margin-bottom: 8px;
+      }
+      article {
+        min-width: 0;
+        max-width: 68ch;
+      }
+      .q-crumb {
+        font-size: 0.875rem;
+        color: var(--lg-ink-2);
+        margin: 0 0 12px;
+      }
+      .q-crumb a {
+        color: inherit;
+      }
+      article h1 {
+        font-size: 1.75rem;
+        line-height: 1.2;
+        margin: 0 0 8px;
+      }
+      .q-meta {
+        font-size: 0.875rem;
+        color: var(--lg-ink-2);
+        margin: 0 0 20px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      .q-tag {
+        border: 1px solid var(--lg-rule);
+        border-radius: 999px;
+        padding: 1px 9px;
+        font-size: 0.8125rem;
+        color: var(--lg-ink-2);
+        text-decoration: none;
+      }
+      article p,
+      article ul {
+        margin: 0 0 16px;
+        line-height: 1.6;
+      }
+      article ul {
+        padding-left: 22px;
+      }
+      .q-callout {
+        border: 1px solid var(--lg-accent);
+        border-radius: 6px;
+        padding: 12px 16px;
+        margin: 0 0 20px;
+      }
+      .q-callout b {
+        display: block;
+        color: var(--lg-accent);
+        font-size: 0.9375rem;
+        margin-bottom: 2px;
+      }
+      .q-callout p {
+        margin: 0;
+      }
+      .q-foot {
+        border-top: 1px solid var(--lg-rule);
+        padding-top: 16px;
+        font-size: 0.8125rem;
+        color: var(--lg-ink-2);
+        display: flex;
+        gap: 16px;
+      }
+      .q-foot a {
+        color: inherit;
+      }
+      .q-wide {
+        display: none;
+      }
+      @media (min-width: 900px) {
+        .q {
+          grid-template-columns: 220px minmax(0, 1fr) 200px;
+          gap: 48px;
+          padding: 40px 24px;
+        }
+        .q-narrow {
+          display: none;
+        }
+        .q-wide {
+          display: block;
+        }
+        .q-foot {
+          grid-column: 2;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="q">
+      <aside class="q-side">
+        <a class="q-title" href="notes.html">Notes</a>
+        <div class="q-search" aria-hidden="true">Search</div>
+        <details class="q-exp q-narrow">
+          <summary>Explorer</summary>
+          <ul class="q-tree">
+            <li>
+              <span class="folder">projects</span>
+              <ul>
+                <li><a href="#">Garden</a></li>
+              </ul>
+            </li>
+            <li><a href="#" aria-current="page">Reading list</a></li>
+          </ul>
+        </details>
+        <nav class="q-wide" aria-label="Explorer">
+          <h2>Explorer</h2>
+          <ul class="q-tree">
+            <li>
+              <span class="folder">projects</span>
+              <ul>
+                <li><a href="#">Garden</a></li>
+              </ul>
+            </li>
+            <li><a href="#" aria-current="page">Reading list</a></li>
+          </ul>
+        </nav>
+      </aside>
+      <article>
+        <p class="q-crumb"><a href="#">Home</a> / Reading list</p>
+        <h1>Reading list</h1>
+        <p class="q-meta">18 Dec 2026 · 1 min read <a class="q-tag" href="#">books</a></p>
+        <div class="q-callout">
+          <b>A callout</b>
+          <p>The build must render this as a callout, not a plain blockquote.</p>
+        </div>
+        <ul>
+          <li>Through the Looking-Glass</li>
+          <li>Back to the <a href="#">index</a></li>
+        </ul>
+      </article>
+      <aside class="q-right">
+        <h2>Backlinks</h2>
+        <ul>
+          <li><a href="#">Fixture vault</a></li>
+          <li><a href="#">Garden</a></li>
+        </ul>
+      </aside>
+      <footer class="q-foot"><a href="landing.html">lookingglass</a><a href="status.html">Status</a></footer>
+    </div>
+  </body>
+</html>

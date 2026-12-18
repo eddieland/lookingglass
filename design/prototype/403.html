@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>403 · lookingglass</title>
+    <link rel="stylesheet" href="lg.css" />
+    <script src="fixtures.js"></script>
+  </head>
+  <body>
+    <header class="lg-bar">
+      <div class="lg-wrap"><span class="lg-title">lookingglass</span></div>
+    </header>
+    <main class="lg-wrap lg-page">
+      <section class="lg-verdict" data-state="unknown">
+        <h1>You are not on the allow list</h1>
+        <span class="lg-badge" data-state="unknown">403</span>
+        <p class="lg-fresh">This portal only admits named Tailscale logins.</p>
+      </section>
+      <p class="lg-prose">
+        If this box is yours, add your Tailscale login to <code>ALLOWED_LOGINS</code> in <code>lookingglass.conf</code>,
+        then run <code>./lookingglass restart</code>.
+      </p>
+    </main>
+  </body>
+</html>

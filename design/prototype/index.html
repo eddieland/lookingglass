@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lookingglass prototype</title>
+    <style>
+      :root {
+        /* layout: a toolbar of four segmented controls, then one live page in a phone or desktop frame */
+        --bg: #e9eaec;
+        --panel: #ffffff;
+        --ink: #16181d;
+        --ink2: #5a616c;
+        --rule: #cdd1d6;
+        --on: #16181d;
+        --on-ink: #ffffff;
+        --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --bg: #08090b;
+          --panel: #181b20;
+          --ink: #e8eaed;
+          --ink2: #a0a7b2;
+          --rule: #333842;
+          --on: #e8eaed;
+          --on-ink: #16181d;
+          color-scheme: dark;
+        }
+      }
+      :root[data-theme="dark"] {
+        --bg: #08090b;
+        --panel: #181b20;
+        --ink: #e8eaed;
+        --ink2: #a0a7b2;
+        --rule: #333842;
+        --on: #e8eaed;
+        --on-ink: #16181d;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 0.9375rem/1.45 var(--ui);
+      }
+      main {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 20px 16px 48px;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0 0 4px;
+      }
+      .lede {
+        margin: 0 0 16px;
+        color: var(--ink2);
+        max-width: 70ch;
+      }
+      .tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 20px;
+        margin-bottom: 16px;
+      }
+      fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+      legend {
+        padding: 0;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--ink2);
+        margin-bottom: 4px;
+      }
+      .seg {
+        display: flex;
+        flex-wrap: wrap;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        overflow: hidden;
+        background: var(--panel);
+      }
+      .seg button {
+        font: inherit;
+        color: var(--ink);
+        background: none;
+        border: 0;
+        padding: 7px 12px;
+        cursor: pointer;
+      }
+      .seg button + button {
+        border-left: 1px solid var(--rule);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--on);
+        color: var(--on-ink);
+      }
+      .seg button:disabled {
+        color: var(--ink2);
+        opacity: 0.5;
+        cursor: default;
+      }
+      .seg button:focus-visible {
+        outline: 2px solid #2456d6;
+        outline-offset: -2px;
+      }
+      .stage {
+        display: flex;
+        justify-content: center;
+      }
+      .frame {
+        background: var(--panel);
+        border: 1px solid var(--rule);
+        border-radius: 10px;
+        overflow: hidden;
+        width: 100%;
+        max-width: 1280px;
+      }
+      .frame iframe {
+        display: block;
+        width: 100%;
+        height: 760px;
+        border: 0;
+      }
+      .frame[data-w="phone"] {
+        width: 402px;
+        max-width: 100%;
+        border: 6px solid #0c0c0e;
+        border-radius: 40px;
+      }
+      .frame[data-w="phone"] iframe {
+        height: 800px;
+      }
+      .cap {
+        color: var(--ink2);
+        margin: 12px auto 0;
+        max-width: 70ch;
+        text-align: center;
+        font-size: 0.875rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>lookingglass prototype</h1>
+      <p class="lede">
+        These are the real pages at real size, drawn by the stylesheet and script the build would ship. The numbers are
+        samples, and the ages tick as they would on the box.
+      </p>
+      <div class="tools">
+        <fieldset>
+          <legend>Screen</legend>
+          <div class="seg" data-k="screen">
+            <button id="b-landing" data-v="landing" aria-pressed="true">Landing</button
+            ><button id="b-status" data-v="status">Status</button><button id="b-notes" data-v="notes">Notes</button
+            ><button id="b-403" data-v="403">403</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>State of the box</legend>
+          <div class="seg" data-k="state">
+            <button id="b-ok" data-v="ok" aria-pressed="true">All OK</button
+            ><button id="b-warn" data-v="warn">Warning</button><button id="b-fail" data-v="fail">Failing</button
+            ><button id="b-stale" data-v="stale">Stale</button><button id="b-loading" data-v="loading">Loading</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Width</legend>
+          <div class="seg" data-k="w">
+            <button id="b-phone" data-v="phone" aria-pressed="true">Phone</button
+            ><button id="b-desktop" data-v="desktop">Desktop</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Theme</legend>
+          <div class="seg" data-k="theme">
+            <button id="b-light" data-v="light" aria-pressed="true">Light</button
+            ><button id="b-dark" data-v="dark">Dark</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="stage">
+        <div class="frame" id="frame" data-w="phone">
+          <iframe id="view" title="lookingglass page preview" src="landing.html#ok-light"></iframe>
+        </div>
+      </div>
+      <p class="cap" id="cap"></p>
+    </main>
+    <script>
+      const s = {
+        screen: "landing",
+        state: "ok",
+        w: "phone",
+        theme: matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light",
+      };
+      const view = document.getElementById("view"),
+        frame = document.getElementById("frame"),
+        cap = document.getElementById("cap");
+      const CAP = {
+        landing:
+          "The front door. The sentence at the top answers “is the box fine?”; each card is a link to a feature.",
+        status: "Every check in a fixed place, with its value, when it was read and its state.",
+        notes: "A stand-in for Quartz’s own layout, in the portal’s colours and type. Quartz builds the real page.",
+        403: "What someone sees when their Tailscale login is not on the allow list.",
+      };
+      function draw() {
+        document
+          .querySelectorAll(".seg")
+          .forEach((g) =>
+            g
+              .querySelectorAll("button")
+              .forEach((b) => b.setAttribute("aria-pressed", String(s[g.dataset.k] === b.dataset.v))),
+          );
+        const hasState = s.screen === "landing" || s.screen === "status";
+        document.querySelectorAll('[data-k="state"] button').forEach((b) => (b.disabled = !hasState));
+        frame.dataset.w = s.w;
+        const url = s.screen + ".html#" + (hasState ? s.state : "ok") + "-" + s.theme;
+        if (view.getAttribute("src") !== url) view.setAttribute("src", url);
+        cap.textContent = CAP[s.screen];
+      }
+      document.querySelectorAll(".seg").forEach((g) =>
+        g.addEventListener("click", (e) => {
+          const b = e.target.closest("button");
+          if (!b || b.disabled) return;
+          s[g.dataset.k] = b.dataset.v;
+          draw();
+        }),
+      );
+      draw();
+    </script>
+  </body>
+</html>
