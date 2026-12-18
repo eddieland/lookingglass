@@ -11,7 +11,8 @@ ACTIONLINT := uvx --from actionlint-py==1.7.12.25 actionlint
 ZIZMOR := uvx zizmor==1.33.1
 
 # Every tracked shell script: any file with a `#!/bin/sh` line, which covers ./lookingglass and the files in lib/.
-SH_FILES = $(shell git grep -l '^\#!/bin/sh' -- . ':!*.md')
+# .claude/skills is vendored third-party content, so it is left out.
+SH_FILES = $(shell git grep -l '^\#!/bin/sh' -- . ':!*.md' ':!.claude/skills' ':!.claude/agents')
 
 .DEFAULT_GOAL := help
 
