@@ -1,8 +1,9 @@
 #!/bin/sh
 # usage: build.sh <outdir>
 # Builds the vault at VAULT_PATH (minus EXCLUDE) into <outdir> with the pinned Quartz v4.
-# Environment, all provided by ./lookingglass: LG_ROOT, LG_CACHE, LG_NODE, VAULT_PATH, EXCLUDE, and optionally
-# LG_OFFLINE=1 (never download) and LG_FEATURE_META (a file that receives the page count for the status page).
+# Environment, all provided by ./lookingglass: LG_ROOT, LG_CACHE, LG_NODE, VAULT_PATH, EXCLUDE, SITE_TITLE, and
+# optionally LG_OFFLINE=1 (never download) and LG_FEATURE_META (a file that receives the page count for the status
+# page).
 set -eu
 
 die() {
@@ -130,6 +131,9 @@ quartz_ready || quartz_install
 cp "$here/theme/quartz.config.ts" "$quartz/quartz.config.ts"
 cp "$here/theme/quartz.layout.ts" "$quartz/quartz.layout.ts"
 cp "$here/theme/custom.scss" "$quartz/quartz/styles/custom.scss"
+# The portal's icon replaces Quartz's own, so a notes tab and a portal tab look like one site. Quartz links
+# static/icon.png from every page and makes favicon.ico from it.
+[ ! -f "$LG_ROOT/site/assets/icon.png" ] || cp "$LG_ROOT/site/assets/icon.png" "$quartz/quartz/static/icon.png"
 
 # --- stage ----------------------------------------------------------------------------------------------------
 stage=$cache/notes-stage
@@ -139,16 +143,34 @@ sh "$here/stage.sh" "$vault" "$stage" $exclude
 set +f
 notes=$(find "$stage" -type f -name '*.md' | wc -l | tr -d ' ')
 [ "$notes" -gt 0 ] || die "no Markdown files to publish in $vault (VAULT_PATH), after EXCLUDE"
-# Quartz builds no home page without a root index.md, and /notes/ would then be a 404.
-[ -f "$stage/index.md" ] || printf -- '---\ntitle: Notes\n---\n' >"$stage/index.md"
+# Quartz builds no home page without a root index.md, and /notes/ would then be a 404. The stub holds no text:
+# the layout sees the mark and fills the page with the vault's folders (theme/quartz.layout.ts, HomeFolders).
+[ -f "$stage/index.md" ] || printf -- '---\ntitle: Notes\nlg-home: generated\n---\n' >"$stage/index.md"
+
+# --- the portal bar -------------------------------------------------------------------------------------------
+# bar.sh prints three lines per feature (href, title, 1 or 0 for the current one). Node turns them into JSON, so
+# no title has to be escaped by hand; the layout reads it from LG_NOTES_BAR and prints it as text. bar.sh runs on
+# its own first: in a pipeline its failure would be lost behind Node's exit status, and the notes would be
+# published with a bar that has lost its links.
+bar_lines=$(sh "$here/bar.sh") || die "cannot list the features for the bar"
+# shellcheck disable=SC2016 # the script is JavaScript, not shell
+bar=$(printf '%s\n' "$bar_lines" | "$LG_NODE" -e '
+  const lines = require("node:fs").readFileSync(0, "utf8").split("\n")
+  const links = []
+  for (let i = 0; i + 2 < lines.length; i += 3) {
+    links.push({ href: lines[i], title: lines[i + 1], current: lines[i + 2] === "1" })
+  }
+  process.stdout.write(JSON.stringify(links))
+') || die "cannot turn the bar's links into JSON"
 
 # --- build ----------------------------------------------------------------------------------------------------
 # Quartz exits 0 on an empty content dir and writes a site with no index.html, hence the checks on both sides.
-# The config reads EXCLUDE again as ignorePatterns, so an excluded path is kept out twice.
+# The config reads EXCLUDE again as ignorePatterns, so an excluded path is kept out twice. The layout reads the bar.
 # DEP0040 is Node's punycode deprecation, raised by a dependency on every run.
 (
   cd "$quartz"
   LG_NOTES_EXCLUDE=$exclude LG_NOTES_BASE_URL=lookingglass.invalid/notes \
+    LG_NOTES_BAR=$bar SITE_TITLE=${SITE_TITLE:-lookingglass} \
     "$LG_NODE" --disable-warning=DEP0040 ./quartz/bootstrap-cli.mjs build -d "$stage" -o "$out"
 ) || die "Quartz failed"
 [ -f "$out/index.html" ] || die "Quartz wrote no index.html"

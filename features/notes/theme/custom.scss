@@ -5,18 +5,31 @@
 // With fontOrigin "local" and the names in quartz.config.ts, Quartz writes:
 //   --bodyFont: "system-ui", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, <emoji fonts>
 //   --codeFont: "ui-monospace", ui-monospace, SFMono-Regular, SF Mono, Menlo, monospace
+//
+// The page is built like the portal's own pages (site/assets/lg.css): a grey ground, the bar across the top, and
+// white bordered panels for what is read. Quartz's --light is the ground: it is the page background and what
+// Quartz paints its overlays with (the phone explorer, search, popovers). The panels use --lg-surface.
+// $mobile (800px) and $desktop (1200px) are Quartz's breakpoints (quartz/styles/variables.scss, loaded by
+// base.scss): re-check sections 1 and 2 on a Quartz bump.
+$mobile: "(max-width: 800px)";
+$tablet: "(min-width: 800px) and (max-width: 1200px)";
+$desktop: "(min-width: 1200px)";
 
-// 0. Follow the system theme. Quartz only switches to its dark colours when <html saved-theme="dark"> is set, and
-// only the Darkmode component's script sets it. That component is removed, so the dark colours are repeated here
-// under the media query. Keep them in step with darkMode in quartz.config.ts. `:root:root` outranks the plain
-// `:root` block Quartz appends after this file.
+// 0. Tokens, and following the system theme. Quartz only switches to its dark colours when
+// <html saved-theme="dark"> is set, and only the Darkmode component's script sets it. That component is removed, so
+// the dark colours are repeated here under the media query. Keep them in step with darkMode in quartz.config.ts.
+// `:root:root` outranks the plain `:root` block Quartz appends after this file. The --lg-* tokens are the ones
+// from lg.css that Quartz has no colour for; tests/notes.sh compares all of them with lg.css.
 :root {
   color-scheme: light dark;
+  --lg-surface: #ffffff;
+  --lg-ink-2: #5a616c;
+  --lg-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:root {
-    --light: #181b20;
+    --light: #0f1114;
     --lightgray: #2a2f37;
     --gray: #9aa1ab;
     --darkgray: #e8eaed;
@@ -25,6 +38,8 @@
     --tertiary: #e8eaed;
     --highlight: rgba(138, 176, 255, 0.1);
     --textHighlight: #33290f;
+    --lg-surface: #181b20;
+    --lg-ink-2: #a0a7b2;
   }
 
   // Code blocks carry both syntax themes; pick the dark one.
@@ -38,7 +53,523 @@
   }
 }
 
-// 1. Tags as small bordered labels.
+// 1. The page grid. Quartz renders the header slot (where the bar is) inside the centre column, under the left
+// sidebar in the document. `display: contents` on the two wrappers in between makes the bar and the parts of the
+// centre column cells of Quartz's own grid, so the bar can be its first row, edge to edge and as tall as it needs,
+// with the sidebars starting under it. Rows: bar, then on phones the search row, the page heading, the content,
+// what follows it (the home page lists), then below desktop width the backlinks. The last row takes up the slack
+// when a sticky sidebar is taller than the page. Quartz makes the sidebars exactly one screen tall; under the bar
+// that would make every page scroll by the bar's height, so here that is their upper limit.
+.page {
+  max-width: none;
+}
+
+.page > #quartz-body {
+  --lg-gutter: 16px;
+  grid-template-areas: none;
+  // 704px is the portal's content column (.lg-wrap: 752px less its padding), so the note lines up with the bar
+  // and is about 68 characters wide inside its panel.
+  grid-template-columns: minmax(0, 1fr) 288px minmax(0, 704px) 288px minmax(0, 1fr);
+  grid-template-rows: repeat(4, auto) 1fr;
+  gap: 0;
+  padding: 0;
+
+  & > .center,
+  & > .center > .page-header {
+    display: contents;
+  }
+
+  & > .center > .page-header > header {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: block;
+    margin: 0;
+  }
+
+  // Both classes are named because Quartz places each sidebar with a selector of that weight.
+  & > .sidebar.left,
+  & > .sidebar.right {
+    grid-area: auto;
+    grid-row: 2 / -1;
+    align-self: start;
+    height: auto;
+    max-height: 100vh;
+    padding: 28px 24px 32px;
+  }
+
+  & > .sidebar.left {
+    grid-column: 2;
+  }
+
+  & > .sidebar.right {
+    grid-column: 4;
+  }
+
+  // `article` is named because Quartz gives it a grid area of its own with a more specific selector.
+  & > .center > *,
+  & > .center > article {
+    grid-area: auto;
+    grid-column: 3;
+    grid-row: 3;
+    min-width: 0;
+  }
+
+  & > .center > .page-header > .popover-hint {
+    grid-column: 3;
+    grid-row: 2;
+    min-width: 0;
+    padding-top: 28px;
+  }
+
+  & > .center > .page-footer {
+    grid-row: 4;
+    margin: 0;
+    padding-bottom: 32px;
+  }
+
+  // Quartz's rule between the note and what follows it. The panel's border does that job.
+  & > .center > hr {
+    display: none;
+  }
+
+  @media all and ($tablet) {
+    grid-template-columns: 288px minmax(0, 704px) minmax(var(--lg-gutter), 1fr);
+    grid-template-rows: repeat(5, auto) 1fr;
+
+    & > .sidebar.left {
+      grid-column: 1;
+    }
+
+    & > .center > *,
+    & > .center > article,
+    & > .center > .page-header > .popover-hint,
+    & > .sidebar.right {
+      grid-column: 2;
+    }
+
+    & > .sidebar.right {
+      grid-row: 5;
+      padding: 0 0 32px;
+    }
+
+    // The backlinks follow; the space at the end of the page is theirs.
+    & > .center > .page-footer {
+      padding-bottom: 0;
+    }
+
+    // The bar's title and links stand over the notes column, as they do at the other two widths: the column
+    // starts after the sidebar here and is not in the middle of the page.
+    & .lg-bar .lg-wrap {
+      max-width: calc(288px + 704px + var(--lg-gutter));
+      margin: 0;
+      padding-left: 288px;
+      padding-right: var(--lg-gutter);
+    }
+  }
+
+  @media all and ($mobile) {
+    grid-template-columns: var(--lg-gutter) minmax(0, 1fr) var(--lg-gutter);
+    grid-template-rows: none;
+
+    & > .sidebar.left,
+    & > .sidebar.right,
+    & > .center > *,
+    & > .center > article,
+    & > .center > .page-header > .popover-hint {
+      grid-column: 2;
+    }
+
+    // The search row. Quartz makes it sticky and pads it the same way when the explorer is in it.
+    & > .sidebar.left {
+      grid-row: 2;
+      padding: 1rem 0;
+    }
+
+    // Quartz's 404 page has nothing in it.
+    & > .sidebar.left:empty {
+      padding: 0;
+    }
+
+    & > .center > .page-header > .popover-hint {
+      grid-row: 3;
+      padding-top: 0;
+    }
+
+    & > .center > *,
+    & > .center > article {
+      grid-row: 4;
+    }
+
+    & > .center > .page-footer {
+      grid-row: 5;
+      padding-bottom: 0;
+    }
+
+    & > .sidebar.right {
+      grid-row: 6;
+      padding: 0 0 32px;
+    }
+  }
+}
+
+// The page heading sits on the ground, like a group heading on /status. Quartz spaces it for a page with no bar.
+.page-header > .popover-hint {
+  & > .article-title {
+    margin-top: 1rem;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  & > .article-title:first-child,
+  & > .breadcrumb-container:first-child {
+    margin-top: 0;
+  }
+
+  // The panel under the heading brings its own 16px, so the last line of the heading adds none.
+  & > .content-meta {
+    margin: 4px 0 0;
+    font-size: 0.875rem;
+    color: var(--lg-ink-2);
+  }
+
+  & > .tags {
+    margin: 8px 0 0;
+  }
+}
+
+// The heading of the generated home page (HomeTitle in quartz.layout.ts): in the outline, not on the screen.
+.lg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+// On a phone the search box takes the rest of the row beside the explorer button.
+@media all and ($mobile) {
+  .page > #quartz-body > .sidebar.left > .search {
+    flex: 1;
+    max-width: none;
+    margin-left: 8px;
+  }
+}
+
+// 2. The bar: the rules of `.lg-bar` in site/assets/lg.css, with the inherited properties Quartz sets differently
+// (font, weight, line height, box sizing) spelled out. Keep the two in step.
+.lg-bar {
+  background: var(--lg-surface);
+  border-bottom: 1px solid var(--lightgray);
+  font: 1.0625rem/1.5 var(--lg-ui);
+  font-variant-numeric: tabular-nums;
+
+  &,
+  & * {
+    box-sizing: border-box;
+  }
+
+  & .lg-wrap {
+    width: 100%;
+    max-width: 752px;
+    margin: 0 auto;
+    padding: 0 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 0 24px;
+    min-height: 52px;
+
+    @media (min-width: 600px) {
+      padding-left: 24px;
+      padding-right: 24px;
+    }
+  }
+
+  & a {
+    display: flex;
+    align-items: center;
+    text-decoration: none;
+    color: var(--lg-ink-2);
+    font-size: 0.9375rem;
+    font-weight: 400;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    padding: 0 2px;
+    transition: none;
+  }
+
+  & a:hover {
+    color: var(--dark);
+  }
+
+  & .lg-title {
+    max-width: 100%;
+    min-width: 0;
+    color: var(--dark);
+    font-weight: 600;
+    font-size: 1.0625rem;
+    line-height: 1.3;
+    padding: 12px 0;
+    overflow-wrap: anywhere;
+  }
+
+  & nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 20px;
+  }
+
+  & nav a {
+    min-height: 44px;
+  }
+
+  & [aria-current="page"] {
+    color: var(--dark);
+    border-bottom-color: var(--dark);
+  }
+}
+
+// 3. Panels. What is read sits on a white bordered panel, as on the portal: the note, a folder or tag listing,
+// and the two lists of the home page.
+@mixin panel {
+  box-sizing: border-box;
+  background: var(--lg-surface);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+}
+
+.page > #quartz-body > .center > article,
+.page > #quartz-body > .center > div.popover-hint {
+  @include panel;
+  margin: 16px 0;
+  padding: 16px;
+
+  @media (min-width: 600px) {
+    padding: 20px 24px;
+  }
+
+  // The panel's padding is the space above the first line and under the last one.
+  & > :first-child,
+  & > .page-listing > :first-child {
+    margin-top: 0;
+  }
+
+  & > :last-child,
+  & > .page-listing > :last-child,
+  & > .page-listing > :last-child > ul:last-child,
+  & > .page-listing > :last-child > ul:last-child > li:last-child {
+    margin-bottom: 0;
+  }
+
+  // A folder or tag page with no text of its own.
+  & > article:empty {
+    display: none;
+  }
+}
+
+// Headings in a note on the portal's scale: semibold, and no larger than the page title above the panel.
+.page > #quartz-body > .center > article {
+  & :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 600;
+  }
+
+  & h1 {
+    font-size: 1.5rem;
+  }
+
+  & h2 {
+    font-size: 1.25rem;
+  }
+
+  & h3 {
+    font-size: 1.0625rem;
+  }
+}
+
+// A note with no text (the generated home page) has no panel to show.
+.page > #quartz-body > .center > article:not(:has(*)) {
+  display: none;
+}
+
+// A formula wider than the panel is scaled down to fit it. Left alone it widens the whole page on a phone.
+.page article mjx-container.MathJax > svg {
+  max-width: 100%;
+  height: auto;
+}
+
+// 4. Lists of notes. The home page has the vault's folders (HomeFolders in quartz.layout.ts) and Quartz's recent
+// notes, and under a note come its backlinks: each a small heading over a panel of rows, like a group on /status.
+.lg-home,
+.recent-notes,
+.backlinks {
+  margin: 16px 0 0;
+
+  & > h2,
+  & > h3 {
+    margin: 0 0 6px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--lg-ink-2);
+  }
+
+  & > ul,
+  & > ul.recent-ul,
+  & > ul.overflow {
+    @include panel;
+    list-style: none;
+    margin: 0;
+    padding: 0 16px;
+  }
+
+  & > ul > li,
+  & > ul.recent-ul > li {
+    margin: 0;
+  }
+
+  // Quartz ends a backlinks list with an empty item it watches for scrolling.
+  & > ul > li:not(.overflow-end) + li:not(.overflow-end) {
+    border-top: 1px solid var(--lightgray);
+  }
+}
+
+// One row, here and in a folder or tag listing: the name on the left, the count or the date on the right. The
+// whole row is the link, 44px tall: in Quartz's lists the link is only the title's text, so it is stretched over
+// the row it sits in.
+.lg-home > ul > li > a,
+.recent-notes > ul.recent-ul > li > .section,
+.backlinks > ul.overflow > li:not(.overflow-end),
+li.section-li > .section {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+  min-height: 44px;
+  padding: 8px 0;
+  box-sizing: border-box;
+}
+
+// A long title wraps beside its date, not above it.
+.lg-home > ul > li > a .n,
+.recent-notes > ul.recent-ul > li .desc {
+  flex: 1 1 0;
+}
+
+// Quartz caps a backlinks list at the height of its sidebar and fades its end out. Under a note on a phone that
+// cut the list off after its first row; the page scrolls, so the list is shown whole.
+div.backlinks,
+.backlinks > ul.overflow {
+  max-height: none;
+  overflow: visible;
+  mask-image: none;
+}
+
+.backlinks > ul.overflow > li.overflow-end {
+  height: 0;
+}
+
+.recent-notes > ul.recent-ul > li .desc > h3 > a::after,
+.backlinks > ul.overflow > li > a::after,
+li.section-li > .section > .desc > h3 > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.lg-home > ul > li > a .n,
+.recent-notes > ul.recent-ul > li .desc,
+.recent-notes > ul.recent-ul > li .desc > h3,
+.backlinks > ul.overflow > li > a,
+li.section-li > .section > .desc,
+li.section-li > .section > .desc > h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.recent-notes > ul.recent-ul > li .desc > h3 > a,
+.backlinks > ul.overflow > li > a,
+li.section-li > .section > .desc > h3 > a {
+  font-weight: 500;
+  padding: 0;
+  background-color: transparent;
+}
+
+.lg-home > ul > li > a .m,
+.recent-notes > ul.recent-ul > li > .section > .meta,
+li.section-li > .section > .meta {
+  margin: 0 0 0 auto;
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--lg-ink-2);
+  // Quartz fades these dates to 60%, which is under 4.5:1.
+  opacity: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+// A folder or tag listing: Quartz's rows are date, title and a third column kept for tags even when a note has
+// none, which leaves half a phone's width for the title. Here the date moves to the right, and the tags go on a
+// line of their own under the title, at desktop width only.
+ul.section-ul {
+  margin: 12px 0 0;
+  border-top: 1px solid var(--lightgray);
+}
+
+li.section-li {
+  margin: 0;
+
+  & + li.section-li {
+    border-top: 1px solid var(--lightgray);
+  }
+
+  & > .section,
+  .popover & > .section {
+    // Quartz's popover rule is !important.
+    grid-template-columns: none !important;
+
+    & > .desc {
+      order: 1;
+      flex: 1 1 0;
+    }
+
+    & > .meta {
+      order: 2;
+    }
+
+    & > .tags {
+      order: 3;
+      flex: 0 0 100%;
+      justify-content: flex-start;
+      margin: 4px 0 0;
+      // Over the stretched link, so a tag can be clicked.
+      position: relative;
+      z-index: 1;
+    }
+
+    & > .tags:not(:has(li)) {
+      display: none;
+    }
+  }
+}
+
+// The row's own padding is the space under the last one.
+div.popover-hint > .page-listing > :last-child > ul:last-child > li.section-li:last-child > .section {
+  padding-bottom: 0;
+}
+
+// 5. Tags as small bordered labels.
 a.internal.tag-link {
   border: 1px solid var(--lightgray);
   border-radius: 6px;
@@ -51,7 +582,7 @@ a.internal.tag-link {
   color: var(--gray);
 }
 
-// 2. Callouts with a full 1px border and no side bar. Without Quartz's tinted background the per-type title
+// 6. Callouts with a full 1px border and no side bar. Without Quartz's tinted background the per-type title
 // colours fall below 4.5:1, so the title is ink and only the icon and the fold chevron keep the type colour.
 // Quartz sets the colour on the inner <p>, hence the second selector.
 .callout {
@@ -65,28 +596,13 @@ a.internal.tag-link {
   color: var(--dark);
 }
 
-// 3. Focus rings in the accent colour. Quartz removes the outline on several controls, hence !important.
+// 7. Focus rings in the accent colour. Quartz removes the outline on several controls, hence !important.
 :focus-visible {
   outline: 2px solid var(--secondary) !important;
   outline-offset: 2px;
 }
 
-// 4. The footer is the way back to the portal. Quartz fades it to 70%, which takes the links below 4.5:1.
-// `body footer` outranks Quartz's `footer` rule wherever it lands in the bundle. Below desktop width the footer
-// sits right under the Backlinks list, so a top rule keeps its links from reading as backlinks; Quartz pulls the
-// list up by 1rem, which would put it on the rule.
-body footer {
-  opacity: 1;
-  border-top: 1px solid var(--lightgray);
-  margin-top: 2rem;
-  padding-top: 1rem;
-}
-
-body footer ul {
-  margin-top: 0;
-}
-
-// 5. Table of contents. Quartz fades headings that are not in view to 35% (and those in view to 75%), which is
+// 8. Table of contents. Quartz fades headings that are not in view to 35% (and those in view to 75%), which is
 // under 4.5:1. Colour carries the in-view cue instead.
 ul.toc-content.overflow > li > a {
   opacity: 1;
@@ -98,13 +614,45 @@ ul.toc-content.overflow > li > a.in-view {
   color: var(--dark);
 }
 
-// 6. The phone explorer panel is 100vw wide but starts inside the body's 1rem padding, so it ran 1rem off the
-// screen and clipped long titles. 800px is Quartz's $mobile breakpoint (quartz/styles/variables.scss): re-check
-// on a Quartz bump.
-@media all and (max-width: 800px) {
+// 9. The phone explorer panel is 100vw wide but starts inside the page gutter, so it ran off the screen and
+// clipped long titles. It opens under the bar and is one screen tall, so its end is below the screen until the
+// page scrolls: the bottom padding keeps the last entries reachable.
+// While it is closed it is hidden but still a screen tall, and hangs a bar's height under the page: every page
+// shorter than the screen would scroll by that much. So a closed panel has no height, once it has slid away.
+@media all and ($mobile) {
   .explorer .explorer-content {
-    left: -1rem;
+    left: calc(-1 * var(--lg-gutter));
     padding-left: 1rem;
     padding-right: 1rem;
+    padding-bottom: 7rem;
   }
+
+  .explorer.collapsed > .explorer-content {
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    transition:
+      transform 200ms ease,
+      visibility 200ms ease,
+      height 0s 200ms,
+      padding 0s 200ms;
+  }
+}
+
+// 10. What floats over the page is a panel too: the search box with its results, and the link preview.
+.search > .search-container > .search-space > *,
+.popover > .popover-inner {
+  background: var(--lg-surface);
+}
+
+// 11. A word found by search, and selected text. Quartz paints both with 60% of --tertiary, which is the ink
+// colour here: ink on grey. The match takes the colours of a ==mark==, the selection a tint of the accent.
+.search .highlight {
+  background: var(--textHighlight) !important;
+  color: var(--dark);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--secondary) 30%, transparent);
+  color: var(--dark);
 }
