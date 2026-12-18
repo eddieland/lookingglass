@@ -500,12 +500,12 @@ fi
 rm -rf "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
 plain_fp
 
-# State is private to the user, whatever umask the caller has.
+# State is private to the user, whatever umask the caller has. Symlinks are left out: Linux gives every one mode 0777.
 (
   umask 022
   LG_STATE=$T_TMP/private "$LG" build alpha >/dev/null 2>&1
 )
-is "$(find "$T_TMP/private" \( -perm -040 -o -perm -004 \) | wc -l | tr -d ' ')" 0 \
+is "$(find "$T_TMP/private" ! -type l \( -perm -040 -o -perm -004 \) | wc -l | tr -d ' ')" 0 \
   "nothing under LG_STATE is readable by group or others"
 is "$(find "$LG_STATE" -maxdepth 0 \( -perm -040 -o -perm -004 \))" "" "an existing LG_STATE is tightened to 0700"
 
