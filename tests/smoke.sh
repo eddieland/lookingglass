@@ -269,8 +269,12 @@ common_checks() {
   is "$(req /notes/reading-list -H "$LOGIN")" 200 "$mode: /notes/reading-list is 200"
   check "$mode: the note's callout is rendered as a callout" body_has 'class="callout'
   is "$(req /notes/projects/garden -H "$LOGIN")" 200 "$mode: a note in a folder is 200"
+  check "$mode: a note carries the portal bar, with SITE_TITLE escaped" \
+    body_has "<a class=\"lg-title\" href=\"/\" data-router-ignore=\"true\">Smoke &lt;$mode> &amp; co</a>"
+  check "$mode:   and its link to the status page" body_has '<a href="/status" data-router-ignore="true">Status</a>'
   is "$(req /notes/digests/2026-01-01 -H "$LOGIN")" 404 "$mode: the excluded note is 404"
   check_fails "$mode: the 404 does not carry the marker" body_has "$MARKER"
+  check "$mode: the notes 404 carries the portal bar" body_has '<div class="lg-bar">'
   is "$(req /notes/index.css -H "$LOGIN")" 200 "$mode: the notes stylesheet is served"
   is "$(req /no-such-page -H "$LOGIN")" 404 "$mode: an unknown route is 404"
   check "$mode: the 404 body is the portal's 404 page" body_has 'Nothing at this address'
@@ -280,6 +284,7 @@ common_checks() {
   check "$mode: /status is the status page shell" body_has 'id="lg-groups"'
   is "$(req /status/ -H "$LOGIN")" 200 "$mode: /status/ is 200"
   is "$(req /assets/status.js -H "$LOGIN")" 200 "$mode: /assets/status.js is 200"
+  is "$(req /assets/icon.png -H "$LOGIN")" 200 "$mode: /assets/icon.png is 200"
   is "$(req /status.json -H "$LOGIN")" 200 "$mode: /status.json is 200"
   check "$mode: /status.json is served as JSON" head_has '^Content-Type: application/json'
   check "$mode: /status.json is valid JSON with schema 1" status_is 'd.schema === 1'
