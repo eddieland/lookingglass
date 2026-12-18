@@ -10,9 +10,10 @@ EC := uvx --from editorconfig-checker==3.11.1 ec
 ACTIONLINT := uvx --from actionlint-py==1.7.12.25 actionlint
 ZIZMOR := uvx zizmor==1.33.1
 
-# Every tracked shell script: any file with a `#!/bin/sh` line, which covers ./lookingglass and the files in lib/.
+# Every shell script: any file with a `#!/bin/sh` line, which covers ./lookingglass, the files in lib/ and the
+# collectors. --untracked takes in a new file before its first `git add` (ignored files stay out).
 # .claude/skills is vendored third-party content, so it is left out.
-SH_FILES = $(shell git grep -l '^\#!/bin/sh' -- . ':!*.md' ':!.claude/skills' ':!.claude/agents')
+SH_FILES = $(shell git grep -l --untracked '^\#!/bin/sh' -- . ':!*.md' ':!.claude/skills' ':!.claude/agents')
 
 .DEFAULT_GOAL := help
 
@@ -40,5 +41,5 @@ lint: ## Lint without changing a file: shfmt, shellcheck, rumdl, ec, actionlint,
 	$(ZIZMOR) --offline --quiet .
 
 .PHONY: test
-test: ## Run the smoke test
+test: ## Run the smoke test (the first run downloads the pinned tools into .bin/ and .cache/)
 	tests/smoke.sh
