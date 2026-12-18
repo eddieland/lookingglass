@@ -1,0 +1,16 @@
+# Weekly pull requests for the actions the workflows pin by commit, after a week's cooldown so a bad release is
+# likely yanked first. The lint tools pinned in the Makefile are moved by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]

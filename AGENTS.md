@@ -10,10 +10,14 @@ cp lookingglass.conf.example lookingglass.conf   # first time only; ALLOWED_LOGI
 ./install.sh                                      # idempotent, no sudo
 git pull && ./lookingglass restart                # update
 ./lookingglass doctor                             # verify: must pass before you report success
-tests/smoke.sh                                    # the same smoke test CI runs
+make check                                        # what CI runs: the lint, then tests/smoke.sh
 ```
 
-Report what `doctor` and `tests/smoke.sh` printed, and say plainly what you could not check (for example a test from a
+`make` alone lists the targets. `make fmt` reformats the shell scripts and the Markdown; `make lint` checks them, the
+workflows and `.editorconfig` without changing a file. The lint tools run through `uvx` at the versions the Makefile
+pins, so the only things to install are make and [uv](https://docs.astral.sh/uv/).
+
+Report what `doctor` and `make check` printed, and say plainly what you could not check (for example a test from a
 phone).
 
 ## Hard rules
@@ -28,4 +32,5 @@ phone).
   manual step for Eddie.
 - After the initial commit, never push to `main`: every change is a pull request.
 - Plain POSIX shell for glue; no Docker requirement. Pin every downloaded tool and verify its published checksum.
+- CI's `ci-passed` job is the one check the rulesets require. Add each new job to its `needs`.
 - Small conventional commits.
