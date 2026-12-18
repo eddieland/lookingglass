@@ -42,11 +42,12 @@ on `/status`.
 - Mobile-first and readable on a phone. No external CDN or font dependencies.
 - No secrets, tokens or login links in the repo or in any output. No employer or work material.
 - The landing page is cards linking to each feature, and its title comes from `SITE_TITLE` (default `lookingglass`).
-- Undecided: whether the Quartz theme may be customised beyond what its configuration allows.
+- The Quartz theme uses Quartz configuration plus one custom stylesheet. No custom Quartz components.
 
 ## Brand Commitments
 
-The name is `lookingglass`, in lowercase. No logo, palette or voice has been set.
+The name is `lookingglass`, in lowercase. There is no logo. The look is plain and conventional, with no visual metaphor
+or theme: the palette, type and components are in [design/plan.md](design/plan.md).
 
 ## Evidence on Hand
 
