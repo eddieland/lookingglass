@@ -28,6 +28,10 @@ phone).
 - Every route is read-only. No endpoint may change state or trigger an action. A future action endpoint needs a design
   note in this repo and an auth review before any code.
 - The status page never shows content from mail, news digests or notes: only states, timestamps and counts.
+- Pages beyond the status page may show names, and each follows [design/visibility.md](design/visibility.md).
+  `/sessions`: fixed words, times, counts and allow-listed names; never a command line, a prompt, a path or anything
+  from a transcript's text. `/tofu`: resource addresses, actions and changed values from plans; never a value OpenTofu
+  marks sensitive, raw plan or error text, or the state file itself.
 - No sudo in scripts. Anything that needs root (such as the macOS LaunchDaemon for a headless box) is a documented
   manual step for Eddie.
 - After the initial commit, never push to `main`: every change is a pull request.
