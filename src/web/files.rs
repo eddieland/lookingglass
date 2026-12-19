@@ -22,8 +22,8 @@ const GZIP_MIN: usize = 512;
 /// What a path names under a root.
 #[derive(Debug)]
 pub enum Lookup {
-    /// A regular file inside the root, read.
-    File(Found),
+    /// A regular file inside the root, read. Boxed: its metadata is large on Linux.
+    File(Box<Found>),
     /// A directory inside the root.
     Dir,
     /// Nothing, or something outside the root, or something that is neither.
@@ -58,11 +58,11 @@ pub fn lookup(root: &Path, relative: &str) -> Lookup {
     // Read from the path just checked. A swap between the check and the read replaces the link `current`, never
     // this real path inside a published version.
     fs::read(&real).map_or(Lookup::Missing, |bytes| {
-        Lookup::File(Found {
+        Lookup::File(Box::new(Found {
             path: real,
             meta,
             bytes,
-        })
+        }))
     })
 }
 

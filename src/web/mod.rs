@@ -226,7 +226,7 @@ impl Site {
         };
         match files::lookup(&build, file) {
             Lookup::File(found) => (
-                files::serve(request.method(), request.headers(), found),
+                files::serve(request.method(), request.headers(), *found),
                 Policy::page(PORTAL_CSP),
             ),
             Lookup::Dir | Lookup::Missing => self.error(StatusCode::NOT_FOUND),
@@ -240,7 +240,7 @@ impl Site {
         };
         let policy = policy_of(mount);
         let relative = under.trim_start_matches('/');
-        let serve = |found| (files::serve(request.method(), request.headers(), found), policy);
+        let serve = |found: Box<files::Found>| (files::serve(request.method(), request.headers(), *found), policy);
 
         if relative.is_empty() || relative.ends_with('/') {
             return match files::lookup(&build, relative) {
@@ -273,7 +273,7 @@ impl Site {
     /// A miss under a feature's route: the build's own 404 page, else the portal's.
     fn miss<'a>(&'a self, build: &Path, policy: Policy<'a>) -> (Reply, Policy<'a>) {
         match files::lookup(build, "404.html") {
-            Lookup::File(found) => (files::serve_as(StatusCode::NOT_FOUND, found), policy),
+            Lookup::File(found) => (files::serve_as(StatusCode::NOT_FOUND, *found), policy),
             Lookup::Dir | Lookup::Missing => self.error(StatusCode::NOT_FOUND),
         }
     }
@@ -282,7 +282,7 @@ impl Site {
         let site = fs::canonicalize(self.state.join("site")).ok();
         match site.map(|site| files::lookup(&site, relative)) {
             Some(Lookup::File(found)) => (
-                files::serve(request.method(), request.headers(), found),
+                files::serve(request.method(), request.headers(), *found),
                 Policy::page(PORTAL_CSP),
             ),
             _ => self.error(StatusCode::NOT_FOUND),
@@ -302,7 +302,7 @@ impl Site {
             .ok()
             .map(|errors| files::lookup(&errors, &format!("{}.html", status.as_u16())));
         match page {
-            Some(Lookup::File(found)) => (files::serve_as(status, found), policy),
+            Some(Lookup::File(found)) => (files::serve_as(status, *found), policy),
             _ => (plain(status), policy),
         }
     }
