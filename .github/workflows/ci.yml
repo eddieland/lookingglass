@@ -257,6 +257,35 @@ jobs:
           esac
       - run: make rust-stamp
 
+  # tests/ops.sh with the binary's doctor in place of the shell's (design/rust.md, PR 7): every doctor check there
+  # reads the binary's output, and each run is compared whole with the shell's. It needs the pinned Node and Caddy
+  # that the smoke test caches; this job restores that cache and never saves it, and fetches them on a miss.
+  rust-ops:
+    name: doctor parity
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ops
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .bin
+            .cache
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
+      - run: make rust-ops
+
   rust-deny:
     name: cargo-deny
     needs: changes
@@ -281,7 +310,7 @@ jobs:
   ci-passed:
     name: ci-passed
     if: ${{ always() }}
-    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny]
+    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-ops, rust-deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -301,6 +330,7 @@ jobs:
                 "rust-clippy": $no_rust,
                 "rust-doc": $no_rust,
                 "rust-test": $no_rust,
+                "rust-ops": $no_rust,
                 "rust-deny": $no_rust
               } as $may_skip
             | .changes.result == "success"

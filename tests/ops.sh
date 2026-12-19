@@ -2,8 +2,10 @@
 # ops tests: the service files, the tailscale serve decision table, doctor, install and uninstall.
 #
 # Nothing here touches the real machine. launchctl, systemctl, loginctl, journalctl and tailscale are fakes written
-# into the temp dir: they play back canned state and record what they were asked to do. The backend is a shell
-# function that answers like Caddy would. Unit files are rendered into the temp dir and never loaded.
+# into the temp dir: they play back canned state and record what they were asked to do. The backend is a fake curl
+# that answers like Caddy would. Unit files are rendered into the temp dir and never loaded.
+#
+# LG_OPS_BIN names a lookingglass binary to run `doctor` with in place of the shell (`make rust-ops`).
 set -u
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -34,6 +36,7 @@ export LG_TS_TIMEOUT=10
 export FAKE_BACKEND=up
 export FAKE_TOOLS=0
 export FAKE_BUILD_RC=0
+export LG_OPS_SHELL_OUT="$T_TMP/doctor-shell.out"
 
 # What the real service directories hold for us, to prove at the end that no test went near them.
 real_units() {
@@ -211,61 +214,81 @@ printf '%s\n' "$1" >>"$FAKE_DIR/probe.log"
 cat "$FAKE_DIR/probe.code" 2>/dev/null || echo 403
 FAKE
 
+# The backend: a curl that answers like Caddy would for the backend's own address and runs the real curl for
+# anything else. FAKE_BACKEND: up, down, open (lets everyone in), nonotes (/notes/ is 503), writable (POST is not
+# refused). It is first on PATH for the driver, and so for the binary too.
+mkdir -p "$FAKE_DIR/bin"
+REAL_CURL=$(command -v curl)
+export REAL_CURL
+cat >"$FAKE_DIR/bin/curl" <<'FAKE'
+#!/bin/sh
+for _fk_last in "$@"; do :; done
+case $_fk_last in
+  http://lookingglass/* | http://127.0.0.1:*/*) ;;
+  *) exec "$REAL_CURL" "$@" ;;
+esac
+_fk_path=/${_fk_last#http://*/}
+_fk_login='' _fk_method=GET _fk_code=no
+while [ $# -gt 0 ]; do
+  case $1 in
+    -H)
+      case $2 in 'Tailscale-User-Login: '*) _fk_login=${2#Tailscale-User-Login: } ;; esac
+      shift
+      ;;
+    -X)
+      _fk_method=$2
+      shift
+      ;;
+    -w)
+      _fk_code=yes
+      shift
+      ;;
+    -o | --max-time | --unix-socket) shift ;;
+  esac
+  shift
+done
+if [ "$FAKE_BACKEND" = down ]; then
+  [ "$_fk_code" = no ] || printf 000
+  exit 7
+fi
+_fk_status=403
+if [ "$_fk_login" = someone@example.com ] || [ "$FAKE_BACKEND" = open ]; then
+  _fk_status=200
+  [ "$_fk_method" = GET ] || [ "$FAKE_BACKEND" = writable ] || _fk_status=405
+  [ "$_fk_path" = /notes/ ] && [ "$FAKE_BACKEND" = nonotes ] && _fk_status=503
+fi
+if [ "$_fk_code" = yes ]; then
+  printf '%s' "$_fk_status"
+elif [ "$_fk_status" = 200 ] && [ "$_fk_path" = /status.json ]; then
+  cat "$FAKE_DIR/status.json"
+fi
+exit 0
+FAKE
+
 cat >"$FAKE_DIR/caddy-old" <<'FAKE'
 #!/bin/sh
 echo "v2.0.0 h1:fake"
 FAKE
-chmod +x "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
+chmod +x "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
   "$FAKE_DIR/journalctl" "$FAKE_DIR/probe" "$FAKE_DIR/caddy-old"
 
-# The stand-in for ./lookingglass: the real libraries under `set -eu`, as the dispatcher runs them, with the backend
-# replaced. FAKE_BACKEND: up, down, open (lets everyone in), nonotes (/notes/ is 503), writable (POST is not refused).
+# The stand-in for ./lookingglass: the real libraries under `set -eu`, as the dispatcher runs them, with the fake
+# backend's curl first on PATH.
 cat >"$T_TMP/lg" <<'DRIVER'
 #!/bin/sh
 set -eu
+PATH=$FAKE_DIR/bin:$PATH
 for _lib in util config versions tools features service tailscale doctor install; do
   # shellcheck source=/dev/null
   . "$LG_ROOT/lib/$_lib.sh"
 done
-lg_curl_backend() {
-  _fk_path=$1
+# The binary, when LG_OPS_BIN names it, runs `doctor` in place of the shell: the same checks read either. The
+# shell's doctor runs first, into LG_OPS_SHELL_OUT, so run() can compare the two outputs whole.
+if [ "$1" = lg_cmd_doctor ] && [ -n "${LG_OPS_BIN:-}" ]; then
   shift
-  _fk_login='' _fk_method=GET _fk_code=no
-  while [ $# -gt 0 ]; do
-    case $1 in
-      -H)
-        case $2 in 'Tailscale-User-Login: '*) _fk_login=${2#Tailscale-User-Login: } ;; esac
-        shift
-        ;;
-      -X)
-        _fk_method=$2
-        shift
-        ;;
-      -w)
-        _fk_code=yes
-        shift
-        ;;
-      -o) shift ;;
-    esac
-    shift
-  done
-  if [ "$FAKE_BACKEND" = down ]; then
-    [ "$_fk_code" = no ] || printf 000
-    return 7
-  fi
-  _fk_status=403
-  if [ "$_fk_login" = someone@example.com ] || [ "$FAKE_BACKEND" = open ]; then
-    _fk_status=200
-    [ "$_fk_method" = GET ] || [ "$FAKE_BACKEND" = writable ] || _fk_status=405
-    [ "$_fk_path" = /notes/ ] && [ "$FAKE_BACKEND" = nonotes ] && _fk_status=503
-  fi
-  if [ "$_fk_code" = yes ]; then
-    printf '%s' "$_fk_status"
-  elif [ "$_fk_status" = 200 ] && [ "$_fk_path" = /status.json ]; then
-    cat "$FAKE_DIR/status.json"
-  fi
-  return 0
-}
+  LG_OPS_BIN='' "${LG_TEST_SH:-sh}" "$0" lg_cmd_doctor "$@" >"$LG_OPS_SHELL_OUT" 2>&1 || :
+  exec "$LG_OPS_BIN" doctor "$@"
+fi
 if [ "$FAKE_TOOLS" = 1 ]; then
   lg_tools_ensure() { echo "fake tools"; }
   lg_cmd_build() {
@@ -288,6 +311,18 @@ run_in() {
   shift
   "$SH" "$T_TMP/lg" "$@" >"$OUT" 2>&1 || RC=$?
   LG_ROOT=$ROOT
+  if [ "$1" = lg_cmd_doctor ] && [ -n "${LG_OPS_BIN:-}" ]; then
+    # The age of /status.json may cross a second between the two runs.
+    _ri_mask='s/generated -\{0,1\}[0-9]* s ago/generated N s ago/'
+    sed "$_ri_mask" "$OUT" >"$T_TMP/doctor-rust.masked"
+    sed "$_ri_mask" "$LG_OPS_SHELL_OUT" >"$T_TMP/doctor-shell.masked"
+    if cmp -s "$T_TMP/doctor-shell.masked" "$T_TMP/doctor-rust.masked"; then
+      ok "the binary's doctor printed what the shell's printed"
+    else
+      fail "the binary's doctor printed what the shell's printed"
+      diff "$T_TMP/doctor-shell.masked" "$T_TMP/doctor-rust.masked" | sed 's/^/      | /'
+    fi
+  fi
 }
 rc_is() {
   if [ "$RC" -eq "$2" ]; then ok "$1 (exit $RC)"; else

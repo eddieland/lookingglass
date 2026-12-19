@@ -10,10 +10,13 @@
 pub mod cli;
 pub mod color;
 pub mod config;
+pub mod doctor;
 pub mod feature;
+pub mod process;
 pub mod service;
 // The build stamp's rules belong to `build.rs`, which includes the file by path. Here they are only tested.
 #[cfg(test)]
 mod stamp;
 pub mod status;
+pub mod tailscale;
 pub mod version;

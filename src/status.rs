@@ -52,8 +52,8 @@ pub struct Build {
     count_text: String,
 }
 
-/// Reads a feature's state file. `None` when there is none.
-fn build_of(state_dir: &Path, name: &str) -> Build {
+/// Reads a feature's state file; `not-built` when there is none.
+pub(crate) fn build_of(state_dir: &Path, name: &str) -> Build {
     let path = state_dir.join("build").join(format!("{name}.state"));
     let Ok(text) = fs::read_to_string(path) else {
         return Build {

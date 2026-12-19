@@ -25,6 +25,8 @@ while IFS= read -r path; do
     # tests read them today, and the Rust tests do as each part is ported. This arm must stay above the next two.
     tests/*/*) rust=true shell=true ;;
     tests/*.rs) rust=true ;;
+    # `make rust-ops` runs tests/ops.sh, which sources tests/lib.sh, against the binary's doctor.
+    tests/ops.sh | tests/lib.sh) rust=true shell=true ;;
     tests/*.sh) shell=true ;;
     # Both: what the shell core and the Rust loaders each read (src/config.rs, src/feature.rs, tests/features.rs).
     # These arms must stay above the shell-only ones.

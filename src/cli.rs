@@ -61,6 +61,8 @@ pub enum Command {
     Version,
     /// Show the service state and each feature's last build. Exit 1 unless the service runs.
     Status,
+    /// Check the whole install, one line per check. Exit 1 on any FAIL.
+    Doctor,
     /// Show the service's last 100 log lines.
     Logs {
         /// Then keep printing what comes next.
@@ -130,6 +132,7 @@ where
     let written = match cli.command {
         Some(Command::Version) => version(&BuildInfo::current(), cli.json, color, out),
         Some(Command::Status) => return coded(status(places, cli.json, color, out, err), err),
+        Some(Command::Doctor) => return coded(doctor(places, cli.json, color, out, err), err),
         Some(Command::Logs { .. }) if cli.json => {
             let error = Cli::command().error(ErrorKind::ArgumentConflict, "logs has no --json");
             return report(&error, cli.color, environment, out, err);
@@ -246,16 +249,35 @@ fn config_check(places: &Places, json: bool, color: bool, out: &mut dyn Write, e
     Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
 }
 
+/// The config and the features that are on, or the message that stops a command.
+fn loaded(places: &Places) -> Result<(config::Config, Vec<feature::Feature>), String> {
+    let config = config::load(places).map_err(|error| error.to_string())?;
+    let features = feature::discover(&places.features_path(), &config, false).map_err(|error| error.to_string())?;
+    Ok((config, features))
+}
+
+/// `lookingglass doctor`: the shell's lines, or one JSON document. Exit 1 on any FAIL.
+fn doctor(places: &Places, json: bool, color: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            writeln!(err, "lookingglass: {message}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    let env = crate::doctor::DoctorEnv::from_process(places.root());
+    let report = crate::doctor::run(&config, &features, &places.service, &env);
+    if json {
+        writeln!(out, "{}", serde_json::to_string(&report).map_err(io::Error::other)?)?;
+    } else {
+        report.write_text(color, out)?;
+    }
+    Ok(if report.fail == 0 { EXIT_OK } else { EXIT_FAILURE })
+}
+
 /// `lookingglass status`: the shell's lines, or one JSON document. Exit 1 unless the service runs.
 fn status(places: &Places, json: bool, color: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
-    let loaded = config::load(places)
-        .map_err(|error| error.to_string())
-        .and_then(|config| {
-            feature::discover(&places.features_path(), &config, false)
-                .map(|features| (config, features))
-                .map_err(|error| error.to_string())
-        });
-    let (config, features) = match loaded {
+    let (config, features) = match loaded(places) {
         Ok(loaded) => loaded,
         Err(message) => {
             writeln!(err, "lookingglass: {message}")?;
