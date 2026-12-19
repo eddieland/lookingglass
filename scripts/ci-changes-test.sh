@@ -27,7 +27,7 @@ done
 
 # Shell only.
 for path in install.sh .nvmrc features/tofu/build.sh features/notes/theme/x.scss \
-  service/README.md site/index.html auth/tailscale.caddy tests/smoke.sh tests/lib.sh; do
+  service/README.md site/index.html auth/tailscale.caddy tests/smoke.sh tests/core.sh; do
   expect false true "$path"
 done
 
@@ -42,7 +42,8 @@ done
 for path in Makefile .github/workflows/ci.yml .github/workflows/release.yml scripts/ci-changes.sh \
   scripts/ci-changes-test.sh tests/fixtures/rust/sample.json tests/fixtures/fake.sh tests/common/mod.rs \
   tests/fixture-vault/a.md share/x.js new-file .gitignore '::error::x' 'a b.rs' scripts/new.sh \
-  lookingglass.conf.example features/tofu/manifest features/notes/feature.toml lookingglass lib/serve.sh; do
+  lookingglass.conf.example features/tofu/manifest features/notes/feature.toml lookingglass lib/serve.sh \
+  tests/ops.sh tests/lib.sh; do
   expect true true "$path"
 done
 

@@ -92,6 +92,11 @@ rust-test: ## Run the Rust tests
 rust-stamp: ## Build throwaway checkouts and check the build number, commit and dirty mark each one reports
 	scripts/stamp-test.sh
 
+.PHONY: rust-ops
+rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, each run compared whole with the shell's
+	cargo build --locked $(CARGO_TARGET)
+	LG_OPS_BIN="$(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass" tests/ops.sh
+
 .PHONY: rust-deny
 rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)
 	scripts/cargo-deny.sh --locked check
