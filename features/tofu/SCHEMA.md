@@ -273,9 +273,11 @@ Not part of the contract, but what it was built for. The design note's section "
   in a badge with no state colour; only a run that changes nothing reads "OK".
 - `/tofu/run?root=<root>&id=<id>`: one panel per entry of `resources`, with its address, actions and `attrs`, what
   is destroyed or replaced first. A run of more than 50 resources opens as an index, one line a resource. An entry
-  with `sensitive` reads "sensitive"; with `unknown`, "known after apply". A string is shown in quotes with its
-  line breaks; one that is compact JSON is laid out over lines. Where `truncated` or `attrs_truncated` is true the
-  page says so beside the path and at the end of the value that was cut, with the totals.
+  with `sensitive` reads "sensitive"; with `unknown`, "known after apply" on a plan or a drift run and "set by the
+  apply" on an apply, whose export is made from its plan and so does not have the value. A string is shown in
+  quotes with its line breaks; one that is compact JSON is laid out over lines. Where `truncated` or
+  `attrs_truncated` is true the page says so beside the path and at the end of the value that was cut, with the
+  totals.
 - The portal checks every file again (the list under "What the portal must still do"), removes values again by the
   names and shapes of rule 2, and drops a run whose `at` is not the time in its `id`.
 - `/tofu.json`: the page's data, like `/status.json`. The box's own check of this feature (the setup repo's R13.4)

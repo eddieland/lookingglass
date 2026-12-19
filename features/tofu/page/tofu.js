@@ -605,6 +605,18 @@
     });
     return parts.length ? parts.join(" and ") + " cut" : "cut at the exporter's limit";
   }
+  // A value the plan could not know. An apply's export is made from its plan, so after the apply the value is
+  // set but the export does not have it: "known after apply" would read as if the apply were still to come.
+  function unknownWord() {
+    return el("span", "tf-word", run && run.kind === "apply" ? "set by the apply" : "known after apply");
+  }
+  function hasUnknown(r) {
+    return r.resources.some(function (x) {
+      return x.attrs.some(function (a) {
+        return a.unknown && !a.sensitive;
+      });
+    });
+  }
   function attrRow(a, shows) {
     var li = el("li", "tf-attr");
     var head = el("div", "tf-pathline");
@@ -622,7 +634,7 @@
     var both = before && after;
     if (shows.before) li.append(side("before", value(before, both ? marks(before.text, after.text) : [])));
     if (shows.after) {
-      var word = a.unknown ? el("span", "tf-word", "known after apply") : null;
+      var word = a.unknown ? unknownWord() : null;
       li.append(side("after", word || value(after, both ? marks(after.text, before.text) : [])));
     }
     return li;
@@ -768,7 +780,7 @@
   var NAMES_MOST = 6;
   function shortValue(a, which) {
     if (a.sensitive) return el("span", "tf-word", "sensitive");
-    if (which === "after" && a.unknown) return el("span", "tf-word", "known after apply");
+    if (which === "after" && a.unknown) return unknownWord();
     var cut = a.cut.indexOf(which) >= 0;
     var sh = shape(which === "after" ? a.after : a.before, which === "after" ? a.after_as : a.before_as, cut);
     if (!sh) return el("span", "tf-word", "not set");
@@ -1007,7 +1019,9 @@
       dl.append(el("dt", null, k), dd);
     };
     add("Root", r.root, true);
-    add("Result", r.result === "failed" ? "Did not finish" : r.result === "changes" ? "Changes" : "No changes");
+    // An apply that finished is `ok` whatever it changed: `changes` is never used for one.
+    var applied = r.kind === "apply" ? (r.resources_total ? "Applied" : "Nothing to apply") : "No changes";
+    add("Result", r.result === "failed" ? "Did not finish" : r.result === "changes" ? "Changes" : applied);
     add("When", when(r.at));
     add("Commit", r.commit, true);
     add("Pull request", r.pr != null ? "#" + r.pr : null);
@@ -1058,6 +1072,12 @@
       );
     } else if (r.truncated) {
       note.push("Some values or attribute lists in this run were cut at the exporter's limits. Each one says so.");
+    }
+    if (r.kind === "apply" && r.result !== "failed" && hasUnknown(r)) {
+      note.push(
+        "Values the plan could not know read “set by the apply”: the export of an apply is made from its " +
+          "plan, so it does not have what they became.",
+      );
     }
     // A large run is laid out as an index, and a resource's page follows the index's order for "Previous" and
     // "Next"; a smaller one is shown whole, in the order of `ordered`.
