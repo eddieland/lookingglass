@@ -674,17 +674,34 @@ check "  and the build log names the file and the remedy" grep -q "salt file is 
   "$T_TMP/build.log"
 
 # ---- a real process named claude, seen through the real ps ----
-# The pinned Node, copied to the name `claude`, is a session root to the collector. Its own command line, its
-# child's command line and its directory all hold the marker. Whatever this box's ps prints, none may get out.
-# (Node, not a system tool: macOS kills a copy of one of its own binaries.)
+# A program copied to the name `claude` is a session root to the collector. Its own command line, its child's
+# command line and its directory all hold the marker. Whatever this box's ps prints, none may get out.
+# The copy is the pinned Node on macOS, which kills a copy of one of its own binaries, and /bin/sh elsewhere:
+# on Linux `comm` is the main thread's name, and Node names that thread itself.
 mkdir -p "$T_TMP/bin" "$T_TMP/$MARK-dir"
-if cp "$LG_NODE" "$T_TMP/bin/claude" 2>/dev/null && "$T_TMP/bin/claude" -e 0 2>/dev/null; then
+FAKE_KIND=''
+if [ "$(uname -s)" != Darwin ] && cp /bin/sh "$T_TMP/bin/claude" 2>/dev/null &&
+  "$T_TMP/bin/claude" -c : 2>/dev/null; then
+  FAKE_KIND=sh
+elif cp "$LG_NODE" "$T_TMP/bin/claude" 2>/dev/null && "$T_TMP/bin/claude" -e 0 2>/dev/null; then
+  FAKE_KIND=node
+fi
+if [ -n "$FAKE_KIND" ]; then
   # Started by a subshell that exits at once, so the process has no ancestor but init: run from inside a real
   # Claude session, it would otherwise be one more child of that session and not a session of its own.
-  (cd "$T_TMP/$MARK-dir" && "$T_TMP/bin/claude" -e '
-    require("fs").writeFileSync(process.argv[2], String(process.pid));
-    require("child_process").spawnSync("sh", ["-c", "sleep 30; : " + process.argv[1]], { stdio: "ignore" });
-  ' "$MARK" "$T_TMP/fake.pid" >/dev/null 2>&1 &)
+  if [ "$FAKE_KIND" = sh ]; then
+    # shellcheck disable=SC2016
+    (cd "$T_TMP/$MARK-dir" && "$T_TMP/bin/claude" -c '
+      echo "$$" >"$2"
+      sh -c "sleep 30; : $1"
+      :
+    ' claude "$MARK" "$T_TMP/fake.pid" >/dev/null 2>&1 &)
+  else
+    (cd "$T_TMP/$MARK-dir" && "$T_TMP/bin/claude" -e '
+      require("fs").writeFileSync(process.argv[2], String(process.pid));
+      require("child_process").spawnSync("sh", ["-c", "sleep 30; : " + process.argv[1]], { stdio: "ignore" });
+    ' "$MARK" "$T_TMP/fake.pid" >/dev/null 2>&1 &)
+  fi
   sleep 2
   FAKE_PID=$(cat "$T_TMP/fake.pid" 2>/dev/null) || FAKE_PID=0
   t_kill_later "$FAKE_PID"
@@ -701,7 +718,7 @@ if cp "$LG_NODE" "$T_TMP/bin/claude" 2>/dev/null && "$T_TMP/bin/claude" -e 0 2>/
   check_fails "  nor in the state" grep -rq "$MARK" "$T_TMP/state-real"
   lg_kill_tree TERM "$FAKE_PID"
 else
-  t_skip "a real process named claude (the copy of Node does not run here)"
+  t_skip "a real process named claude (no copy of a program runs under that name here)"
 fi
 
 # ---- the pages ----
