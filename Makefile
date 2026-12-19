@@ -51,6 +51,10 @@ test: ## Run the smoke test (the first run downloads the pinned tools into .bin/
 test-changes: ## Check CI's path classifier (scripts/ci-changes.sh) against its expected answers
 	scripts/ci-changes-test.sh
 
+.PHONY: test-release
+test-release: ## Check the release scripts (package, sign, verify) with throwaway keys and a pinned minisign
+	scripts/release-test.sh
+
 # ---- Rust --------------------------------------------------------------------------------------------------------
 
 # Every warning is an error, here as in CI. Only the rust-* targets see these.

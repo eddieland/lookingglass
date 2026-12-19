@@ -21,7 +21,7 @@ expect() {
 # Rust only.
 for path in Cargo.toml Cargo.lock build.rs src/cli.rs src/a/b.rs tests/version.rs benches/x.rs examples/a.rs \
   .cargo/config.toml rust-toolchain.toml rustfmt.toml clippy.toml deny.toml scripts/cargo-deny.sh \
-  scripts/stamp-test.sh; do
+  scripts/stamp-test.sh src/release-keys.pub; do
   expect true false "$path"
 done
 
@@ -33,14 +33,15 @@ done
 
 # Neither.
 for path in README.md AGENTS.md CLAUDE.md SPEC.md PRODUCT.md LICENSE design/rust.md .claude/settings.json \
-  .github/dependabot.yml .rumdl.toml .editorconfig .editorconfig-checker.json; do
+  .github/dependabot.yml .rumdl.toml .editorconfig .editorconfig-checker.json scripts/minisign.sh \
+  scripts/release-sign.sh scripts/release-lib.sh scripts/release-test.sh; do
   expect false false "$path"
 done
 
 # Both: what every job runs through, anything under a directory of tests/, and any path nobody has listed.
 for path in Makefile .github/workflows/ci.yml .github/workflows/release.yml scripts/ci-changes.sh \
   scripts/ci-changes-test.sh tests/fixtures/rust/sample.json tests/fixtures/fake.sh tests/common/mod.rs \
-  tests/fixture-vault/a.md share/x.js new-file .gitignore '::error::x' 'a b.rs'; do
+  tests/fixture-vault/a.md share/x.js new-file .gitignore '::error::x' 'a b.rs' scripts/new.sh; do
   expect true true "$path"
 done
 
