@@ -605,8 +605,9 @@
     });
     return parts.length ? parts.join(" and ") + " cut" : "cut at the exporter's limit";
   }
-  // A value the plan could not know. An apply's export is made from its plan, so after the apply the value is
-  // set but the export does not have it: "known after apply" would read as if the apply were still to come.
+  // A value the plan could not know. The exporter reads it from the state after an apply; where it could not,
+  // the value is set but the run does not have it, and "known after apply" would read as if the apply were
+  // still to come.
   function unknownWord() {
     return el("span", "tf-word", run && run.kind === "apply" ? "set by the apply" : "known after apply");
   }
@@ -1075,8 +1076,8 @@
     }
     if (r.kind === "apply" && r.result !== "failed" && hasUnknown(r)) {
       note.push(
-        "Values the plan could not know read “set by the apply”: the export of an apply is made from its " +
-          "plan, so it does not have what they became.",
+        "Values the plan could not know read “set by the apply”: the exporter could not read what they " +
+          "became from the state after the apply.",
       );
     }
     // A large run is laid out as an index, and a resource's page follows the index's order for "Previous" and

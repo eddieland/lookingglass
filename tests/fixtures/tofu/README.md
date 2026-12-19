@@ -14,7 +14,7 @@ A drop directory as the real exporter wrote it (`ci/test/fixtures.sh` in the Git
 | ------------------------------------- | -------------------------------------------------------------------------- |
 | `20261216T091000Z-drift-1111111`      | a drift run with no differences: `ok`, no resources                        |
 | `20261217T150000Z-plan-aaaaaaa`       | a plan on pull request 26 with every kind of action: create, update, delete, both replace orders, forget, an import, an import that also changes, a module, `count` and `for_each` addresses; sensitive and unknown values |
-| `20261217T151500Z-apply-bbbbbbb`      | the apply of that plan: `ok`, the same resources                           |
+| `20261217T151500Z-apply-bbbbbbb`      | the apply of that plan: `ok`, the same resources, with the values the plan could not know read from the state after it (`raw/state.show.json`) |
 | `20261217T160000Z-plan-ccccccc`       | a failed plan on pull request 27: `failed`, no resources                   |
 | `20261217T170000Z-plan-ddddddd`       | sensitive and unknown values: a wholly sensitive attribute, a sensitive leaf beside plain ones, unknown leaves, an unknown list item |
 | `20261217T180000Z-plan-eeeeeee`       | oversized: 522 resources (500 kept), one with 252 attributes (200 kept), one 3 000 character value (2 000 kept), a map key that needs quoting in its path; `truncated` is true |
@@ -31,7 +31,8 @@ not JSON, one over the size limit, a `root` or `id` that disagrees with its path
 ## `raw/`: what the exporter read
 
 The `tofu show -json <planfile>` document behind each run (`0N-*.plan.json`), and the state as `tofu state pull`
-(`state.pull.json`, which the exporter reads) and as `tofu show -json` (`state.show.json`, for comparison) print it.
+(`state.pull.json`, which the exporter reads for `state.json`) and as `tofu show -json` (`state.show.json`, which it
+reads after an apply for the values the plan could not know) print it.
 They are here so that a test can prove what must never reach a page. These strings are in `raw/` and in no file
 under `drop/`:
 

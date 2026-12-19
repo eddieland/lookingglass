@@ -158,7 +158,11 @@ How to read `before` and `after`:
 - An integer past 2^53 is written as its digits in a string, with `before_as` or `after_as` set to `number`: a JSON
   reader that keeps numbers as doubles would round it, and two values that differ would read the same. This needs
   jq 1.7 in the exporter (macOS ships it); jq 1.6 has already rounded the number when the filter sees it.
-- `unknown: true` is OpenTofu's "known after apply". When a whole object or list is unknown after, each leaf it had
+- `unknown: true` is OpenTofu's "known after apply". In an apply's run, the exporter reads the state after the
+  apply (`tofu show -json`) and compares each resource the plan left a value unknown in with what the state now
+  holds, under the marks of both: the values are there, `unknown` is false, and a value that turned out the same
+  is not listed. An apply keeps `unknown: true` only where the state could not be read or does not hold the
+  resource; an exporter older than this one never reads it. When a whole object or list is unknown after, each leaf it had
   before is listed with its `before` value and `after` null; when there was nothing before, there is one entry for
   the attribute itself. An entry with `unknown: true` is listed even where the value may turn out the same.
 - `sensitive: true` entries are listed only when the value changes (or is unknown after). The page shows the word
@@ -274,7 +278,7 @@ Not part of the contract, but what it was built for. The design note's section "
 - `/tofu/run?root=<root>&id=<id>`: one panel per entry of `resources`, with its address, actions and `attrs`, what
   is destroyed or replaced first. A run of more than 50 resources opens as an index, one line a resource. An entry
   with `sensitive` reads "sensitive"; with `unknown`, "known after apply" on a plan or a drift run and "set by the
-  apply" on an apply, whose export is made from its plan and so does not have the value. A string is shown in
+  apply" on an apply, whose exporter could not read the value from the state. A string is shown in
   quotes with its line breaks; one that is compact JSON is laid out over lines. Where `truncated` or
   `attrs_truncated` is true the page says so beside the path and at the end of the value that was cut, with the
   totals.
