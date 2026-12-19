@@ -46,6 +46,9 @@
   var timer = 0;
   var run = null; // /tofu/run: the run's own document
   var runState = "loading"; // loading, ready, gone (not listed, or a malformed address) or failed
+  // How /tofu/run shows addresses: "tree", the steps resources share written once, or "flat", each in full. Kept
+  // in the page's address (`&view=flat`), so every link of the run keeps it.
+  var view = "tree";
 
   function $(sel, root) {
     return (root || document).querySelector(sel);
@@ -198,13 +201,15 @@
     if (r.result === "changes") return badge(old, "changes", "Changes");
     return badge(old, state);
   }
-  function runHref(root, id, index) {
+  // `as` is the view the link opens in, when it is not the one shown now.
+  function runHref(root, id, index, as) {
     return (
       "/tofu/run?root=" +
       encodeURIComponent(root) +
       "&id=" +
       encodeURIComponent(id) +
-      (index == null ? "" : "&r=" + index)
+      (index == null ? "" : "&r=" + index) +
+      ((as || view) === "flat" ? "&view=flat" : "")
     );
   }
 
@@ -683,10 +688,12 @@
     return tag;
   }
 
-  function resource(r, index, full) {
+  // `label` is the address after the branches above the resource, when it is drawn in a tree.
+  function resource(r, index, full, label) {
     var art = el("article", "tf-res");
+    art.id = "tf-r" + index;
     var head = el("header", "tf-head");
-    head.append(actionTag(r), el("code", "tf-addr", r.address));
+    head.append(actionTag(r), el("code", "tf-addr", label || r.address));
     art.append(head);
     var why = join([
       r.replace_order && has(ORDER, r.replace_order) ? ORDER[r.replace_order] : "",
@@ -720,40 +727,159 @@
     return art;
   }
 
-  // An address without its instance keys, and the keys: `module.repo["a"].github_branch.x[0]` is
-  // `module.repo.github_branch.x` and `["a"][0]`. Resources with the same first part come from one block of the
-  // configuration, and a large run is mostly many of those. A key is read with its quotes, so a "]" or a "." in
-  // one does not end it; an address cut at the exporter's limit keeps what it has.
-  function splitAddress(a) {
-    var base = "";
-    var keys = "";
+  // An address as the steps of a tree: each module call, each key and the resource itself is one step, so
+  // `module.repo["a"].github_branch.x[0]` is `module.repo`, `["a"]`, `github_branch.x`, `[0]`. Written back with
+  // `spell`, the steps are the address again; one that is not (cut, or not an address at all) is one step.
+  function steps(a) {
+    var raw = [];
+    var word = "";
     var i = 0;
+    var flush = function () {
+      raw.push(word);
+      word = "";
+    };
     while (i < a.length) {
-      if (a.charAt(i) !== "[") {
-        base += a.charAt(i);
+      var c = a.charAt(i);
+      if (c === ".") {
+        flush();
         i += 1;
+      } else if (c === "[") {
+        if (word) flush();
+        var j = i + 1;
+        var quoted = false;
+        while (j < a.length) {
+          var d = a.charAt(j);
+          if (quoted) {
+            if (d === "\\") j += 1;
+            else if (d === '"') quoted = false;
+          } else if (d === '"') quoted = true;
+          else if (d === "]") break;
+          j += 1;
+        }
+        raw.push(a.slice(i, j + 1));
+        i = j + 1;
+        // The dot after a key only separates it from the next step.
+        if (a.charAt(i) === ".") i += 1;
+      } else {
+        word += c;
+        i += 1;
+      }
+    }
+    if (word || !raw.length || a.charAt(a.length - 1) === ".") flush();
+    // Words go together: `module` with its name, `data` with a type and a name, a type with its name.
+    var out = [];
+    var isKey = function (s) {
+      return s != null && s.charAt(0) === "[";
+    };
+    for (var k = 0; k < raw.length; k += 1) {
+      var s = raw[k];
+      if (isKey(s)) {
+        out.push(s);
         continue;
       }
-      var j = i + 1;
-      var quoted = false;
-      while (j < a.length) {
-        var c = a.charAt(j);
-        if (quoted) {
-          if (c === "\\") j += 1;
-          else if (c === '"') quoted = false;
-        } else if (c === '"') quoted = true;
-        else if (c === "]") break;
-        j += 1;
+      var take = s === "data" ? 2 : 1;
+      while (take > 0 && k + 1 < raw.length && !isKey(raw[k + 1])) {
+        k += 1;
+        s += "." + raw[k];
+        take -= 1;
       }
-      keys += a.slice(i, j + 1);
-      i = j + 1;
+      out.push(s);
     }
-    return { base: base, keys: keys };
+    return spell(out) === a ? out : [a];
   }
-  // The text of a resource's link in a block: its key without the brackets when it has one ("repo-a", 0), all
-  // of its keys when it has several, its whole address when it has none.
-  function keyLabel(x) {
-    var k = splitAddress(x.address).keys;
+  // An address as its steps without keys, each with the keys that follow it: `module.repo["a"].x.y[0]` is
+  // [["module.repo", ['["a"]']], ["x.y", ["[0]"]]]. Resources whose steps are the same come from one block of the
+  // configuration, and a large run is mostly many of those.
+  function knots(a) {
+    var out = [];
+    steps(a).forEach(function (p) {
+      if (p.charAt(0) !== "[") out.push([p, []]);
+      else if (out.length) out[out.length - 1][1].push(p);
+      else out.push(["", [p]]);
+    });
+    return out;
+  }
+  function spell(parts) {
+    return parts.reduce(function (s, p, i) {
+      return i && p.charAt(0) !== "[" ? s + "." + p : s + p;
+    }, "");
+  }
+  // Things with addresses as a tree of their common steps, in the order they come: a step that only leads on to
+  // one other is merged with it, so every branch holds at least two things. Each node is {parts, items, kids}:
+  // its own steps (after its parent's), what is at that address and what is below it.
+  function grow(entries) {
+    var root = { parts: [], items: [], kids: [], at: {} };
+    entries.forEach(function (e) {
+      var node = root;
+      e.parts.forEach(function (p) {
+        if (!has(node.at, "=" + p)) {
+          var kid = { parts: [p], items: [], kids: [], at: {} };
+          node.at["=" + p] = kid;
+          node.kids.push(kid);
+        }
+        node = node.at["=" + p];
+      });
+      node.items.push(e.item);
+    });
+    var squash = function (node) {
+      node.kids = node.kids.map(function (kid) {
+        while (!kid.items.length && kid.kids.length === 1) {
+          var only = kid.kids[0];
+          kid = { parts: kid.parts.concat(only.parts), items: only.items, kids: only.kids };
+        }
+        squash(kid);
+        return kid;
+      });
+      return node;
+    };
+    return squash(root);
+  }
+  // Every item of a tree in the order it is drawn.
+  function walk(node, fn) {
+    node.items.forEach(fn);
+    node.kids.forEach(function (kid) {
+      walk(kid, fn);
+    });
+  }
+  // A tree as nested lists. A branch is its steps and how many resources are under it, with what is under it
+  // drawn inside; `leaf(item, label)` draws one item, where `label` is the item's steps after its parent's.
+  // `count(item)` is how many resources an item stands for.
+  function drawTree(root, leaf, count) {
+    var item = function (ul, x, label) {
+      var li = el("li");
+      li.append(leaf(x, label));
+      ul.append(li);
+    };
+    var nodes = function (ul, kids) {
+      kids.forEach(function (n) {
+        var label = spell(n.parts);
+        if (!n.kids.length && n.items.length === 1) return item(ul, n.items[0], label);
+        var total = 0;
+        walk(n, function (x) {
+          total += count(x);
+        });
+        var head = el("div", "tf-branch");
+        head.append(el("code", "tf-addr", label), el("span", "tf-n", total + plural(total, " resource", " resources")));
+        var inner = el("ul", "tf-tree");
+        n.items.forEach(function (x) {
+          item(inner, x, label);
+        });
+        nodes(inner, n.kids);
+        var li = el("li", "tf-twig");
+        li.append(head, inner);
+        ul.append(li);
+      });
+    };
+    var top = el("ul", "tf-tree");
+    root.items.forEach(function (x) {
+      item(top, x, "");
+    });
+    nodes(top, root.kids);
+    return top;
+  }
+  // The text of a resource's link in a block: the keys that tell it from the block's other resources, without the
+  // brackets when there is one ("repo-a", 0), all of them when there are several, its whole address when none do.
+  function keyLabel(x, k) {
     if (!k) return x.address;
     var one = /^\[([^\]]*)\]$/.exec(k);
     return one && (one[1].charAt(0) !== '"' || /^"([^"\\]|\\.)*"$/.test(one[1])) ? one[1] : k;
@@ -851,11 +977,11 @@
     return box;
   }
   // A resource's link in a block. Its id is where the resource's own page sends "back" to.
-  function keyLink(r, i) {
+  function keyLink(r, b, i) {
     var a = el("a", "tf-key");
     a.id = "tf-r" + i;
     a.href = runHref(r.root, r.id, i);
-    a.append(el("code", null, keyLabel(r.resources[i])));
+    a.append(el("code", null, keyLabel(r.resources[i], b.vary[i])));
     return a;
   }
   // More kinds of change than this in one block, and the rest are listed together as "other changes".
@@ -864,7 +990,38 @@
   // configuration in the order of their first resource, in each the kinds of change, the largest first ("All
   // 133 change vulnerability_alerts" before the 7 that also change their description). A kind is a list of
   // positions in r.resources; `other` marks the one that holds the rest when a block has too many kinds.
-  function layout(r, order) {
+  // A block's steps for the tree: its steps without keys, and with each key that all its resources have, so that
+  // a block of one resource is its address, and one of `module.repo["a"]` alone sits under that. The keys that
+  // differ are each resource's own (`vary`), the text of its link.
+  function shared(r, b) {
+    var ks = b.ids.map(function (i) {
+      return knots(r.resources[i].address);
+    });
+    var same = ks[0].map(function (k, j) {
+      return ks.every(function (o) {
+        return o[j][1].join("") === k[1].join("");
+      });
+    });
+    b.parts = [];
+    ks[0].forEach(function (k, j) {
+      if (k[0]) b.parts.push(k[0]);
+      if (same[j]) b.parts.push.apply(b.parts, k[1]);
+    });
+    b.vary = {};
+    b.ids.forEach(function (i, n) {
+      b.vary[i] = ks[n]
+        .filter(function (k, j) {
+          return !same[j];
+        })
+        .map(function (k) {
+          return k[1].join("");
+        })
+        .join("");
+    });
+  }
+  // A run that is not large is laid out the same way without blocks: groups by what happens, in each the resources
+  // as a tree of the steps of their addresses (`large` false). In a large run the tree is of the blocks.
+  function layout(r, order, large) {
     var groups = [];
     var at = {};
     var into = function (list, map, key, make) {
@@ -877,12 +1034,15 @@
     order.forEach(function (i) {
       var x = r.resources[i];
       var g = into(groups, at, "g=" + group(x), function () {
-        return { name: group(x), ids: [], blocks: [], at: {} };
+        return { name: group(x), ids: [], blocks: [], at: {}, large: large };
       });
       g.ids.push(i);
-      var base = splitAddress(x.address).base;
-      var b = into(g.blocks, g.at, "=" + base, function () {
-        return { base: base, ids: [], kinds: [], at: {} };
+      if (!large) return;
+      var bare = knots(x.address).map(function (k) {
+        return k[0];
+      });
+      var b = into(g.blocks, g.at, "=" + bare.join("\n"), function () {
+        return { ids: [], kinds: [], at: {} };
       });
       b.ids.push(i);
       into(b.kinds, b.at, "=" + changeKey(x), function () {
@@ -890,6 +1050,31 @@
       }).push(i);
     });
     groups.forEach(function (g) {
+      g.blocks.forEach(function (b) {
+        shared(r, b);
+      });
+      var entries = large
+        ? g.blocks.map(function (b) {
+            return { parts: b.parts, item: b };
+          })
+        : g.ids.map(function (i) {
+            return { parts: steps(r.resources[i].address), item: i };
+          });
+      g.tree = grow(entries);
+      // Whether the tree has a branch at all: when it has none, the two views are the same.
+      g.branches = g.tree.kids.some(function (k) {
+        return k.kids.length || k.items.length > 1;
+      });
+      // The flat view is a tree with no branches: everything at the top, in the order it comes.
+      if (view === "flat") {
+        g.tree = {
+          parts: [],
+          kids: [],
+          items: entries.map(function (e) {
+            return e.item;
+          }),
+        };
+      }
       g.blocks.forEach(function (b) {
         b.kinds.sort(function (p, q) {
           return q.length - p.length || p[0] - q[0];
@@ -905,12 +1090,13 @@
     });
     return groups;
   }
-  // The positions of a large run's resources in the order its index lists them.
+  // The positions of a run's resources in the order the page lists them.
   function laidOut(groups) {
     var out = [];
     groups.forEach(function (g) {
-      g.blocks.forEach(function (b) {
-        b.kinds.forEach(function (k) {
+      walk(g.tree, function (item) {
+        if (!g.large) return out.push(item);
+        item.kinds.forEach(function (k) {
           out.push.apply(out, k);
         });
       });
@@ -919,17 +1105,18 @@
   }
   // One block of configuration in a group: its address without keys, how many of its resources the run changes,
   // and those resources by what they change, each a link to its own page.
-  function block(r, b) {
+  // `label` is the block's steps after the branches above it in its group's tree.
+  function block(r, b, label) {
     var art = el("article", "tf-res tf-block");
     var head = el("header", "tf-head");
     var n = b.ids.length;
     if (n === 1) {
-      var only = el("a", "tf-addr", r.resources[b.ids[0]].address);
+      var only = el("a", "tf-addr", label || spell(b.parts));
       only.id = "tf-r" + b.ids[0];
       only.href = runHref(r.root, r.id, b.ids[0]);
       head.append(only);
     } else {
-      head.append(el("code", "tf-addr", b.base), el("span", "tf-n", n + " resources"));
+      head.append(el("code", "tf-addr", label || spell(b.parts)), el("span", "tf-n", n + " resources"));
     }
     art.append(head);
     b.kinds.forEach(function (ids) {
@@ -951,7 +1138,7 @@
         var ul = el("ul", "tf-keys");
         ids.forEach(function (i) {
           var li = el("li");
-          li.append(keyLink(r, i));
+          li.append(keyLink(r, b, i));
           ul.append(li);
         });
         part.append(ul);
@@ -980,16 +1167,40 @@
     });
     frag.append(section("What happens", jump));
     groups.forEach(function (g) {
-      var box = el("div", "tf-list");
-      g.blocks.forEach(function (b) {
-        box.append(block(r, b));
-      });
-      var n = g.ids.length;
-      var sec = section(ACTION[g.name] + " · " + n + plural(n, " resource", " resources"), box);
-      sec.id = "tf-g-" + g.name;
-      frag.append(sec);
+      var tree = drawTree(
+        g.tree,
+        function (b, label) {
+          return block(r, b, label);
+        },
+        function (b) {
+          return b.ids.length;
+        },
+      );
+      frag.append(groupSection(g, tree));
     });
     return frag;
+  }
+  // The two views of a run's addresses, as links to the same page; the one shown is not a link.
+  function viewSwitch(r) {
+    var nav = el("nav", "tf-view");
+    nav.setAttribute("aria-label", "How addresses are shown");
+    nav.append(el("span", "tf-label", "Addresses"));
+    [
+      ["tree", "Tree"],
+      ["flat", "In full"],
+    ].forEach(function (v) {
+      if (v[0] === view) return nav.append(el("strong", null, v[1]));
+      var a = el("a", null, v[1]);
+      a.href = runHref(r.root, r.id, null, v[0]);
+      nav.append(a);
+    });
+    return nav;
+  }
+  function groupSection(g, body) {
+    var n = g.ids.length;
+    var sec = section(ACTION[g.name] + " · " + n + plural(n, " resource", " resources"), body);
+    sec.id = "tf-g-" + g.name;
+    return sec;
   }
 
   // The links of one resource's page: the one before and the one after in the order the run shows them, and
@@ -1037,7 +1248,12 @@
     var root = q.get("root") || "";
     var index = q.get("r");
     if (!RE_ID.test(id) || (root && !RE_ROOT.test(root))) return null;
-    return { id: id, root: root, index: index != null && RE_INDEX.test(index) ? Number(index) : null };
+    return {
+      id: id,
+      root: root,
+      index: index != null && RE_INDEX.test(index) ? Number(index) : null,
+      view: q.get("view") === "flat" ? "flat" : "tree",
+    };
   }
 
   function drawRun() {
@@ -1059,6 +1275,7 @@
     verdict(state, runTitle(r), fresh, runBadge(null, r, state));
 
     var one = wanted();
+    view = one ? one.view : "tree";
     var index = one && one.index != null && one.index < r.resources.length ? one.index : null;
     var note = [];
     if (r.result === "failed") {
@@ -1080,15 +1297,22 @@
           "became from the state after the apply.",
       );
     }
-    // A large run is laid out as an index, and a resource's page follows the index's order for "Previous" and
-    // "Next"; a smaller one is shown whole, in the order of `ordered`.
-    var groups = r.resources.length > INDEX_OVER ? layout(r, ordered(r.resources)) : null;
-    var order = groups ? laidOut(groups) : ordered(r.resources);
-    var asIndex = index == null && r.resources.length > INDEX_OVER;
+    // A large run is laid out as an index, a smaller one is shown whole, both in groups by what happens and in each
+    // as a tree of addresses. A resource's page follows that order for "Previous" and "Next".
+    var large = r.resources.length > INDEX_OVER;
+    var groups = layout(r, ordered(r.resources), large);
+    var order = laidOut(groups);
+    var asIndex = index == null && large;
+    var switchable =
+      view === "flat" ||
+      groups.some(function (g) {
+        return g.branches;
+      });
     if (asIndex) {
       note.push(
         "A large run, so its resources are grouped: by what happens to them, then by the block of configuration " +
-          "they come from. Each name opens that resource with every attribute it changes.",
+          "they come from, under the parts of the address they share. Each name opens that resource with every " +
+          "attribute it changes.",
       );
     }
     notices(note);
@@ -1106,21 +1330,34 @@
       wrap.append(resource(r.resources[index], index, true));
       frag.append(nav.nav, section("Resource " + (nav.at + 1) + " of " + order.length, wrap), facts1);
     } else if (asIndex) {
-      frag.append(facts1, indexList(r, groups));
+      frag.append(facts1);
+      if (switchable) frag.append(viewSwitch(r));
+      frag.append(indexList(r, groups));
     } else {
       frag.append(facts1);
+      if (switchable && r.resources.length) frag.append(viewSwitch(r));
     }
     if (index == null && !asIndex && r.resources.length) {
-      var all = el("div", "tf-list");
+      // The budget is spent in the order the resources are drawn.
       var left = ATTR_BUDGET;
+      var full = {};
       order.forEach(function (i) {
         var x = r.resources[i];
-        var full = x.attrs.length <= left;
-        if (full) left -= x.attrs.length;
-        all.append(resource(x, i, full));
+        full[i] = x.attrs.length <= left;
+        if (full[i]) left -= x.attrs.length;
       });
-      var n = r.resources.length;
-      frag.append(section(n + plural(n, " resource", " resources"), all));
+      groups.forEach(function (g) {
+        var tree = drawTree(
+          g.tree,
+          function (i, label) {
+            return resource(r.resources[i], i, full[i], label);
+          },
+          function () {
+            return 1;
+          },
+        );
+        frag.append(groupSection(g, tree));
+      });
     }
     body.replaceChildren(frag);
     goToMark();

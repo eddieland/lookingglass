@@ -283,10 +283,53 @@ a.tf-addr {
 }
 
 /* resource: one panel per resource that changes */
-.tf-list {
+.tf-list,
+.tf-tree {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+/* A tree of addresses: the steps two or more resources share, once, with what is below them drawn inside and */
+/* set in by a rule. The set-in is small, so a panel three levels down still has a phone's width. */
+.tf-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tf-tree .tf-tree {
+  margin: 8px 0 0 2px;
+  padding-left: 10px;
+  border-left: 2px solid var(--lg-rule);
+}
+/* How addresses are shown: two links, the one in use in bold and not a link. */
+.tf-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  font-size: 0.9375rem;
+}
+.tf-view a,
+.tf-view strong {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.tf-view strong {
+  font-weight: 600;
+}
+.tf-branch {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.tf-branch .tf-addr {
+  overflow-wrap: anywhere;
+}
+.tf-branch .tf-n {
+  margin-left: 0;
 }
 .tf-res {
   padding: 12px 16px;
