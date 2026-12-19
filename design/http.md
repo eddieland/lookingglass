@@ -201,7 +201,7 @@ relied on by `auth/tailscale.caddy` and is checked on the box before PR 10 flips
 | A symlink in a build that leads out of it       | 404                                      | PR 9, new                       |
 | `Range` on an error page                        | The whole page                           | core.sh today                   |
 | `If-None-Match` with the 403 page's ETag        | 403, whole page: errors carry no ETag    | PR 9, new                       |
-| Request smuggling (`Content-Length` with `Transfer-Encoding`) | 400 (Caddy: drops the length, 200) | PR 9, new              |
+| Request smuggling (`Content-Length` with `Transfer-Encoding`) | 200: the length is dropped, the chunks read, the connection closed (RFC 9112 6.1) | PR 9, new |
 
 ### What a refusal reveals
 
@@ -237,7 +237,6 @@ Each is a tightening, has a test in PR 9, and is listed in the pull request:
   one response that bypasses the check. It serves nothing, but no answer should come from outside the auth layer.
 - A folded header is 400; Go joins the lines, so a folded login gets in today. Only a local process on the socket can
   send one: `tailscale serve` rewrites the header.
-- `Content-Length` with `Transfer-Encoding` is 400; Go drops the length and reads the chunks.
 - An unknown extension is `application/octet-stream`; Caddy sends no type, and which extensions it knows depends on
   the platform's MIME table (`.xyz` is `chemical/x-xyz` on macOS).
 - gzip only; no zstd.
