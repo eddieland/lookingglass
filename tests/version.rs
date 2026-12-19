@@ -6,7 +6,8 @@
 // Integration tests are always built with `cfg(test)`. Saying so keeps `clippy::tests_outside_test_module` satisfied.
 #[cfg(test)]
 mod behaviour {
-    use std::process::{Command, Output};
+    use std::path::Path;
+    use std::process::{Command, Output, Stdio};
 
     const ESC: char = '\u{1b}';
 
@@ -84,13 +85,14 @@ mod behaviour {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            ["build", "commit", "commit_date", "name", "schema", "version"],
+            ["build", "commit", "commit_date", "dirty", "name", "schema", "version"],
             "exactly these fields"
         );
         assert_eq!(value["schema"], 1, "schema 1");
         assert_eq!(value["name"], "lookingglass", "the command's name");
         assert_eq!(value["version"], env!("CARGO_PKG_VERSION"), "the package version");
         assert!(value["build"].is_u64(), "build is a number");
+        assert!(value["dirty"].is_boolean(), "dirty is true or false");
         assert!(
             value["commit"].is_null() || value["commit"].is_string(),
             "commit is a string or null"
@@ -108,6 +110,95 @@ mod behaviour {
             let short: String = commit.chars().take(7).collect();
             assert!(line.contains(&short), "{line:?} carries the short commit {short}");
         }
+    }
+
+    /// The first line of `git <args>` in the package directory, or none if git is missing or fails.
+    fn git(args: &[&str]) -> Option<String> {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8(output.stdout).ok()?;
+        stdout.lines().next().map(|line| line.trim().to_owned())
+    }
+
+    /// The binary against the checkout it was built in: the commit is `HEAD`, and the build number is the count of
+    /// commits, or 0 where the build has none to give (a shallow clone, modified sources). `build.rs` asks cargo to
+    /// rebuild when `HEAD` moves, so a binary that reports an older commit fails here.
+    ///
+    /// This passes without checking anything outside a git checkout, and with a build variable set, since the
+    /// binary then reports what it was told. scripts/stamp-test.sh covers those cases and the modified one.
+    #[test]
+    fn the_stamp_is_the_checkout_it_was_built_in() {
+        let given = ["LG_BUILD_NUMBER", "LG_BUILD_COMMIT", "LG_BUILD_DATE"]
+            .iter()
+            .any(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()));
+        let own_checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join(".git").exists()
+            && git(&["rev-parse", "--show-prefix"]).is_some_and(|prefix| prefix.is_empty());
+        if given || !own_checkout {
+            return;
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&stdout(&lg(&["version", "--json"], None))).expect("the output is JSON");
+        let head = git(&["rev-parse", "HEAD"]).expect("git names HEAD");
+        assert_eq!(value["commit"], head.as_str(), "the binary was built from HEAD");
+        let date = git(&["log", "-1", "--format=%cs"]).expect("git dates HEAD");
+        assert_eq!(value["commit_date"], date.as_str(), "the date is HEAD's");
+        let shallow = git(&["rev-parse", "--is-shallow-repository"]).as_deref() != Some("false");
+        let want: u64 = if shallow || value["dirty"] == true {
+            0
+        } else {
+            git(&["rev-list", "--count", "HEAD"])
+                .expect("git counts the commits")
+                .parse()
+                .expect("the count is a number")
+        };
+        assert_eq!(
+            value["build"], want,
+            "the build number is the commit count, or 0 (shallow: {shallow}, dirty: {})",
+            value["dirty"]
+        );
+    }
+
+    #[test]
+    fn a_closed_pipe_is_quiet_and_exits_141() {
+        for args in [&["version"][..], &["version", "--json"][..], &["--help"][..]] {
+            let (reader, writer) = std::io::pipe().expect("a pipe");
+            drop(reader);
+            let output = Command::new(env!("CARGO_BIN_EXE_lookingglass"))
+                .args(args)
+                .stdout(Stdio::from(writer))
+                .stderr(Stdio::piped())
+                .output()
+                .expect("the binary runs");
+            assert_eq!(
+                output.status.code(),
+                Some(141),
+                "{args:?} exits as SIGPIPE would have it"
+            );
+            assert!(output.stderr.is_empty(), "{args:?} says nothing about it");
+        }
+    }
+
+    #[test]
+    fn color_never_keeps_help_and_errors_plain() {
+        for args in [
+            &["--color", "never", "--help"][..],
+            &["--color=never", "help", "version"][..],
+            &["--color", "never", "bogus"][..],
+        ] {
+            let output = lg(args, None);
+            assert!(!stdout(&output).contains(ESC), "{args:?}: plain standard output");
+            assert!(!output.stderr.contains(&0x1b), "{args:?}: plain standard error");
+        }
+        assert!(
+            stdout(&lg(&["--color", "always", "--help"], None)).contains(ESC),
+            "--color always colours the help into a pipe"
+        );
     }
 
     #[test]

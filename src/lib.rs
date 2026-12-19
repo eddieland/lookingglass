@@ -8,4 +8,7 @@
 
 pub mod cli;
 pub mod color;
+// The build stamp's rules belong to `build.rs`, which includes the file by path. Here they are only tested.
+#[cfg(test)]
+mod stamp;
 pub mod version;

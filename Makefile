@@ -47,6 +47,10 @@ lint: ## Lint without changing a file: shfmt, shellcheck, rumdl, ec, actionlint,
 test: ## Run the smoke test (the first run downloads the pinned tools into .bin/ and .cache/)
 	tests/smoke.sh
 
+.PHONY: test-changes
+test-changes: ## Check CI's path classifier (scripts/ci-changes.sh) against its expected answers
+	scripts/ci-changes-test.sh
+
 # ---- Rust --------------------------------------------------------------------------------------------------------
 
 # Every warning is an error, here as in CI. Only the rust-* targets see these.
@@ -58,7 +62,7 @@ RUST_TARGET ?=
 CARGO_TARGET := $(if $(RUST_TARGET),--target $(RUST_TARGET))
 
 .PHONY: rust-check
-rust-check: rust-fmt rust-clippy rust-doc rust-test ## The Rust checks: fmt, clippy, doc and test
+rust-check: rust-fmt rust-clippy rust-doc rust-test rust-stamp ## The Rust checks: fmt, clippy, doc, test and stamp
 
 .PHONY: rust-fmt
 rust-fmt: ## Check the Rust formatting, without changing a file
@@ -79,6 +83,10 @@ rust-doc: ## Build the Rust docs, private items included
 .PHONY: rust-test
 rust-test: ## Run the Rust tests
 	cargo test --workspace --all-features --locked $(CARGO_TARGET)
+
+.PHONY: rust-stamp
+rust-stamp: ## Build throwaway checkouts and check the build number, commit and dirty mark each one reports
+	scripts/stamp-test.sh
 
 .PHONY: rust-deny
 rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)
