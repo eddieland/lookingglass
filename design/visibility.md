@@ -288,13 +288,19 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
   when its bytes are the same, so a build every minute does not rewrite every run.
 - **The run page is `/tofu/run?root=<root>&id=<id>`.** Without `root` it looks the id up in `/tofu.json`. Both
   values are checked against the schema's patterns in the browser before they are used in a path, and a bad or
-  unknown one reads "This run is not listed" without being echoed. What is destroyed or replaced comes first. A run
-  of more than 50 resources opens as an index: a list of what happens with counts, linking down to a group for
-  each; in a group, one panel for each block of configuration (the address without its keys, such as
-  `github_repository.this`), and in it the resources by what they change. When they all change the same few
-  attributes to the same short values, the panel says so once ("All 120 change: `x` 1 → 2"); else it names the
-  attributes. Each resource is a link, its key as the text, to its own page (`&r=<n>`), which has "Previous" and
-  "Next" in the index's order and goes back to the same place in the index. Nothing is hidden.
+  unknown one reads "This run is not listed" without being echoed. Resources are in groups by what happens to
+  them, what is destroyed or replaced first. In a group, addresses are a tree: the steps two or more resources
+  share (a module call such as `module.repo["skills"]`, a resource with several keys) are written once, with the
+  resources under them, each named by the rest of its address. A switch above the groups, two links, shows the
+  addresses in full instead (`&view=flat`, kept by every link of the run); it is there only when the tree has a
+  branch. A run of more than 50 resources opens as an index: a list of what happens with counts, linking down to
+  its group; in a group, one panel for each block of configuration (the address without the keys that differ
+  between its resources, such as
+  `module.repo.github_repository.this`), in the same tree, and in it the resources by what they change. When
+  they all change the same few attributes to the same short values, the panel says so once ("All 120 change: `x`
+  1 → 2"); else it names the attributes. Each resource is a link, its key as the text, to its own page
+  (`&r=<n>`), which has "Previous" and "Next" in the order the run's page draws them and goes back to the same
+  place in the index. Nothing is hidden.
 - **`run_url` is never served,** not even in the JSON: only the workflow run's number, as text. Nothing the portal
   serves names another host.
 - **The collector removes sensitive values again.** A path that contains one of the schema's denied names (any
