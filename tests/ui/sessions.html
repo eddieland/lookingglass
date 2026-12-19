@@ -1,0 +1,140 @@
+<!doctype html>
+<!--
+  The five components the sessions pages add, never served. Open this file from disk: it needs no server, no
+  network and no script. The markup is what features/sessions/page/sessions.js builds, written out by hand, and the
+  two stylesheets are the shipped ones. Check it in light and dark (it follows the system) at 390px and 1280px.
+  Every name and number here is made up.
+-->
+<html lang="en" class="lg-js">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>lookingglass sessions components</title>
+    <link rel="stylesheet" href="../../site/assets/lg.css" />
+    <link rel="stylesheet" href="../../features/sessions/page/sessions.css" />
+  </head>
+  <body>
+    <main class="lg-wrap lg-page">
+      <section class="lg-group">
+        <h2>Link row: a session with a status, one without, a long name, none at all</h2>
+        <ul class="lg-list">
+          <li class="lgs-item">
+            <a class="lgs-row" href="#">
+              <span class="n"><span class="lgs-name">garden-notes</span> <code>a1b2c3d4</code></span>
+              <span class="m"><span class="v">5 processes · 412 MB · 7 %</span><span class="t">up 2 h</span></span>
+              <span class="lgs-tag" data-activity="working">working</span>
+            </a>
+          </li>
+          <li class="lgs-item">
+            <a class="lgs-row" href="#">
+              <span class="n"><span class="lgs-name">Headless run</span> <code>0f9e8d7c</code></span>
+              <span class="m"><span class="v">1 process · 290 MB · 0.2 %</span><span class="t">up 95 s</span></span>
+            </a>
+          </li>
+          <li class="lgs-item">
+            <a class="lgs-row" href="#">
+              <span class="n">
+                <span class="lgs-name">a-long-project-folder-name.v2</span> <code>5a005ccd</code>
+              </span>
+              <span class="m"><span class="v">12 processes · 1.4 GB · 131 %</span><span class="t">up 3 d</span></span>
+              <span class="lgs-tag" data-activity="idle">idle</span>
+            </a>
+          </li>
+        </ul>
+        <p class="lgs-note">Processes only. Status is not available for this account.</p>
+      </section>
+      <section class="lg-group">
+        <h2>Link row: finished sessions, and the link to the rest</h2>
+        <ul class="lg-list">
+          <li class="lgs-item">
+            <a class="lgs-row lgs-ended" href="#">
+              <span class="n"><span class="lgs-name">Headless run</span> <code>5a6cc03c</code></span>
+              <span class="m"><span class="v">portal · ran 3 min</span><span class="t">ended about 14:02</span></span>
+            </a>
+          </li>
+          <li class="lgs-item"><a class="lgs-more" href="#">+4 more</a></li>
+        </ul>
+      </section>
+      <section class="lg-group">
+        <h2>An account with nothing running</h2>
+        <ul class="lg-list">
+          <li class="lgs-none">No sessions running</li>
+        </ul>
+      </section>
+      <section class="lg-group">
+        <h2>Tag: working, idle, ended, and the past tense for stale data. Grey; the badge is the health of the data</h2>
+        <p class="lgs-marks">
+          <span class="lgs-tag" data-activity="working">working</span>
+          <span class="lgs-tag" data-activity="idle">idle</span>
+          <span class="lgs-tag" data-activity="ended">ended</span>
+          <span class="lgs-tag" data-activity="working">was working</span>
+          <span class="lg-badge" data-state="stale">Stale</span>
+        </p>
+      </section>
+      <p class="lgs-back"><a href="#">All sessions</a></p>
+      <section class="lg-verdict lgs-title" data-state="ok">
+        <h1>garden-notes</h1>
+        <p class="lgs-marks"><span class="lgs-tag" data-activity="working">working</span></p>
+        <p class="lgs-sub">Working for 4 min · last write 20 s ago</p>
+        <p class="lg-fresh">Updated 6 s ago · 14:02</p>
+      </section>
+      <section class="lg-group">
+        <h2>Facts</h2>
+        <dl class="lgs-facts">
+          <div>
+            <dt>Account</dt>
+            <dd>portal</dd>
+          </div>
+          <div>
+            <dt>Started</dt>
+            <dd>6 h ago · 08:01</dd>
+          </div>
+          <div>
+            <dt>Permission mode</dt>
+            <dd>accept edits</dd>
+          </div>
+        </dl>
+      </section>
+      <section class="lg-group">
+        <h2>Figures, then the tree: four levels, a branch that goes deeper, and the line for a cut tree</h2>
+        <div class="lgs-figs">
+          <p class="lgs-fig"><span class="k">8</span><span class="l">processes</span></p>
+          <p class="lgs-fig"><span class="k">1.0 GB</span><span class="l">memory</span></p>
+          <p class="lgs-fig"><span class="k">131 %</span><span class="l">CPU</span></p>
+        </div>
+        <div class="lgs-tree">
+          <div class="lgs-proc lgs-head"><span>Process</span><span>Age</span><span>CPU</span><span>Memory</span></div>
+          <ul>
+            <li>
+              <div class="lgs-proc"><code>claude</code><span>6 h</span><span>7.5 %</span><span>491 MB</span></div>
+              <ul>
+                <li>
+                  <div class="lgs-proc"><code>sleep</code><span>4 min</span><span>0 %</span><span>2 MB</span></div>
+                </li>
+                <li>
+                  <div class="lgs-proc"><code>zsh</code><span>42 s</span><span>0.3 %</span><span>4 MB</span></div>
+                  <ul>
+                    <li>
+                      <div class="lgs-proc"><code>make</code><span>41 s</span><span>1.2 %</span><span>5 MB</span></div>
+                      <ul>
+                        <li>
+                          <div class="lgs-proc"><code>node</code><span>9 s</span><span>8 %</span><span>1 GB</span></div>
+                          <p class="lgs-deeper">+2 deeper</p>
+                        </li>
+                      </ul>
+                    </li>
+                  </ul>
+                </li>
+                <li>
+                  <div class="lgs-proc"><code>other</code><span>2 s</span><span>0.1 %</span><span>6 MB</span></div>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </div>
+        <p class="lgs-note">The tree was cut at 128 processes or 8 levels.</p>
+      </section>
+    </main>
+  </body>
+</html>
