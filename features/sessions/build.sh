@@ -30,17 +30,9 @@ export LG_ROOT LG_STATE LC_ALL
 # shellcheck source=lib/site.sh
 . "$LG_ROOT/lib/site.sh"
 
-# conf KEY: the value of one key of lookingglass.conf, on one line. The core exports a fixed list of keys, and
-# this feature's are not on it, so they are read here. The environment is the fallback, which the tests use.
+# conf KEY: the value of one of this feature's keys, on one line. The core exports them from lookingglass.conf.
 conf() {
-  (
-    set +eu
-    if [ -n "${LG_CONF:-}" ] && [ -f "$LG_CONF" ]; then
-      # shellcheck source=/dev/null
-      . "$LG_CONF" >/dev/null 2>&1 || :
-    fi
-    eval "printf '%s' \"\${$1:-}\"" | tr '\n\t' '  '
-  )
+  eval "printf '%s' \"\${$1:-}\"" | tr '\n\t' '  '
 }
 
 id_cmd=${LG_SESSIONS_ID:-id}

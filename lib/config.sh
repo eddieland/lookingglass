@@ -32,6 +32,9 @@ _lg_conf_path() {
 
 # Sets and exports every config key. Reads $LG_CONF, or lookingglass.conf in the repo root.
 # A missing file or an empty ALLOWED_LOGINS is fatal: there is no safe default for who gets in.
+# Each key is set to its default before the file is read, so a value in the caller's environment never stands in
+# for the file. The features read their keys from the environment this leaves and never read the file; each
+# applies its own rule to its keys (features/*/feature.toml), so they are exported here as the file gives them.
 lg_load_config() {
   LG_CONF=${LG_CONF:-$LG_ROOT/lookingglass.conf}
   LG_STATE=${LG_STATE:-$LG_ROOT/.run}
@@ -53,6 +56,11 @@ lg_load_config() {
   VAULT_SYNC_WARN_HOURS=24
   OPTIONAL_COLLECTORS=
   STATUS_FILE=
+  SESSIONS_USERS=
+  SESSIONS_NAMES=off
+  SESSIONS_INTERVAL=15
+  TOFU_DROP_DIR=
+  TOFU_INTERVAL=60
 
   [ -f "$LG_CONF" ] ||
     lg_die "no config at $LG_CONF: cp lookingglass.conf.example lookingglass.conf and set ALLOWED_LOGINS"
@@ -116,7 +124,7 @@ lg_load_config() {
 
   export LG_CONF LG_STATE LG_CACHE LG_BIN ALLOWED_LOGINS VAULT_PATH EXCLUDE LISTEN SOCKET_PATH PORT TS_HTTPS_PORT \
     NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE DISK_WARN_PERCENT DISK_FAIL_PERCENT VAULT_SYNC_WARN_HOURS \
-    OPTIONAL_COLLECTORS STATUS_FILE
+    OPTIONAL_COLLECTORS STATUS_FILE SESSIONS_USERS SESSIONS_NAMES SESSIONS_INTERVAL TOFU_DROP_DIR TOFU_INTERVAL
 }
 
 # lg_listen_mode: print the transport Caddy listens on, "unix" or "tcp". LISTEN decides unless it is auto; then

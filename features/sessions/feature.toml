@@ -1,0 +1,9 @@
+# The feature for the Rust core: features/notes/feature.toml describes the format.
+name = "sessions"
+route = "/sessions"
+build = "./build.sh"
+interval = { key = "SESSIONS_INTERVAL", default = 15, min = 10 }
+title = "Sessions"
+summary = "Claude sessions and their processes"
+slash = "both"
+timeout = 60

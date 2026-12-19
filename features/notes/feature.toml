@@ -1,0 +1,38 @@
+# The feature for the Rust core (design/rust.md). Until the shell core goes, ./manifest says the same for the shell,
+# and tests/core.sh checks that the two resolve to the same values (tests/manifest-parity.mjs).
+#
+#   name, route, build, title, summary  required strings, as in the manifest
+#   interval     seconds: a whole number, or { key = "<config key>", default = <n>, min = <n> } to follow a key of
+#                lookingglass.conf: the default when the key is empty or not a whole number above 0, the minimum
+#                when it is lower (min is optional)
+#   enabled_if   a config key: the feature is off (no link, card, route or build) while that key is empty
+#   fingerprint  a command that prints one token for the build's inputs
+#   slash        "redirect" (the default) or "both"
+#   root_files   file names the build writes that are also served at the root
+#   timeout      seconds a build may run; 900 when absent
+#   csp          the page's Content-Security-Policy, one directive a string, joined with "; "
+#
+# Each feature.toml is a strict subset of TOML: one key a line, a basic "string", a whole number, an array of
+# strings or an inline table, and whole-line comments.
+name = "notes"
+route = "/notes"
+build = "./build.sh"
+interval = { key = "NOTES_INTERVAL", default = 900 }
+title = "Notes"
+summary = "The vault, built by Quartz"
+fingerprint = "./fingerprint.sh"
+timeout = 900
+# ./manifest says what forces each loosening.
+csp = [
+    "default-src 'none'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "media-src 'self'",
+    "frame-src 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+]

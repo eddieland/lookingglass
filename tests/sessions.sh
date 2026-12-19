@@ -99,12 +99,21 @@ EOF
 chmod +x "$T_TMP/ps" "$T_TMP/id"
 
 # build OUTDIR [VAR=VALUE…]: run build.sh the way the core does, against the fixtures.
+# The feature's keys come from the environment lg_load_config left above (SESSIONS_USERS="portal admin digest",
+# SESSIONS_NAMES=on). An argument NOKEYS=1 drops all three first, as a config that sets none of them would.
 build() {
   _out=$1
   shift
   rm -rf "$_out"
   : >"$T_TMP/meta"
-  env LG_FEATURE_NAME=sessions LG_FEATURE_META="$T_TMP/meta" LG_SESSIONS_PS="$T_TMP/ps" LG_SESSIONS_ID="$T_TMP/id" \
+  _keys=
+  if [ "${1:-}" = NOKEYS=1 ]; then
+    shift
+    _keys='-u SESSIONS_USERS -u SESSIONS_NAMES -u SESSIONS_INTERVAL'
+  fi
+  # shellcheck disable=SC2086  # _keys is a list of words
+  env $_keys LG_FEATURE_NAME=sessions LG_FEATURE_META="$T_TMP/meta" \
+    LG_SESSIONS_PS="$T_TMP/ps" LG_SESSIONS_ID="$T_TMP/id" \
     LG_SESSIONS_CLAUDE_DIR="$CLAUDE" LG_SESSIONS_NOW="$NOW" LG_TEST_PS="$FIX/ps-macos.txt" \
     LG_TEST_IDS="portal:501 admin:502 digest:503" "$@" \
     "$FEATURE/build.sh" "$_out" >"$T_TMP/build.log" 2>&1
@@ -451,44 +460,49 @@ eq "a symlinked transcript is not read: the session keeps its status and has no 
 J=$T_TMP/out-conf/sessions.json
 # Names are shown only when the config says "on" (or yes, 1, true, in any case). Everything else is off.
 for v in '' off OFF Off none disabled 'on please' 2; do
-  build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES="$v" LG_CONF="$T_TMP/absent.conf"
+  build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES="$v"
   eq "SESSIONS_NAMES='$v': names are off" "$J" '[d.names, s(4242).project, s(4242).branch_class].join()' "false,,"
 done
 for v in on ON Yes 1 true; do
-  build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES="$v" LG_CONF="$T_TMP/absent.conf"
+  build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES="$v"
   eq "SESSIONS_NAMES=$v: names are on" "$J" '[d.names, s(4242).project].join()' "true,fixture-project"
 done
 "$LG_NODE" "$FEATURE/sanitize.mjs" --filter /dev/null --accounts portal:501 --out "$T_TMP/names.json" >/dev/null
 eq "the sanitiser on its own shows no name without --names on" "$T_TMP/names.json" 'd.names' false
-build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES=off LG_CONF="$T_TMP/absent.conf"
+build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_NAMES=off
 eq "SESSIONS_NAMES=off: no project and no branch, the hash stays" "$J" \
   '[d.names, s(4242).project, s(4242).branch_class, /^[a-f0-9]{6}$/.test(s(4242).project_hash), s(4242).model].join()' \
   "false,,,true,claude-fable-5-2"
 check_fails "  and the name is nowhere in the output" grep -rq "fixture-project" "$T_TMP/out-conf"
 eq "SESSIONS_USERS unset: this account alone" "$J" 'd.groups.map((x) => x.account + ":" + x.own).join()' "portal:true"
 # shellcheck disable=SC2016  # the $(id) is meant to arrive as text
-build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" LG_CONF="$T_TMP/absent.conf" SESSIONS_INTERVAL=40 \
+build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_INTERVAL=40 \
   SESSIONS_USERS='digest,nobody-here portal ../etc $(id) digest'
 eq "SESSIONS_USERS: config order, commas or blanks; unknown, malformed and repeated names are left out" "$J" \
   'd.groups.map((x) => x.account + ":" + x.own + ":" + x.sessions.length).join()' "digest:false:1,portal:true:4"
 eq "SESSIONS_INTERVAL reaches the document" "$J" 'd.interval' 40
 check "an unknown account is named in the build log" grep -q "nobody-here" "$T_TMP/build.log"
-build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" LG_CONF="$T_TMP/absent.conf" SESSIONS_INTERVAL=3
+build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_INTERVAL=3
 eq "SESSIONS_INTERVAL is never under 10" "$J" 'd.interval' 10
-printf "SESSIONS_USERS='admin'\nSESSIONS_NAMES='on'\n" >"$T_TMP/own.conf"
-build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf" LG_CONF="$T_TMP/own.conf"
-eq "the keys are read from lookingglass.conf" "$J" '[d.groups.map((x) => x.account).join("+"), d.names].join()' \
-  "admin,true"
+cp "$LG_CONF" "$T_TMP/own.conf"
+printf "SESSIONS_USERS='admin'\nSESSIONS_NAMES='on'\n" >>"$T_TMP/own.conf"
+(
+  LG_CONF=$T_TMP/own.conf
+  lg_load_config
+  build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf"
+)
+eq "the keys reach the build from lookingglass.conf, through the core" "$J" \
+  '[d.groups.map((x) => x.account).join("+"), d.names].join()' "admin,true"
 # One session: the unit the landing card prints agrees with the count.
 printf '%s\n' "4242 1 501 Fri Dec 18 12:00:24 2026 06:59:36 7.5 502880 ttys001 claude" >"$T_TMP/ps-one.txt"
-build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-one" LG_CONF="$T_TMP/absent.conf" LG_TEST_PS="$T_TMP/ps-one.txt"
+build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-one" LG_TEST_PS="$T_TMP/ps-one.txt"
 is "one session is '1 session' to the core, not '1 sessions'" "$(tr '\n' ' ' <"$T_TMP/meta")" \
   "count=1 count_unit=session "
 
 # ---- the Linux dialect ----
 J=$T_TMP/out-linux/sessions.json
-check "a build from Linux ps output exits 0" build "$T_TMP/out-linux" LG_STATE="$T_TMP/state-linux" \
-  LG_TEST_PS="$FIX/ps-linux.txt" LG_TEST_IDS="portal:1001 admin:1002" LG_CONF="$T_TMP/absent.conf" \
+check "a build from Linux ps output exits 0" build "$T_TMP/out-linux" NOKEYS=1 LG_STATE="$T_TMP/state-linux" \
+  LG_TEST_PS="$FIX/ps-linux.txt" LG_TEST_IDS="portal:1001 admin:1002" \
   SESSIONS_USERS="portal admin" LG_SESSIONS_CLAUDE_DIR="$T_TMP/absent"
 eq "Linux: sessions, with headless from the '?' tty" "$J" \
   'd.groups.map((x) => x.sessions.map((y) => y.pid + ":" + y.headless).join("+")).join()' \
@@ -506,8 +520,8 @@ awk 'BEGIN {
   printf "4000 1 503 %s ttys002 claude\n", t
   for (i = 1; i <= 12; i++) printf "%d %d 503 %s ttys002 /bin/sh\n", 4000 + i, 4000 + i - 1, t
 }' >"$T_TMP/ps-caps.txt"
-check "a build over every cap exits 0" build "$T_TMP/out-caps" LG_STATE="$T_TMP/state-caps" \
-  LG_TEST_PS="$T_TMP/ps-caps.txt" SESSIONS_USERS="admin digest portal" LG_CONF="$T_TMP/absent.conf" \
+check "a build over every cap exits 0" build "$T_TMP/out-caps" NOKEYS=1 LG_STATE="$T_TMP/state-caps" \
+  LG_TEST_PS="$T_TMP/ps-caps.txt" SESSIONS_USERS="admin digest portal" \
   LG_SESSIONS_CLAUDE_DIR="$T_TMP/absent"
 eq "32 sessions at most, and the document says it was cut" "$J" \
   '[d.counts.sessions, d.truncated, g("portal").sessions.length].join()' "32,true,30"
@@ -707,8 +721,9 @@ if [ -n "$FAKE_KIND" ]; then
   t_kill_later "$FAKE_PID"
   J=$T_TMP/out-real/sessions.json
   rm -rf "$T_TMP/out-real"
-  LG_FEATURE_NAME=sessions LG_SESSIONS_CLAUDE_DIR="$T_TMP/absent" LG_STATE="$T_TMP/state-real" \
-    LG_CONF="$T_TMP/absent.conf" "$FEATURE/build.sh" "$T_TMP/out-real" >"$T_TMP/build.log" 2>&1
+  env -u SESSIONS_USERS -u SESSIONS_NAMES -u SESSIONS_INTERVAL LG_FEATURE_NAME=sessions \
+    LG_SESSIONS_CLAUDE_DIR="$T_TMP/absent" LG_STATE="$T_TMP/state-real" \
+    "$FEATURE/build.sh" "$T_TMP/out-real" >"$T_TMP/build.log" 2>&1
   is "a build through the real ps exits 0" "$?" 0
   eq "the real ps is read" "$J" 'd.sources.ps' ok
   eq "the process named claude is a session of this account, with its child under it" "$J" \

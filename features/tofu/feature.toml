@@ -1,0 +1,11 @@
+# The feature for the Rust core: features/notes/feature.toml describes the format.
+name = "tofu"
+route = "/tofu"
+build = "./build.sh"
+interval = { key = "TOFU_INTERVAL", default = 60, min = 10 }
+enabled_if = "TOFU_DROP_DIR"
+title = "OpenTofu"
+summary = "State, plans and drift"
+slash = "both"
+root_files = ["tofu.json"]
+timeout = 120

@@ -93,6 +93,11 @@ Add a directory `features/<name>/` with a `manifest`; the core is not edited. Th
 bar, a card on the landing page and a row on `/status`. A failing build keeps the last good output online and shows the
 failure on `/status`. The manifest is `KEY=value` lines, sourced after the config.
 
+A feature reads its keys of `lookingglass.conf` from the environment, which the core sets from the file (its
+defaults first, so a value already in the environment never stands in for the file); a new key is added to
+`lg_load_config` in `lib/config.sh`. Beside the manifest goes a `feature.toml` that says the same for the Rust core
+(design/rust.md); `features/notes/feature.toml` describes its keys, and `make test` fails when the two disagree.
+
 The service reads the manifests when it starts, so run `./lookingglass restart` after adding a feature or editing a
 manifest. An invalid manifest (a missing key, a route or root file claimed twice) stops the whole portal from starting,
 so check with `./lookingglass build <name>` or `./lookingglass doctor` first; `restart` refuses to act on one.

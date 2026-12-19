@@ -97,18 +97,15 @@ mkrun() {
 }
 
 # ---- manifest ----
-# manifest KEY [CONF-LINE…]: the manifest's value of KEY under a config with those lines added.
-manifest() { (
+# manifest KEY [VAR=VALUE…]: the manifest's value of KEY with those variables, and no other of the feature's keys,
+# in the environment: the core exports them from lookingglass.conf.
+manifest() {
   _key=$1
   shift
-  cp "$LG_CONF" "$T_TMP/manifest.conf"
-  for _kv in "$@"; do printf '%s\n' "$_kv" >>"$T_TMP/manifest.conf"; done
-  # shellcheck disable=SC2030
-  LG_CONF=$T_TMP/manifest.conf
-  # shellcheck source=/dev/null
-  . "$F/manifest"
-  eval "printf '%s' \"\${$_key:-}\""
-); }
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  env -u TOFU_DROP_DIR -u TOFU_INTERVAL "$@" F="$F" KEY="$_key" sh -c \
+    '. "$F/manifest"; eval "printf \"%s\" \"\${$KEY:-}\""'
+}
 is "manifest: NAME" "$(manifest NAME)" tofu
 is "manifest: ROUTE" "$(manifest ROUTE)" /tofu
 is "manifest: SLASH=both" "$(manifest SLASH)" both
@@ -118,22 +115,22 @@ is "manifest: no CSP of its own, so the portal's policy applies" "$(manifest CSP
 is "manifest: INTERVAL defaults to 60" "$(manifest INTERVAL)" 60
 is "manifest: INTERVAL follows TOFU_INTERVAL in the config" "$(manifest INTERVAL TOFU_INTERVAL=300)" 300
 is "manifest: an INTERVAL under 10 s is 10" "$(manifest INTERVAL TOFU_INTERVAL=3)" 10
-is "manifest: an INTERVAL that is not a number is 60" "$(manifest INTERVAL "TOFU_INTERVAL='1; rm'")" 60
+is "manifest: an INTERVAL that is not a number is 60" "$(manifest INTERVAL "TOFU_INTERVAL=1; rm")" 60
 is "manifest: off while TOFU_DROP_DIR is empty" "$(manifest ENABLED)" no
 is "manifest: on once it is set" "$(manifest ENABLED TOFU_DROP_DIR=/x TOFU_INTERVAL=30)" yes
-is "manifest: the config file decides, not the environment" "$(TOFU_DROP_DIR=/x manifest ENABLED)" no
 # shellcheck source=lib/features.sh
 . "$ROOT/lib/features.sh"
 is "a feature that is off is not listed: no link, no card, no route, no build" \
   "$(lg_features | tr '\n' ' ')" "notes sessions status "
-# shellcheck disable=SC2031
 cp "$LG_CONF" "$T_TMP/on.conf"
 echo "TOFU_DROP_DIR=/x" >>"$T_TMP/on.conf"
-is "and is listed once the config sets its key" "$(LG_CONF=$T_TMP/on.conf lg_features | tr '\n' ' ')" \
-  "notes sessions status tofu "
 # shellcheck disable=SC2016
-is "also for a process that has only the environment, under dash or sh" \
-  "$(env -i PATH="$PATH" LG_ROOT="$ROOT" LG_CONF="$T_TMP/on.conf" "${SH:-sh}" -c \
+is "and is listed once the config sets its key" \
+  "$(LG_CONF=$T_TMP/on.conf "${SH:-sh}" -c '. "$1/lib/util.sh"; . "$1/lib/config.sh"; . "$1/lib/features.sh"
+    lg_load_config; lg_features' sh "$ROOT" | tr '\n' ' ')" "notes sessions status tofu "
+# shellcheck disable=SC2016
+is "also for a process that has only the environment the core left, under dash or sh" \
+  "$(env -i PATH="$PATH" LG_ROOT="$ROOT" TOFU_DROP_DIR=/x "${SH:-sh}" -c \
     '. "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/features.sh"; lg_features' | tr '\n' ' ')" "notes sessions status tofu "
 
 # ---- the exporter's fixtures ----
@@ -594,20 +591,19 @@ for e in "$ROOT"/*; do
 done
 ln -s "$ROOT/features/status" "$FAKE/features/status"
 ln -s "$ROOT/features/tofu" "$FAKE/features/tofu"
-# build SHELL OUTDIR CONF-LINE…: run build.sh the way the core does, with a config of its own.
+# build SHELL OUTDIR VAR=VALUE…: run build.sh the way the core does, with the feature's keys as given and no other.
 build() {
   _sh=$1 _out=$2
   shift 2
   rm -rf "$_out"
   : >"$T_TMP/meta"
-  cp "$LG_CONF" "$T_TMP/build.conf"
-  for _kv in "$@"; do printf '%s\n' "$_kv" >>"$T_TMP/build.conf"; done
-  env LG_ROOT="$FAKE" LG_FEATURES_DIR="$FAKE/features" LG_FEATURE_NAME=tofu LG_FEATURE_META="$T_TMP/meta" \
-    LG_CONF="$T_TMP/build.conf" LG_TOFU_NOW="$NOW" SITE_TITLE='T <&> title' \
+  env -u TOFU_DROP_DIR -u TOFU_INTERVAL "$@" \
+    LG_ROOT="$FAKE" LG_FEATURES_DIR="$FAKE/features" LG_FEATURE_NAME=tofu LG_FEATURE_META="$T_TMP/meta" \
+    LG_TOFU_NOW="$NOW" SITE_TITLE='T <&> title' \
     "$_sh" "$FAKE/features/tofu/build.sh" "$_out" >"$T_TMP/build.log" 2>&1
 }
 B=$T_TMP/b1
-check "build.sh with the fixtures exits 0" build sh "$B" "TOFU_DROP_DIR='$FIX/drop'" TOFU_INTERVAL=120
+check "build.sh with the fixtures exits 0" build sh "$B" "TOFU_DROP_DIR=$FIX/drop" TOFU_INTERVAL=120
 check "it writes the list, the run page, the stylesheet and the script" \
   test -s "$B/index.html" -a -s "$B/run.html" -a -s "$B/tofu.css" -a -s "$B/tofu.js"
 eq "tofu.json: the fixtures, at the configured interval" "$B/tofu.json" '[d.source, d.counts.runs, d.interval].join()' \
@@ -630,11 +626,11 @@ check_fails "that page runs no script" grep -q '<script' "$B/index.html"
 eq "tofu.json says so too" "$B/tofu.json" '[d.source, d.state, d.interval].join()' "not_configured,unknown,60"
 check_fails "meta: no count, so the card shows none" grep -q count "$T_TMP/meta"
 B=$T_TMP/b3
-check "build.sh with a hostile drop directory exits 0" build sh "$B" "TOFU_DROP_DIR='$X'"
+check "build.sh with a hostile drop directory exits 0" build sh "$B" "TOFU_DROP_DIR=$X"
 check "and nothing it built carries a marker" clean "$B" "$LG_STATE/tofu"
 if command -v dash >/dev/null 2>&1; then
   B=$T_TMP/b4
-  check "build.sh runs under dash" build dash "$B" "TOFU_DROP_DIR='$FIX/drop'"
+  check "build.sh runs under dash" build dash "$B" "TOFU_DROP_DIR=$FIX/drop"
   eq "and gives the same runs" "$B/tofu.json" 'd.counts.runs' 9
 else
   t_skip "dash is not installed: build.sh ran under /bin/sh only"
@@ -642,7 +638,7 @@ fi
 
 # ---- the status check ----
 CK=$ROOT/features/status/collectors-optional/tofu
-build sh "$T_TMP/b5" "TOFU_DROP_DIR='$FIX/drop'"
+build sh "$T_TMP/b5" "TOFU_DROP_DIR=$FIX/drop"
 is "status check: the last build's verdict" "$("$CK")" \
   "$(glue '{"id":"tofu","group":"optional","label":"OpenTofu","state":"warn","value":3,"unit":"differing",' \
     '"at":"2026-12-18T09:10:00Z","reason":"drift"}')"

@@ -25,7 +25,8 @@ running. The repo is private and personal, so documentation stays lean; install 
   loudly if Funnel is enabled for this port.
 - Routes: `/` is the landing page (cards linking to each feature), `/notes/*` is the Quartz build, `/status` plus
   `/status.json` is the status page.
-- Each feature lives in `features/<name>/` with a small manifest (name, route, build command, interval). Adding a
+- Each feature lives in `features/<name>/` with a small manifest (name, route, build command, interval), and a
+  `feature.toml` that says the same for the Rust core until the manifests go (design/rust.md). Adding a
   feature means adding a directory; the core is not edited. A failing feature build must not take down the portal or
   the other features: keep the last good build and show the failure on the status page.
 
