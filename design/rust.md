@@ -274,7 +274,7 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | 7  | `doctor`. Route `status`, `logs` and `doctor`, once Eddie has run `config check` on the live file | The 78 doctor checks under both implementations, unedited         |
 | 8  | `design/http.md` and the auth review. No code                                                 | Eddie's merge                                                         |
 | 9  | The Rust server behind `HTTP_BACKEND=caddy\|rust`, default `caddy`, started by the shell supervisor as its child in Caddy's place; `/api/v1` | Every route assertion against both backends on both transports, plus the new negative tests |
-| 10 | Flip the default to `rust`                                                                    | `doctor` on the box, run by Eddie; then a week of use                 |
+| 10 | Flip the default to `rust`                                                                    | `doctor` on the box, run by Eddie                                     |
 | 11 | Remove Caddy, its generator and its pins                                                      | The suite on Rust alone                                               |
 | 12 | `build`: the feature runner, publish, state files, site render                                | The core-internal and `ui` checks through the CLI; the four feature suites through the Rust builder |
 | 13 | `serve`: the scheduler and the server in one process                                          | The 39 black-box serve checks; no orphans after SIGKILL; the backwards-clock guard |
@@ -334,7 +334,7 @@ version and update rows on `/status`; the aliases, which add no data; and the ac
 ## Risks
 
 - **Auth is re-implemented.** A mistake here is the worst bug available. Hence a review with no code (PR 8), negative
-  tests first, the same assertions on both backends, and a week with Caddy one variable away.
+  tests first, the same assertions on both backends, and Caddy one variable away until PR 11.
 - **We own the server's hardening.** Slow clients and odd requests meet hyper's defaults plus our limits, not
   Caddy's. Exposure is one 0600 socket behind the tailnet proxy.
 - **Self-update is a new privilege.** Whoever holds the signing key can run code as the portal account, which reads
@@ -357,7 +357,7 @@ The first three shape everything else.
 
 1. **Accept the rule changes above, and Rust for the CLI and service.** Recommended: yes. Cost: 18 pull requests, two
    implementations for most of them, a second CI family, and about a hundred crates to keep audited.
-2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11 after a week on the flag. Cost: this repo owns
+2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11, as soon as PR 10's `doctor` passes on the box. Cost: this repo owns
    the auth check and the server's hardening. Keeping Caddy means no handover without a gap and no service to grow.
 3. **Let the service update itself, trusted by a compiled-in signing key.** Recommended: yes, shipped `off`, then
    `notify`, then `apply` after the trial. Cost: a key to make, guard and rotate, and code that runs on the box with
@@ -377,7 +377,8 @@ the config says so; `/api/v1/portal.json` now; Eddie runs the first live reload 
 Eddie answered three questions while this note was being written:
 
 - **What serves HTTP** (decision 2): "I lean towards Rust serving but your discretion." So the in-process server is
-  the plan, with the flag, the soak and the removal of Caddy as separate pull requests as above. Decision 1 follows
+  the plan, with the flag and the removal of Caddy as separate pull requests as above. No waiting period between them:
+  "We certainly do not need a week of use to kill caddy. We can always revert commits." Decision 1 follows
   from it and from "Better foundation is my goal ... I like Rust": the first AGENTS.md row above is applied in the
   same change as this note. The other rows wait for the pull requests they belong to.
 - **The frontend:** today's dependency-free pages, fed by the API; "maybe the latter [a built frontend] later. idk."
