@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>OpenTofu · @LG_SITE_TITLE@</title>
+    <link rel="icon" href="/assets/icon.png" />
+    <link rel="stylesheet" href="/assets/lg.css" />
+    <link rel="stylesheet" href="/tofu/tofu.css" />
+    <script src="/tofu/tofu.js"></script>
+  </head>
+  <body>
+    @LG_BAR@
+    <main class="lg-wrap lg-page" data-tofu="list">
+      <section class="lg-verdict" data-state="loading" aria-live="polite">
+        <h1>Reading the runs…</h1>
+        <p class="lg-fresh" aria-live="off"></p>
+      </section>
+      <noscript>
+        <p class="lg-notice">
+          The runs are drawn by JavaScript. The raw data is at <a href="/tofu.json">tofu.json</a>.
+        </p>
+      </noscript>
+      <div class="tf-notices" id="tf-notices"></div>
+      <div class="lg-groups" id="tf-body"></div>
+      <p class="lg-meta"><span class="tf-every"></span><a href="/tofu.json">tofu.json</a></p>
+    </main>
+  </body>
+</html>

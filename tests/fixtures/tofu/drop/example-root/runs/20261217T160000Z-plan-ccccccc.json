@@ -1,0 +1,1 @@
+{"schema":1,"root":"example-root","id":"20261217T160000Z-plan-ccccccc","kind":"plan","result":"failed","at":"2026-12-17T16:00:00Z","commit":"ccccccc","pr":27,"run_url":"https://github.com/example-owner/example-root/actions/runs/912171600","tofu_version":"1.13.11","counts":{"add":0,"change":0,"destroy":0,"import":0,"forget":0},"resources_total":0,"truncated":false,"resources":[]}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>OpenTofu · @LG_SITE_TITLE@</title>
+    <link rel="icon" href="/assets/icon.png" />
+    <link rel="stylesheet" href="/assets/lg.css" />
+  </head>
+  <body>
+    @LG_BAR@
+    <main class="lg-wrap lg-page">
+      <section class="lg-verdict" data-state="unknown">
+        <h1>OpenTofu is not set up</h1>
+        <span class="lg-badge" data-state="unknown">Unknown</span>
+        <p class="lg-fresh">There is no drop directory to read runs from.</p>
+      </section>
+      <p class="lg-notice">
+        Set <code>TOFU_DROP_DIR</code> in <code>lookingglass.conf</code> to the directory an exporter writes its
+        summaries into, then run <code>./lookingglass restart</code> on the box.
+        <code>features/tofu/SCHEMA.md</code> describes the files.
+      </p>
+      <p class="lg-meta"><a href="/tofu.json">tofu.json</a></p>
+    </main>
+  </body>
+</html>

@@ -9,9 +9,13 @@ _lg_features_dir() {
 }
 
 # lg_features: print the feature names, one per line, in directory order.
+# A manifest that sets ENABLED=no is a feature this box has not set up (it needs a config key that is empty). It is
+# left out here, so it has no link, no card, no route, no build and no row on /status.
 lg_features() {
   for _lf in "$(_lg_features_dir)"/*/; do
     [ -f "${_lf}manifest" ] || continue
+    # shellcheck source=/dev/null
+    [ "$(ENABLED='' && . "${_lf}manifest" >/dev/null 2>&1 && printf '%s' "$ENABLED")" != no ] || continue
     _lf=${_lf%/}
     printf '%s\n' "${_lf##*/}"
   done

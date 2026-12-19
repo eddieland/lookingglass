@@ -1,0 +1,44 @@
+# Feature manifest: see features/notes/manifest for the format, design/visibility.md for the design and SCHEMA.md
+# for the files this feature reads.
+# No FINGERPRINT: "no drift run for two days" depends on the clock, so tofu.json is rebuilt on every interval.
+# (A run's own file is not rewritten: collect.mjs links the copy from the build before.)
+# SLASH=both serves the list at /tofu and /tofu/ alike; one run is /tofu/run?root=<root>&id=<id>.
+# ROOT_FILES also serves the data at /tofu.json, like /status.json.
+NAME=tofu
+ROUTE=/tofu
+BUILD=./build.sh
+TITLE=OpenTofu
+SUMMARY="State, plans and drift"
+SLASH=both
+ROOT_FILES=tofu.json
+TIMEOUT=120
+
+# The feature's two keys, TOFU_INTERVAL and TOFU_DROP_DIR, are read from lookingglass.conf itself, the way
+# build.sh reads them: the core exports a fixed list of keys, and a manifest is also sourced by processes that
+# only have the environment (another feature's build drawing the bar). The file is sourced in a subshell.
+_tf=$(
+  [ -n "${LG_CONF:-}" ] && [ -f "$LG_CONF" ] || exit 0
+  unset TOFU_INTERVAL TOFU_DROP_DIR
+  # shellcheck source=/dev/null
+  . "$LG_CONF" >/dev/null 2>&1
+  printf '%s\n%s\n' "${TOFU_INTERVAL:-}" "${TOFU_DROP_DIR:-}"
+)
+_tf_nl='
+'
+
+# 60 s when unset or not a number, and never under 10 s. build.sh applies the same rule, so tofu.json names the
+# interval the scheduler really uses.
+INTERVAL=${_tf%%"$_tf_nl"*}
+case ${INTERVAL:-60} in
+  *[!0-9]* | 0*) INTERVAL=60 ;;
+  ?) INTERVAL=10 ;;
+  *) INTERVAL=${INTERVAL:-60} ;;
+esac
+
+# Without a drop directory there is nothing to show: the feature is off. It has no link in the bar, no card, no
+# route and no build until TOFU_DROP_DIR is set and the portal restarted.
+# shellcheck disable=SC2034  # read by lg_features
+case $_tf in
+  *"$_tf_nl"?*) ENABLED=yes ;;
+  *) ENABLED=no ;;
+esac

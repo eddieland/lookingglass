@@ -2,7 +2,7 @@
 # The smoke test CI runs (`make test`). Three parts:
 #
 #   1. skeleton: the CLI, the config loader, the manifests and the fixture vault
-#   2. the package tests: tests/core.sh, status.sh, sessions.sh, ui.sh, notes.sh and ops.sh, each on its own
+#   2. the package tests: tests/core.sh, status.sh, sessions.sh, ui.sh, notes.sh, ops.sh and tofu.sh, each on its own
 #   3. end to end: `lookingglass build` and `lookingglass serve` against the fixture vault, once on a 127.0.0.1
 #      port and once on a unix socket, asking the running portal for what SPEC.md promises
 #
@@ -103,7 +103,7 @@ fi
 
 if [ "$ONLY" = all ]; then
   echo "# package tests"
-  for pkg in core status sessions ui notes ops; do
+  for pkg in core status sessions ui notes ops tofu; do
     if "$SH" "$ROOT/tests/$pkg.sh" >"$T_TMP/$pkg.log" 2>&1; then
       ok "tests/$pkg.sh ($(grep -c '^ok ' "$T_TMP/$pkg.log") checks)"
     else

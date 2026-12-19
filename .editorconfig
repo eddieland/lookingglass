@@ -19,3 +19,9 @@ trim_trailing_whitespace = false
 
 [Makefile]
 indent_style = tab
+
+# Written by tofu and by the exporter (tests/fixtures/tofu/README.md): one JSON object per line, kept byte for byte.
+[tests/fixtures/tofu/**.json]
+max_line_length = off
+indent_size = unset
+insert_final_newline = unset
