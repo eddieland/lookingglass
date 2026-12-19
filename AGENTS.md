@@ -36,6 +36,8 @@ phone).
 - No sudo in scripts. Anything that needs root (such as the macOS LaunchDaemon for a headless box) is a documented
   manual step for Eddie.
 - After the initial commit, never push to `main`: every change is a pull request.
-- Plain POSIX shell for glue; no Docker requirement. Pin every downloaded tool and verify its published checksum.
+- Rust for the CLI and the service, following the Rust template's lints ([design/rust.md](design/rust.md)). POSIX shell
+  only for `install.sh`, the launch shim and feature build scripts. Until each part is ported, its shell stays. No
+  Docker requirement. Pin every downloaded tool and verify its published checksum.
 - CI's `ci-passed` job is the one check the rulesets require. Add each new job to its `needs`.
 - Small conventional commits.

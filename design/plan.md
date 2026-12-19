@@ -279,6 +279,8 @@ fetching `/status.json` when no fixture is loaded.
 - **Host name on the page.** The meta line shows it. Drop it if the tailnet name should not appear on screen.
 - **More visibility.** A sessions page, and what else the box could show, are proposed in
   [visibility.md](visibility.md).
+- **Rust foundation.** One Rust service with a read-only API, a clap CLI and updates without downtime are proposed
+  in [rust.md](rust.md).
 
 ## Decisions made during the build
 

@@ -14,7 +14,8 @@ running. The repo is private and personal, so documentation stays lean; install 
   static files for `/notes`. Node LTS pinned via `.nvmrc`, with a user-level Node (fnm or nvm) installed if needed.
 - **Status page**: static HTML plus a `status.json` regenerated on an interval by small collector scripts. No
   application server.
-- Plain POSIX shell for glue. No Docker requirement.
+- Rust for the CLI and the service, replacing the shell core step by step ([design/rust.md](design/rust.md)); POSIX
+  shell for feature build scripts. No Docker requirement.
 
 ## Architecture
 
