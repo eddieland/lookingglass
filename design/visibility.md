@@ -260,7 +260,7 @@ built" below.)
 | Resource address              | `type.name` and an index, each from a strict character set and length-capped       |
 | Action                        | Enumeration: `create`, `update`, `delete`, `replace`, `import`, `read`             |
 | Changed attribute names       | Names only, from the provider's schema character set                               |
-| Attribute values, before/after | Shown for every attribute that changes, length-capped, unless OpenTofu marks the value sensitive or not yet known; those read "sensitive" or "known after apply" |
+| Attribute values, before/after | Shown for every attribute that changes, length-capped, unless OpenTofu marks the value sensitive or not yet known; those read "sensitive" or "known after apply" ("set by the apply" on an apply, whose export is its plan's) |
 | Raw plan text, error text     | Never exported. A failed run shows `failed` and links nowhere                      |
 
 Resource addresses carry repository and ruleset names. That is the same step beyond "states, timestamps and counts"
