@@ -2,7 +2,7 @@
 # The smoke test CI runs (`make test`). Three parts:
 #
 #   1. skeleton: the CLI, the config loader, the manifests and the fixture vault
-#   2. the package tests: tests/core.sh, status.sh, ui.sh, notes.sh and ops.sh, each on its own
+#   2. the package tests: tests/core.sh, status.sh, sessions.sh, ui.sh, notes.sh and ops.sh, each on its own
 #   3. end to end: `lookingglass build` and `lookingglass serve` against the fixture vault, once on a 127.0.0.1
 #      port and once on a unix socket, asking the running portal for what SPEC.md promises
 #
@@ -103,7 +103,7 @@ fi
 
 if [ "$ONLY" = all ]; then
   echo "# package tests"
-  for pkg in core status ui notes ops; do
+  for pkg in core status sessions ui notes ops; do
     if "$SH" "$ROOT/tests/$pkg.sh" >"$T_TMP/$pkg.log" 2>&1; then
       ok "tests/$pkg.sh ($(grep -c '^ok ' "$T_TMP/$pkg.log") checks)"
     else
@@ -123,6 +123,10 @@ for lib in util config versions tools; do
   . "$ROOT/lib/$lib.sh"
 done
 lg_tools_ensure
+# The portal under test lists this account's real processes, and nothing more: no real session registry or
+# transcript is read, because the sessions feature is pointed at a directory that does not exist.
+LG_SESSIONS_CLAUDE_DIR=$T_TMP/no-claude
+export LG_SESSIONS_CLAUDE_DIR
 
 # req PATH [CURL_ARG…]: one request to the running backend. Prints the status; the body and the response headers
 # land in $T_TMP/body and $T_TMP/head.
@@ -175,7 +179,7 @@ start_portal() {
 
   "$LG" build >"$T_TMP/build-$mode.log" 2>&1
   is "$?" 0 "$mode: lookingglass build exits 0"
-  for want in site notes status; do
+  for want in site notes sessions status; do
     check "$mode: build reports ok for $want" grep -Eq "^ok +$want( |\$)" "$T_TMP/build-$mode.log"
   done
 
@@ -306,6 +310,38 @@ common_checks() {
   fi
   req /status.json -H "$LOGIN" >/dev/null
   check_fails "$mode: /status.json carries no vault content" grep -Eq "$MARKER|reading-list|garden" "$T_TMP/body"
+
+  # Sessions.
+  is "$(req /sessions -H "$LOGIN")" 200 "$mode: /sessions is 200"
+  check "$mode: /sessions is the list shell" body_has 'data-lgs-page="list"'
+  check "$mode: /sessions carries the portal Content-Security-Policy" \
+    head_has "^Content-Security-Policy: default-src 'self'"
+  check_fails "$mode: /sessions has no inline script or style" \
+    grep -Eqi '<script[^>]*>[^<]|<style|[[:space:]]style=|[[:space:]]on[a-z]+=' "$T_TMP/body"
+  is "$(req /sessions/ -H "$LOGIN")" 200 "$mode: /sessions/ is 200"
+  is "$(req '/sessions/session?id=0a1b2c3d' -H "$LOGIN")" 200 "$mode: /sessions/session?id=… is 200"
+  check "$mode: it is the session shell, the same for every id" body_has 'data-lgs-page="session"'
+  check_fails "$mode: the id is not echoed into the page" body_has 0a1b2c3d
+  check "$mode: the session page carries the portal Content-Security-Policy" \
+    head_has "^Content-Security-Policy: default-src 'self'"
+  is "$(req /sessions/sessions.js -H "$LOGIN")" 200 "$mode: /sessions/sessions.js is 200"
+  is "$(req /sessions/sessions.css -H "$LOGIN")" 200 "$mode: /sessions/sessions.css is 200"
+  is "$(req /sessions/sessions.json -H "$LOGIN")" 200 "$mode: /sessions/sessions.json is 200"
+  check "$mode: /sessions/sessions.json is served as JSON" head_has '^Content-Type: application/json'
+  check "$mode: /sessions/sessions.json is valid JSON with the documented shape" "$LG_NODE" -e '
+    const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const good = d.schema === 1 && Number.isFinite(Date.parse(d.generated_at)) && d.interval >= 10 &&
+      d.sources.ps === "ok" && Array.isArray(d.groups) && d.groups.length === 1 && Array.isArray(d.ended) &&
+      d.counts.sessions === d.groups[0].sessions.length;
+    process.exit(good ? 0 : 1);' "$T_TMP/body"
+  is "$(req /sessions.json -H "$LOGIN")" 404 "$mode: there is no copy of the sessions data at the root"
+  is "$(req /sessions/sessions.json)" 403 "$mode: /sessions/sessions.json is refused without a login"
+  is "$(req /sessions)" 403 "$mode: /sessions is refused without a login"
+  is "$(req /sessions -X POST -H "$LOGIN")" 405 "$mode: POST /sessions is 405"
+  is "$(req '/sessions/session?id=0a1b2c3d' -X POST -H "$LOGIN")" 405 "$mode: POST /sessions/session is 405"
+  check "$mode: /status.json has a features entry for sessions, with its count" status_is \
+    'f("sessions").state === "ok" && f("sessions").route === "/sessions" && f("sessions").count >= 0 &&
+    f("sessions").count_unit === (f("sessions").count === 1 ? "session" : "sessions")'
 }
 
 if [ "$ONLY" = all ] || [ "$ONLY" = e2e ]; then

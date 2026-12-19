@@ -87,12 +87,23 @@ check "fingerprint.sh is executable" test -x "$feature/fingerprint.sh"
 bar_lines() {
   (cd "$feature" && sh ./bar.sh | tr '\n' '|')
 }
-check "bar.sh lists every feature, notes marked current" same "$(bar_lines)" "/notes/|Notes|1|/status|Status|0|"
+# Whatever other features exist: notes first and current, status after it (next to it or not), nothing else
+# current, one line per feature.
+bar_is() {
+  case $1 in
+    "/notes/|Notes|1|"*"$2|0|"*) ;;
+    *) return 1 ;;
+  esac
+  same "$(printf '%s' "$1" | awk '{ print gsub(/[|]1[|]/, "") }')" 1 || return 1
+  same "$(printf '%s' "$1" | tr -cd '\n|' | wc -c | tr -d ' ')" "$((3 * features))"
+}
+features=$(find "$ROOT/features" -mindepth 2 -maxdepth 2 -name manifest | wc -l | tr -d ' ')
+check "bar.sh lists every feature, notes marked current" bar_is "$(bar_lines)" "/status|Status"
 mkdir "$T_TMP/features"
 cp -R "$ROOT/features/." "$T_TMP/features/"
 sed 's/^TITLE=.*/TITLE="Health \& <checks>"/' "$ROOT/features/status/manifest" >"$T_TMP/features/status/manifest"
 check "bar.sh follows the features directory in use" \
-  same "$(LG_FEATURES_DIR=$T_TMP/features bar_lines)" "/notes/|Notes|1|/status|Health & <checks>|0|"
+  bar_is "$(LG_FEATURES_DIR=$T_TMP/features bar_lines)" "/status|Health & <checks>"
 
 # --- palette ------------------------------------------------------------------------------------------------------
 # The theme repeats the portal's colours (Quartz cannot read lg.css). Light is the first value of a token in
@@ -322,7 +333,8 @@ for page in index.html projects/garden.html projects/index.html tags/books.html 
   check "  Status links to /status" bar_has "$out/$page" /status Status
   check "  one link is current, and only one" same "$(bar_of "$out/$page" | count 'aria-current="page"')" 1
   check "  every link is kept away from Quartz's router (a full page load)" \
-    same "$(bar_of "$out/$page" | count '<a ')/$(bar_of "$out/$page" | count '<a [^>]*data-router-ignore')" 3/3
+    same "$(bar_of "$out/$page" | count '<a ')/$(bar_of "$out/$page" | count '<a [^>]*data-router-ignore')" \
+    "$((features + 1))/$((features + 1))"
   check "  the bar is in the page once" same "$(count 'class="lg-bar"' <"$out/$page")" 1
 done
 check "no footer and no second 'Notes' title: the bar replaces both" \

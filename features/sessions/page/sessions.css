@@ -1,0 +1,287 @@
+/* The sessions pages. Loaded after /assets/lg.css: the tokens, the bar, the verdict panel, the badge, the groups. */
+/* Five components are added here: link row, tag, facts, figures and tree. */
+
+/* link row: a row of a .lg-list that is one link, 44px at least */
+.lgs-item + .lgs-item,
+.lgs-none + .lgs-item {
+  border-top: 1px solid var(--lg-rule);
+}
+.lgs-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 11px 0;
+  color: inherit;
+  text-decoration: none;
+}
+/* The name and the id are two items: an id that does not fit beside a long name starts its own line, flush left. */
+.lgs-row .n {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5em;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.lgs-name {
+  min-width: 0;
+  color: var(--lg-accent);
+}
+.lgs-row:hover .lgs-name {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.lgs-row code {
+  font-weight: 400;
+  color: var(--lg-ink-2);
+}
+/* On a phone the figures run the full width, under the name and the tag. */
+.lgs-row .m {
+  grid-column: 1/-1;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+  overflow-wrap: anywhere;
+}
+/* On a phone the time has a line of its own: the figures fill the first. */
+/* A finished session's two short facts share one line. */
+.lgs-row .t {
+  display: block;
+}
+.lgs-ended .t {
+  display: inline;
+}
+.lgs-ended .v:not(:empty) + .t:not(:empty)::before {
+  content: " · ";
+}
+/* Beside the name, however many lines the row takes. */
+.lgs-row .lgs-tag {
+  grid-row: 1;
+  grid-column: 2;
+  justify-self: end;
+  align-self: start;
+}
+.lgs-none {
+  padding: 11px 0;
+  font-size: 0.9375rem;
+  color: var(--lg-ink-2);
+}
+.lgs-more {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.9375rem;
+}
+.lgs-note {
+  margin: 6px 2px 0;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+}
+.lgs-back {
+  margin: -10px 0;
+  font-size: 0.9375rem;
+}
+.lgs-back a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.lgs-back a::before {
+  content: "‹";
+  margin-right: 0.4em;
+}
+
+/* tag: what a session is doing. Grey on purpose: the state colours mean the health of the data. */
+.lgs-tag {
+  display: inline-block;
+  font: 500 0.8125rem/1 var(--lg-ui);
+  padding: 0.4em 0.6em;
+  border: 1px solid var(--lg-mute);
+  border-radius: 6px;
+  color: var(--lg-ink);
+  background: var(--lg-surface);
+  white-space: nowrap;
+}
+.lgs-tag[data-activity="idle"],
+.lgs-tag[data-activity="ended"] {
+  color: var(--lg-ink-2);
+  border-color: var(--lg-rule);
+}
+
+/* the title panel of one session: the verdict panel, with the tag where the badge sits */
+.lgs-marks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+}
+.lgs-sub {
+  grid-column: 1/-1;
+  margin: 0;
+  font-size: 0.9375rem;
+}
+.lgs-sub:empty {
+  display: none;
+}
+.lgs-title .lg-fresh {
+  color: var(--lg-ink-2);
+}
+
+/* facts: name and value, one pair a row */
+.lgs-facts {
+  margin: 0;
+  padding: 0 16px;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+}
+.lgs-facts:empty {
+  display: none;
+}
+.lgs-facts > div {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 9px 0;
+}
+.lgs-facts > div + div {
+  border-top: 1px solid var(--lg-rule);
+}
+.lgs-facts dt {
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+}
+.lgs-facts dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+/* figures: three numbers with their units */
+.lgs-figs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+}
+.lgs-fig {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 12px 16px;
+  min-width: 0;
+}
+.lgs-fig + .lgs-fig {
+  border-left: 1px solid var(--lg-rule);
+}
+.lgs-fig .k {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.lgs-fig .l {
+  font-size: 0.8125rem;
+  color: var(--lg-ink-2);
+}
+.lg-group > .lgs-figs + *,
+.lg-group > .lgs-facts + * {
+  margin-top: 8px;
+}
+
+/* tree: the root first, 12px a level */
+.lgs-tree {
+  padding: 2px 16px 4px;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-rule);
+  border-radius: 6px;
+}
+.lgs-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lgs-tree li > ul {
+  margin-left: 3px;
+  padding-left: 8px;
+  border-left: 1px solid var(--lg-rule);
+}
+.lgs-proc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.25rem 3.25rem 3.75rem;
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 0;
+  font-size: 0.875rem;
+}
+.lgs-proc code {
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.lgs-proc span {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--lg-ink-2);
+}
+.lgs-head {
+  font-size: 0.8125rem;
+  border-bottom: 1px solid var(--lg-rule);
+}
+.lgs-head span:first-child {
+  text-align: left;
+}
+.lgs-deeper {
+  margin: 0 0 0 12px;
+  padding: 7px 0;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+}
+
+@media (min-width: 600px) {
+  .lgs-row {
+    grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) 6rem;
+  }
+  /* Figures left, time right, as on /status. */
+  .lgs-row .m {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 16px;
+  }
+  .lgs-ended .v:not(:empty) + .t:not(:empty)::before {
+    content: none;
+  }
+  .lgs-row .t {
+    display: block;
+    margin-left: auto;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .lgs-row .lgs-tag {
+    grid-row: 1;
+    grid-column: 3;
+    align-self: center;
+  }
+  .lgs-back {
+    margin: -12px 0;
+  }
+  .lgs-facts > div {
+    grid-template-columns: 10rem minmax(0, 1fr);
+  }
+  .lgs-proc {
+    grid-template-columns: minmax(0, 1fr) 4.5rem 4.5rem 5rem;
+    gap: 12px;
+  }
+}
+
+/* While the first sessions.json is on its way the footer line would sit at the foot of an empty page and then */
+/* jump below the rows. It appears with them instead. Without JavaScript it stays: nothing will arrive. */
+html.lg-js .lg-verdict[data-state="loading"] ~ .lg-meta {
+  visibility: hidden;
+}

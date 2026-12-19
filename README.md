@@ -1,9 +1,11 @@
 # lookingglass
 
 A tailnet-only web front door for a small always-on box (today: agentbox). One URL on the tailnet, with a landing page
-and two features in v1:
+and three features:
 
 - `/notes`: the Obsidian vault, built into a static site by Quartz.
+- `/sessions`: the Claude sessions running on the box and their process trees, backed by `/sessions/sessions.json`
+  ([design/visibility.md](design/visibility.md)).
 - `/status`: a read-only status page, backed by `/status.json`.
 
 Caddy serves everything on a unix socket (or `127.0.0.1` as a fallback) and checks who is asking. `tailscale serve`
@@ -58,6 +60,9 @@ Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, 
 | `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file` |
 | `VAULT_SYNC_WARN_HOURS` | `24` | `vault-git` warns when the vault's last fetch or commit is older |
 | `STATUS_FILE` | empty | For `status-file`: a Markdown file whose open `- [ ]` items are counted |
+| `SESSIONS_USERS` | the service's own account | Local accounts whose Claude sessions `/sessions` lists, space-separated, in page order. Only the service's own account shows working or idle and the facts below; any other shows processes only |
+| `SESSIONS_NAMES` | `off` | `on` titles the service account's sessions with their project folder's name and shows the branch class; otherwise rows read "Interactive session" |
+| `SESSIONS_INTERVAL` | `15` | Seconds between `sessions.json` refreshes, 10 at least |
 
 ## Trust model
 

@@ -45,3 +45,16 @@ OPTIONAL_COLLECTORS=
 VAULT_SYNC_WARN_HOURS=24
 # For status-file: a STATUS.md-style file whose open "- [ ]" items are counted (counts and timestamps only).
 STATUS_FILE=
+
+# /sessions: the Claude sessions on this box and their process trees (design/visibility.md).
+# The local accounts to list, space-separated, in the order the page shows them. Empty means the account the
+# service runs as. Only that account's sessions show working or idle, a model and counts; every other account
+# shows its processes and nothing else, because the service cannot (and must not) read another account's files.
+SESSIONS_USERS=
+# on: a session of the service's own account is titled with its project folder's name (the last path segment
+# only, and only when it has the shape of a folder name), and its branch shows as "the default branch" or
+# "another branch". Anything else, or nothing: rows read "Interactive session". The names then appear in
+# /sessions/sessions.json, which every allowed login and its agents can read.
+SESSIONS_NAMES=off
+# Seconds between refreshes of /sessions/sessions.json. 10 at least.
+SESSIONS_INTERVAL=15

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Sessions · @LG_SITE_TITLE@</title>
+    <link rel="icon" href="/assets/icon.png" />
+    <link rel="stylesheet" href="/assets/lg.css" />
+    <link rel="stylesheet" href="/sessions/sessions.css" />
+    <script src="/sessions/sessions.js"></script>
+  </head>
+  <body data-lgs-page="list">
+    @LG_BAR@
+    <main class="lg-wrap lg-page">
+      <section class="lg-verdict" data-state="loading" aria-live="polite">
+        <h1>Reading sessions…</h1>
+        <p class="lg-fresh" aria-live="off"></p>
+      </section>
+      <noscript>
+        <p class="lg-notice">
+          The sessions are drawn by JavaScript. The raw data is at
+          <a href="/sessions/sessions.json">sessions.json</a>.
+        </p>
+      </noscript>
+      <p class="lg-notice" data-lgs-notice hidden></p>
+      <div class="lg-groups" id="lgs-groups"></div>
+      <p class="lg-meta">
+        updates every <span class="lgs-interval">15</span> s ·
+        <a href="/sessions/sessions.json">sessions.json</a>
+      </p>
+    </main>
+  </body>
+</html>

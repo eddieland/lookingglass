@@ -145,7 +145,7 @@ Activity is its own closed list, shown as a grey tag with no state colour. The f
 | `model`, `permission_mode`, `current_tool.name` (PR 3) | Enumeration from a list in the sanitiser, else `other`; every `mcp__*` tool is `mcp`  |
 | `counts.turns`, `tool_calls`, `subagents_total`, `subagents_running` (PR 3) | Count                                            |
 | `project_hash` (PR 3)                               | Redacted identifier: 6 hex, salted, so two sessions in one folder can be told apart      |
-| `project` (PR 4)                                    | Allow-listed basename under `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`, own account only, off by default |
+| `project` (PR 4)                                    | Pattern-checked folder name (see "As built"), own account only, off by default |
 | `branch_class` (PR 4)                               | Enumeration: `default` or `other`. The branch name itself is never emitted               |
 
 Never read: command lines, environments, key files, sockets, prompt history, any other account's home. Read and
@@ -160,12 +160,14 @@ in the portal's private state directory.
 
 - **Who runs what.** Everything runs as the portal account inside the feature's build: `collect-ps.sh` (one `ps`
   call), then `sanitize.mjs`, the only writer of output. No other account runs anything.
-- **The process table.** `ps -A -o pid=,ppid=,user=,lstart=,etime=,pcpu=,rss=,tty=,comm=`. It never asks for `args`
-  or the environment, so a command line cannot leak even through a bug. `lstart` gives a start time that does not
-  drift between builds, which keeps ids and detail links stable.
+- **The process table.** `ps -A` with one `-o` for each of `pid=`, `ppid=`, `uid=`, `lstart=`, `etime=`, `pcpu=`,
+  `rss=`, `tty=` and `comm=`, run under `TZ=UTC0`. It never asks for `args` or the environment. `lstart` gives a
+  start time that does not drift between builds, which keeps ids and detail links stable. (`uid`, not `user`, and
+  what `comm` holds on macOS: see "As built".)
 - **The registry,** in the portal account's own home only. File names must match `^[0-9]{1,7}\.json$`. Each is
   opened without following links, then checked on the open descriptor: a regular file, owned by the portal, one
-  link, at most 16 KB, in a directory nobody else can write. The sanitiser copies out six keys and nothing else.
+  link, at most 16 KB, in a directory nobody else can write. The sanitiser reads eight keys and nothing else (see
+  "As built" for which).
 - **Other accounts are processes-only by construction.** The portal cannot read their files, and no exporter exists
   in this round. For the digest account this is the mail and news rule holding without a filter.
 - **Refresh.** `INTERVAL=${SESSIONS_INTERVAL:-15}`. The page polls every 15 s while the tab is visible and is stale
@@ -341,6 +343,98 @@ Eddie answered the two that shape the rest:
   by the exporter before the file is written. The drop directory is readable by other local accounts.
 
 Decisions 3 to 7 stand as recommended until he says otherwise.
+
+### As built, 2026-12-18
+
+Pull requests 1 to 4 were built together as `features/sessions/`. A read-only spike came first, run as the admin
+account on the box (macOS), whose own sessions stood in for "the account the collector runs as". Where the box or
+the build differ from the text above, this list wins.
+
+**What the spike found.**
+
+- **The registry** is `~/.claude/sessions/<pid>.json`, one file per live session, in a directory only its owner can
+  enter. Next to it sits `<pid>.<64 hex>.key`, which the file-name rule already excludes and nothing opens.
+- **The start time in it is text,** `procStart`, written the way `ps -o lstart` prints a start in UTC ("Fri Dec 18
+  17:00:24 2026"). So the collector runs `ps` under `TZ=UTC0`, and the join is: same pid, and both texts parse to
+  the same second. A file whose start is missing, unreadable or different is not used.
+- **Eight keys are read.** `pid` and `procStart` for the join. `status` (`busy` is `working`, `idle` is `idle`, any
+  other word is no tag), `statusUpdatedAt`, `kind` and `version` go through the policy. `cwd` and `sessionId` are
+  read and never copied: they locate the transcript, and `cwd` gives the folder's basename and the project hash.
+- **Transcripts** are `~/.claude/projects/<the working directory, every character outside A-Z a-z 0-9 as "-">/`
+  `<session id>.jsonl`. Subagent transcripts are `agent-*.jsonl` files under `<session id>/subagents/`, some of
+  them nested in workflow folders, so they are counted down to four levels.
+- **Rows can be large:** one was 385 KB. The reader takes rows up to 4 MB, skips a longer one unread, reads only
+  what was appended since the last build and stops after 32 MB of one transcript in one build; the rest waits for
+  the next build, and until then the counts are those of the part read. A small cache in the state directory
+  holds counts, offsets and a hash of each pending tool call's id: no text from a transcript.
+- **A turn is a row somebody typed.** A session also writes user rows nobody typed: the echo of a slash command
+  and its output (they carry `rowSource`) and a background task's notice (`promptSource` is `system`). They are
+  told apart by those keys, never by their text; they are not counted and do not end a running tool.
+- **A working session often has no running tool.** A tool that starts background work returns at once, so the
+  session is `busy` with nothing pending. The page then says "Tool running: None".
+
+**Where the build differs.**
+
+- **`uid`, not `user`.** `ps` cuts a long account name short, differently on macOS and Linux. `build.sh` turns each
+  name in `SESSIONS_USERS` into a uid with `id -u` and the sanitiser matches on that. A name that is not an account
+  is left out and named in the build log.
+- **Ids survive a start that moves by a second.** Linux derives `lstart` from the boot time, and it can differ by
+  a second between two calls. The history file remembers the start a session was first seen with (within 2 s).
+- **`model` is a pattern, not a list:** `claude-`, a family from a fixed list, and version digits, with the date
+  dropped. A fixed list of ids would be stale with the next model. Anything else is `other`.
+- **`subagents_running`** means "its transcript was written in the last 60 s". Nothing on disk says more.
+- **`branch_class`** comes from the branch the transcript records (`main` or `master` is `default`). No `git` runs.
+- **`current_tool`** is the last tool call with no result yet, and only while the session is `working`. A new
+  turn clears it, so a tool that was interrupted does not stay "running" for ever.
+- **Names are off unless the config says `SESSIONS_NAMES=on`** (decision 2: off in the repo, on in the box's
+  config). `yes`, `1` and `true` also count, in any case; unset, misspelt or an unreadable config is off.
+- **`project` is checked for shape, not against a list.** It is the last part of the session's working
+  directory: at most 32 characters of `A-Z a-z 0-9 . _ -`, with at most one dot (a host name has more), no part
+  over 16 characters or that reads as a hash (a token), and not the name of a listed account (a home directory).
+  Anything else shows as "Interactive session" with its id. The check cannot tell a private folder name from a
+  public one, and a session started in a subfolder shows that subfolder's name: `SESSIONS_NAMES` is the switch.
+- **`comm` on macOS is `argv[0]`,** not the kernel's name for the process: a path as a rule, and whatever text a
+  program that renames itself puts there. `collect-ps.sh` therefore cuts the name in the pipe, before the listing
+  is written to the state directory: the part after the last `/`, kept when it is one word of at most 32
+  characters from `A-Z a-z 0-9 . _ + -`, else `other`. The sanitiser's list of names is the second check. A
+  session is still "a process whose name is `claude`", which on macOS a program could claim for itself.
+- **`procps` wants one `-o` a column.** It reads `-o pid=,ppid=` as a single column headed `,ppid=`.
+- **What `ps` prints on failure is not logged.** The build log gets the status and the size of the error text.
+- **The registry join allows the same 2 s as the id,** so a start read a second off does not lose the tag.
+- **A clock that steps back hides the finished list and does not erase it.** Entries up to 24 h ahead of the
+  clock stay in the history file and return when the clock is right.
+- **The salt is written whole and linked into place.** An empty salt file is made again; a damaged one fails the
+  build, and the log says to delete `sessions/salt` in the state directory (ids then change).
+- **The document has three more fields:** `names` (whether names are on), a top-level `truncated` (more than 32
+  sessions) and `kind` on an ended entry. The facts of pull request 3 sit on the session: `model`,
+  `permission_mode`, `last_activity`, `current_tool`, and `counts` with `turns`, `tool_calls`, `subagents_total`
+  and `subagents_running`. Every key is always present; one that cannot be filled is `null`.
+- **The policy runs twice over.** `sanitize.mjs` assembles a candidate, then rebuilds it field by field. A session
+  of another account is cut down to its processes there too, whatever the candidate says.
+- **The session page leads with what the session is doing:** "Right now" (the running tool, subagents active in
+  the last minute, the last write), "So far" (turns, tool calls, subagents), the processes, and the facts that do
+  not change last. With no status time in the registry the sentence is "Working" or "Idle" with no length.
+- **Stale data is worded as the past.** Lengths of time stop at the time of the data: "Was working for 4 min as
+  of 16:33", a tag that reads "was working", "up 7 h as of 16:33" on a list row, and "As of 16:33" in place of
+  "Right now".
+- **The pages.** A list row says "up 2 h", not "started 2 h ago", which did not fit beside the figures. "+n more"
+  is a link (`/sessions?ended=all`), since the page has no buttons. A finished session's row links to its page,
+  which shows when it was last seen. The session page shows a badge only when the data is stale or unknown; a
+  green "OK" beside a session's name would read as the session's health.
+- **The gallery** is its own static file, `tests/ui/sessions.html`, so `tests/ui/gallery.html` is not edited.
+- **Shared files touched:** `tests/smoke.sh` (the new routes, and the test in its list), `tests/notes.sh` (three
+  checks listed the features by name and now count them), `README.md`, `lookingglass.conf.example` and this note.
+  No file under `lib/` or `site/` changed.
+
+**Tests that differ.** The "wrong owner" case needs a second account, so it is not tested; the owner check shares
+its code path with the link-count check, which is. The leak test copies the pinned Node to the name `claude`
+(macOS kills a copy of one of its own tools) and starts it with no parent, because under a real session it would
+be that session's child and not a session.
+
+**Still not verified.** The code path as the real portal account; whether headless runs and runs started by the
+agent gateway write a registry file (if not, they show a tree and no tag); what `procStart` holds on Linux (if it
+is not the `lstart` text, sessions there show no tag); what a session's `status` reads while it waits for an
+answer; and the size of the scheduler's log at one line per 15 s build.
 
 ## Not in this round
 
