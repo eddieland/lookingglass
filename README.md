@@ -162,8 +162,14 @@ never one built in a checkout.
 A merge to `main` that changes what the binary is built from makes a release, tagged `build-<N>` with the build
 number: a tarball per target, `SHA256SUMS` and its minisign signature. Nothing is published until Eddie has made the
 signing key and its public half is in `src/release-keys.pub`. [design/release.md](design/release.md) has his steps,
-the rotation, and what each job of `.github/workflows/release.yml` checks. Nothing in the portal fetches a release
-yet.
+the rotation, and what each job of `.github/workflows/release.yml` checks.
+
+`lib/versions.sh` pins one release, and `install` (or `serve`, as it starts) downloads it into
+`.cache/release/` and checks it against the pin and against `SHA256SUMS`; `doctor` fails if it is missing or another
+build. After each release the workflow pushes a branch `release/pin-build-<N>` that moves the pin, and a pull
+request from it brings the build to the box. No command runs the binary yet: `./lookingglass` sends the commands
+listed in its `LG_PORTED` to it and the rest to the shell. `LG_IMPL=sh` sends everything to the shell, and
+`LG_IMPL=rust` everything to the binary (`LG_IMPL=rust ./lookingglass version`).
 
 CI skips the Rust jobs only when every path a pull request changes is listed as shell-only or as documentation, and
 the smoke test only when every path is listed as Rust-only or as documentation. `scripts/ci-changes.sh` holds the

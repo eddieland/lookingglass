@@ -25,5 +25,14 @@ LG_NODE_SHA256_linux_x64=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101
 LG_QUARTZ_TAG=v4.5.2
 LG_QUARTZ_SHA=4923affa7722dfc751f1074348e6dad214fe0c08
 
+# lookingglass itself: https://github.com/eddieland/lookingglass/releases, one tarball per release target. SHA-256,
+# from the release's SHA256SUMS, whose minisign signature the release workflow checked (design/release.md). The
+# commit is the one the release names. scripts/release-pin.sh writes these four lines: after each release, the
+# workflow's `pin` job pushes a branch with them for a pull request.
+LG_RELEASE_BUILD=16
+LG_RELEASE_COMMIT=b6eda13c02f99625f22f8291a4d6fe25b82042c2
+LG_RELEASE_SHA256_aarch64_apple_darwin=3f9e26f2d4a2c84a6d84d20ae27a686ce37cd65e13aad8e42762109262d2f0dd
+LG_RELEASE_SHA256_x86_64_unknown_linux_musl=a25464859a2ca2ed041b4a436d8d0a240aca380d3a10f88e9c2e2a38f26531fe
+
 # The feature builds are separate processes and read the pins from the environment.
 export LG_CADDY_VERSION LG_NODE_VERSION LG_QUARTZ_TAG LG_QUARTZ_SHA

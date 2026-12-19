@@ -836,6 +836,7 @@ doctor_tcp
 rc_is "all good on tcp" 0
 has "node at the pin" '^ok    node v[0-9.]* (pinned)$'
 has "caddy at the pin" '^ok    caddy v[0-9.]* (pinned)$'
+has "lookingglass at the pin" '^ok    lookingglass build [0-9]* (pinned)$'
 has "tailscale login state" '^ok    tailscale is logged in and connected$'
 has "vault" '^ok    vault path .* is readable$'
 has "tcp is flagged as the weaker transport" '^warn  transport tcp 127.0.0.1:18484: weaker'
