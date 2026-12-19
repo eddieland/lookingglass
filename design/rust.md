@@ -357,8 +357,9 @@ The first three shape everything else.
 
 1. **Accept the rule changes above, and Rust for the CLI and service.** Recommended: yes. Cost: 18 pull requests, two
    implementations for most of them, a second CI family, and about a hundred crates to keep audited.
-2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11, as soon as PR 10's `doctor` passes on the box. Cost: this repo owns
-   the auth check and the server's hardening. Keeping Caddy means no handover without a gap and no service to grow.
+2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11, as soon as PR 10's `doctor` passes on the
+   box. Cost: this repo owns the auth check and the server's hardening. Keeping Caddy means no handover without a
+   gap and no service to grow.
 3. **Let the service update itself, trusted by a compiled-in signing key.** Recommended: yes, shipped `off`, then
    `notify`, then `apply` after the trial. Cost: a key to make, guard and rotate, and code that runs on the box with
    no person typing a command. Checksum-only is not offered for `apply`.
