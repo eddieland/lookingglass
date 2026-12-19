@@ -140,6 +140,7 @@ make rust-stamp    # only the last: builds throwaway checkouts and checks the ve
 make rust-format   # reformat in place
 make rust-deny     # advisories, licenses and crate sources, with a pinned cargo-deny it downloads into .bin/
 make rust-build    # the release binary: target/release/lookingglass
+make test-release  # the release scripts: package, sign and verify, with throwaway keys
 cargo run -- version --json
 ```
 
@@ -157,6 +158,12 @@ checkout belongs to another account, say), the build warns and carries on as if 
 
 Building on the box is for testing. The service there will run only a released binary, downloaded and verified;
 never one built in a checkout.
+
+A merge to `main` that changes what the binary is built from makes a release, tagged `build-<N>` with the build
+number: a tarball per target, `SHA256SUMS` and its minisign signature. Nothing is published until Eddie has made the
+signing key and its public half is in `src/release-keys.pub`. [design/release.md](design/release.md) has his steps,
+the rotation, and what each job of `.github/workflows/release.yml` checks. Nothing in the portal fetches a release
+yet.
 
 CI skips the Rust jobs only when every path a pull request changes is listed as shell-only or as documentation, and
 the smoke test only when every path is listed as Rust-only or as documentation. `scripts/ci-changes.sh` holds the

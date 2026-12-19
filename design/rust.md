@@ -200,15 +200,17 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 ## Distribution and trust
 
 - **Build.** The template's `release.yml`, cut to `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`, with
-  `deny.toml`'s targets cut to match. One tarball per target named with version and target, one `SHA256SUMS`, a
-  build-provenance attestation. The release appears only when every target has built. Pull request CI builds both
-  targets too, so a broken target is found before a tag.
+  `deny.toml`'s targets cut to match. One tarball per target named with build number and target
+  (`lookingglass-15-aarch64-apple-darwin.tar.gz`), one `SHA256SUMS`, a build-provenance attestation. The release
+  appears only when every target has built. Pull request CI builds both targets too, so a broken target is found
+  before a release.
 - **Cutting a release** is automatic: every push to `main` that touches `Cargo.toml`, `Cargo.lock`, `src/` or
   `share/` builds, signs and publishes one. Nothing else can: the workflow runs only on `main`, and `main` only moves
-  by a pull request Eddie merges. The merge is the approval. An agent still cannot cut a release.
+  by a pull request Eddie merges. The merge is the approval. An agent still cannot cut a release. As built in PR 3,
+  the list also has `build.rs`, `rust-toolchain.toml` and `.cargo/`, which `build.rs` counts as inputs of the binary.
 - **Versions are build numbers.** The binary carries the package version and a build number, which is the count of
-  commits on `main` at the commit it was built from. The release is tagged with it, and "newer" means a greater
-  build number. No pull request bumps a version.
+  commits on `main` at the commit it was built from. The release is tagged with it, as `build-15`: a bare number can
+  be read as the start of a commit id. "Newer" means a greater build number. No pull request bumps a version.
 - **Until the updater exists, a committed pin is the only way in.** `lib/versions.sh` gains the version and one
   SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.bin/` and checks it against the pin and against
   `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is followed by a
@@ -220,6 +222,13 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   who made it. Release assets can be replaced by anyone with write access, while `main` is protected by rulesets and
   today's `git pull` is typed by a person. So `apply` accepts a release only if `SHA256SUMS` carries a minisign
   signature that verifies against a public key compiled into the running binary.
+- **As built in PR 3** ([release.md](release.md) is the guide): `SHA256SUMS.minisig` carries the trusted comment
+  `lookingglass build=15 commit=<id>`, which the signature covers, so the checksum file of one build cannot be
+  offered as another's. The signing job verifies its own signature against the committed keys, and the attesting
+  and publishing jobs each verify it and every tarball again, for that build and that commit. A run is never run
+  again, since a re-run would publish the commit the run began with. A job then downloads the release with `curl`
+  on macOS and Linux and runs the checks below, apart from "strictly greater", through
+  `scripts/release-verify.sh`.
 - **What is checked:** the signature; the tarball's hash; that the file name has the expected version and target;
   that the binary inside reports that same version; and that it is strictly greater than the running one.
 - **The download:** `/usr/bin/curl`, HTTPS only including redirects, size and time limits, verified before unpacking;
@@ -232,6 +241,8 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 | --------------- | ------------------------------------------------------------------------------------------------------- |
 | Made where      | By Eddie, on his own machine, with a passphrase                                                         |
 | Kept where      | A secret of a release environment that only runs for `main`. No reviewer: the merge was the review     |
+| Public half     | `src/release-keys.pub`, one key to a line: the file the updater compiles in. It holds no key until Eddie adds his, and until then no release is published |
+| Kind            | Ed25519, which every minisign and the `minisign-verify` crate read. CI signs with minisign 0.12, pinned by SHA-256 in `scripts/minisign.sh` |
 | Used where      | A separate signing job that runs no third-party action and no cargo build (build scripts run arbitrary code); every action pinned by commit |
 | Rotation        | The binary holds up to two public keys. A release signed by the old key adds the new one; the next drops the old |
 | Lost or leaked  | No automatic path. Eddie sets `AUTO_UPDATE=off`, and a pin-bump pull request plus `install.sh` reinstalls a build with a new key |
@@ -277,7 +288,7 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | -- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | 1  | This note; the AGENTS.md and SPEC.md wording below. No code                                   | Eddie's merge is the acceptance                                       |
 | 2  | The package from the template; `version` only. Jobs for fmt, clippy, doc, test, deny, a macOS test job and a build of both release targets, all in `ci-passed`'s `needs` | Rust CI green; nothing uses the binary |
-| 3  | `release.yml`, the signing job, the Tag caller (with the zizmor pin-comment finding fixed, not copied). Eddie cuts the first release | A macOS job downloads the tarball with `curl`, unpacks it and runs `version` |
+| 3  | `release.yml` on every qualifying push to `main`, with its signing job; `scripts/release-*.sh`; the key file, empty. Eddie makes the key, and the merge that adds its public half is the first release | `make test-release` in CI; on `main`, a macOS and a Linux job download the tarball with `curl`, verify it, unpack it and run `version` |
 | 4  | The pin, the fetch, the shim with an empty ported list and `LG_IMPL`; the pin-bump workflow    | Tools tests: a good fetch, a tampered tarball refused; `LG_OFFLINE=1` passes |
 | 5  | Shell only: the core exports every config key, features stop sourcing the config, `feature.toml` beside each manifest | Every existing check passes; both manifest forms resolve to the same values |
 | 6  | The config and manifest loaders; `config check`, `debug features`; `status` and `logs` with colour and `--json`, not yet routed | Loader tests (hostile lines, a login of `*`, the 103-byte socket limit); no ANSI under `--color never` |
@@ -313,7 +324,11 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
   - Lint, test and doc share one debug profile. Only the release job builds the release profile, and only on
     `main`. As built in PR 2: clippy and rustdoc share one cache, since both only type-check the dependencies. The
     tests need them compiled, which a type-check does not give, so each target's test job has its own cache.
-    A pull request proves both release targets build by running the tests for them.
+    A pull request proves both release targets build by running the tests for them. As built in PR 3: the release
+    workflow's `build` job is that one release job, and CI has none. It builds cold, with no cache restored or
+    saved. Any job of any run on `main` can write the repository's caches, and cargo trusts the sources and
+    artifacts a cache holds, so a cache would let bytes nobody reviewed into a signed tarball. A change to the
+    `Makefile` or a workflow alone is therefore not tried against the release profile until the next release.
   - Rust jobs are skipped when a pull request touches nothing they build from (docs, pages, feature scripts), and
     shell jobs likewise. `ci-passed` still needs every job, and counts a skipped one as passed by name. As built in
     PR 2: a family is skipped only for paths `scripts/ci-changes.sh` lists as the other family's or as documents; a
@@ -333,7 +348,8 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | Handover: 0 failed of 4,010 requests over six handovers; about 7,500 across all runs | Architecture scout, a 400-line prototype on a scratch socket |
 | Prototype 1.9 MB and 3.4 MB resident; Caddy 49 MB and 55 MB | Same scout. The real binary will be larger                   |
 | A release binary from Eddie's pipeline is ad-hoc signed and runs after a `curl` download | Conventions scout, on edlicense's bare binary. A tarball is untested until PR 3 |
-| Toolchain 1.100.0                                  | The template's `rust-toolchain.toml`. PR 2 copied the template at commit `f0d95b7243ff7ea58b47476b0a35bd7df912d7c2` |
+| Toolchain 1.100.0                                  | The template's `rust-toolchain.toml`. PR 2 copied the template at commit `f0d95b7243ff7ea58b47476b0a35bd7df912d7c2`, and PR 3 started `release.yml` from the same commit |
+| A key made by minisign 2.0.1 with `-G -E` and a passphrase signs under minisign 0.12, and both verify the result | PR 3, on a development Mac, with a throwaway key. The release workflow itself has not run: its first run is on `main` |
 | `version`-only release binary: 766,272 bytes       | PR 2, `aarch64-apple-darwin`, built on a development Mac with toolchain 1.100.0, stripped, no LTO. The musl binary is unmeasured |
 | CI timings for the Rust jobs, cold and warm        | Unmeasured until PR 2's first runs: one on a pull request and one on `main`, which is the first to save a cache |
 

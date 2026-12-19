@@ -19,7 +19,8 @@ pins, so the only things to install are make and [uv](https://docs.astral.sh/uv/
 
 The Rust package ([design/rust.md](design/rust.md)) has its own targets, which need rustup: `make rust-check` (fmt,
 clippy, doc, test and the build-stamp check, every warning an error) and `make rust-deny`. Run both when you change
-anything Rust; `make check` does not run them yet. `make test-changes` checks CI's path classifier.
+anything Rust; `make check` does not run them yet. `make test-changes` checks CI's path classifier, and
+`make test-release` the release scripts ([design/release.md](design/release.md)).
 
 Report what `doctor` and `make check` printed, and say plainly what you could not check (for example a test from a
 phone).
@@ -47,4 +48,7 @@ phone).
   to its list of jobs that may be skipped. `scripts/ci-changes.sh` decides which jobs a pull request may skip: a path
   is skipped only by being listed there, and when Rust starts to read a path listed as shell-only, the same pull
   request moves it.
+- The release signing key is Eddie's. Never generate one, never ask for it or its passphrase, and never put either
+  in the repo, a pull request or a log. Only the public half is committed, in `src/release-keys.pub`, by a pull
+  request. The `sign` job of `release.yml` runs no cargo build and no action from outside the `actions` organisation.
 - Small conventional commits.

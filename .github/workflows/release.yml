@@ -1,0 +1,392 @@
+name: release
+
+# Every push to main that changes what the binary is built from makes a release: built for both targets, signed,
+# published as `build-<N>`, then downloaded and checked. N is the count of commits on main at the commit built,
+# the build number the binary reports (design/rust.md, "Versions are build numbers"). design/release.md is the
+# guide: the key, the `release` environment, rotation, and what to do when a job here fails.
+#
+# main moves only by a pull request Eddie merges, so the merge is the approval. `workflow_dispatch` is for a run
+# that failed for a reason outside the code (the signing key not set up yet, a runner fault): it too must be on
+# main, and it stops if that commit already has a release.
+#
+# A run is never run again. "Re-run" keeps the run's first commit and that commit's workflow, scripts and key file,
+# so an old failed run could later sign and publish a stale build: plan, sign, attest and publish each stop on a
+# second attempt. `workflow_dispatch` on main is the way to try again, and it builds main as it is now.
+#
+#   plan      the build number and the tag; stops unless this is main, the release does not exist and no later
+#             build has one
+#   build     one tarball per target, from the release profile, with no cache (scripts/release-package.sh)
+#   sign      SHA256SUMS and its minisign signature (scripts/release-sign.sh); the only job that sees the key
+#   attest    checks the signature again, for this build and this commit, and attests the files
+#   publish   checks once more and creates the release; the only job that writes to the repository's contents,
+#             apart from latest
+#   latest    marks the release with the greatest build number as the latest
+#   verify    downloads what was published with curl, on macOS and Linux, and runs it (scripts/release-verify.sh)
+#
+# Each job needs the one before (latest and verify both follow publish), so a target that fails to build, a
+# missing key or a signature that does not verify against src/release-keys.pub publishes nothing.
+#
+# Started from the release.yml of https://github.com/eddieland/rust-template at commit
+# f0d95b7243ff7ea58b47476b0a35bd7df912d7c2. The trigger, the signing job and the verify job are new here.
+
+on:
+  push:
+    branches: [main]
+    # The paths build.rs counts as the binary's inputs, and `share/`, which is packed beside it.
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - build.rs
+      - rust-toolchain.toml
+      - .cargo/**
+      - src/**
+      - share/**
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+# Named, so that GitHub runs each step with `bash -eo pipefail`: unnamed, it leaves pipefail out, and a failed
+# `gh api` at the head of a pipeline would pass for an empty answer.
+defaults:
+  run:
+    shell: bash
+
+# One run at a time for a commit, and never a cancelled one: a release half made must finish or fail on its own.
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  # The targets a release must hold. Keep in step with the two matrices below.
+  TARGETS: x86_64-unknown-linux-musl aarch64-apple-darwin
+
+jobs:
+  plan:
+    name: plan
+    # A fork has no key and is not where releases come from.
+    if: ${{ github.repository == 'eddieland/lookingglass' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Refuse a second attempt
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::a release run is never run again: 'gh workflow run release.yml --ref main' builds main anew"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the build number is a count of commits
+      - name: Number the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::a release is built from main only, and this run is on $GITHUB_REF_NAME"
+            exit 1
+          fi
+          build=$(git rev-list --count HEAD)
+          tag=build-$build
+          # absent <what> <api path>: succeeds only when GitHub says there is no such thing.
+          absent() {
+            if answer=$(gh api "repos/$GITHUB_REPOSITORY/$2" --jq .url 2>&1); then
+              echo "::error::$1 $tag already exists, so this commit is not released again"
+              return 1
+            fi
+            if ! grep -Fq 'HTTP 404' <<<"$answer"; then
+              echo "::error::cannot ask whether $1 $tag exists: $answer"
+              return 1
+            fi
+          }
+          absent release "releases/tags/$tag"
+          absent tag "git/ref/tags/$tag"
+          # A build is not published after a later one: releases only go forward.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' >"$RUNNER_TEMP/tags"
+          newest=$(sed -n 's/^build-\([1-9][0-9]*\)$/\1/p' "$RUNNER_TEMP/tags" | sort -n | tail -n 1)
+          if [ -n "$newest" ] && [ "$newest" -gt "$build" ]; then
+            echo "::error::build-$newest is already published, so build $build, which is older, is not released"
+            exit 1
+          fi
+          printf 'build=%s\ntag=%s\n' "$build" "$tag" | tee -a "$GITHUB_OUTPUT"
+
+  # The release profile for each target, on the machine that runs it. This is the only job anywhere that builds
+  # the release profile, and it builds cold: no cache is restored and none is saved. Any job of any run on main can
+  # write the repository's caches, and cargo trusts the sources and build artifacts a cache holds, so a cache
+  # would be a way for bytes nobody reviewed to reach a signed tarball. Cargo downloads each crate and checks it
+  # against the checksum in Cargo.lock.
+  build:
+    name: build (${{ matrix.target }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: ${{ matrix.target }}
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # build.rs counts the commits, and a shallow clone is build 0
+      - name: Install the pinned toolchain and the target
+        run: |
+          rustup toolchain install # no args: installs what rust-toolchain.toml pins
+          rustup target add "$TARGET"
+      - run: make rust-build RUST_TARGET="$TARGET"
+      - name: Package
+        run: |
+          bin="target/$TARGET/release/lookingglass"
+          case $TARGET in
+            *-musl) file "$bin" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' ;;
+          esac
+          # Refuses a binary that does not report exactly this build number, from unmodified sources.
+          tarball=$(scripts/release-package.sh "$TARGET" "$bin" dist "$BUILD")
+          tar -tvzf "$tarball"
+          "$bin" version
+          size=$(wc -c <"$tarball" | tr -d ' ')
+          echo "$(basename "$tarball"): $size bytes; the binary is $(wc -c <"$bin" | tr -d ' ') bytes" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that sees the signing key. It runs no cargo build and no action from outside GitHub's own
+  # `actions` organisation, it never unpacks or runs what it signs, and its token can only read the repository.
+  # The key and its passphrase are secrets of the `release` environment, which only main may use.
+  sign:
+    name: sign
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    env:
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - name: Refuse a second attempt
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::a release run is never run again: 'gh workflow run release.yml --ref main' builds main anew"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Before anything else is fetched, so that a missing key is the one line the run reports. design/release.md
+      # has Eddie's steps.
+      - name: Check that there is a key to sign with
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: scripts/release-sign.sh --check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      # Downloads the pinned minisign and checks it, writes SHA256SUMS, signs it, and verifies the signature
+      # against src/release-keys.pub.
+      - name: Write and sign SHA256SUMS
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of words
+          scripts/release-sign.sh dist "$BUILD" "$GITHUB_SHA" $TARGETS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: |
+            dist/SHA256SUMS
+            dist/SHA256SUMS.minisig
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs only when every target built and the signing job succeeded. It trusts neither: the signature, for this
+  # build and this commit, and every tarball are checked again here against the committed public key. The
+  # tarballs are not run. This job can ask for an OIDC token and store an attestation, and cannot write to the
+  # repository's contents.
+  attest:
+    name: attest
+    needs: [plan, build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # sign the build provenance attestation
+      attestations: write # store it
+    env:
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - name: Refuse a second attempt
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::a release run is never run again: 'gh workflow run release.yml --ref main' builds main anew"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - name: Verify the signature and every tarball
+        run: |
+          ls -l dist
+          for target in $TARGETS; do
+            scripts/release-verify.sh --no-run --commit "$GITHUB_SHA" "$BUILD" "$target" dist
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+
+  # The only job that creates the release and its tag, and all its token can do is write contents. It checks the
+  # files once more, since it shares no disk with the job before, and does not run them.
+  publish:
+    name: publish
+    needs: [plan, build, sign, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and its tag
+    env:
+      BUILD: ${{ needs.plan.outputs.build }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Refuse a second attempt
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::a release run is never run again: 'gh workflow run release.yml --ref main' builds main anew"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - name: Verify the signature and every tarball
+        run: |
+          ls -l dist
+          for target in $TARGETS; do
+            scripts/release-verify.sh --no-run --commit "$GITHUB_SHA" "$BUILD" "$target" dist
+          done
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # plan saw no such tag, but that was before the builds. `gh release create` uses a tag that exists,
+          # wherever it points, and then ignores --target.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha >"$RUNNER_TEMP/tag" 2>/dev/null; then
+            echo "::error::tag $TAG appeared during this run, at $(cat "$RUNNER_TEMP/tag"): nothing is published"
+            exit 1
+          fi
+          {
+            echo "lookingglass build $BUILD, from commit $GITHUB_SHA."
+            echo
+            echo "\`SHA256SUMS\` lists the tarballs, and \`SHA256SUMS.minisig\` is its minisign signature by a key in"
+            echo "\`src/release-keys.pub\` at that commit. \`scripts/release-verify.sh --fetch $BUILD <target> <dir>\`"
+            echo "downloads and checks one."
+          } >"$RUNNER_TEMP/notes"
+          # Not the latest yet: the `latest` job decides that, once the tag has been checked.
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.minisig \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "build $BUILD" \
+            --notes-file "$RUNNER_TEMP/notes" \
+            --latest=false
+      # The tag is the public link from a build number to a commit, so it must be at the commit that was built.
+      - name: Check where the tag points
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "$at" != "commit $GITHUB_SHA" ]; then
+            echo "::error::tag $TAG is at '$at', not commit $GITHUB_SHA: delete the release and the tag"
+            exit 1
+          fi
+
+  # Runs for different merges may publish out of order, and at the same moment. Each one, after its own release
+  # exists, marks the greatest build number there is as the latest, so the last to get here is right whatever the
+  # order. Nothing in lookingglass reads "latest": the updater compares build numbers. This job checks nothing
+  # out and runs nothing from the repository.
+  latest:
+    name: latest
+    needs: [plan, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # edit a release
+    steps:
+      - name: Mark the newest release as the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft or .prerelease | not) | .tag_name' >"$RUNNER_TEMP/tags"
+          newest=$(sed -n 's/^build-\([1-9][0-9]*\)$/\1/p' "$RUNNER_TEMP/tags" | sort -n | tail -n 1)
+          if [ -z "$newest" ]; then
+            echo "::error::no build-<N> release is listed, straight after one was published"
+            exit 1
+          fi
+          gh release edit "build-$newest" --repo "$GITHUB_REPOSITORY" --latest
+          echo "build-$newest is the latest release" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # What the box will do, on both platforms: fetch the published files with curl and no token, check the signature
+  # and the checksum, unpack, run `version` and compare the build number. The signature must name this commit.
+  verify:
+    name: verify (${{ matrix.target }})
+    needs: [plan, publish]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILD: ${{ needs.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download, verify, unpack and run the published release
+        run: scripts/release-verify.sh --fetch --commit "$GITHUB_SHA" "$BUILD" "$TARGET" "$RUNNER_TEMP/release"
