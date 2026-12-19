@@ -41,9 +41,9 @@ env:
 #                      and nothing more, so rustdoc reuses exactly what clippy built.
 #   test-<target>      rust-test, one per release target. Tests need the dependencies compiled, which `check` does
 #                      not hold; it shares the dev profile with clippy and rustdoc, not their artifacts.
-#   release-<target>   rust-build: the release profile, which only main builds.
 #
-# rust-fmt and rust-deny compile nothing and have no cache.
+# rust-fmt and rust-deny compile nothing and have no cache. No job here builds the release profile: release.yml's
+# `build` job is the only one that does, on main, and it uses no cache at all (the reason is beside that job).
 jobs:
   changes:
     name: changes
@@ -207,8 +207,8 @@ jobs:
   # toolchain for musl: a dependency that needs one fails the Linux build, which is the point.
   #
   # The whole history is fetched, so the build number is counted here, on the pull request, and not first by
-  # rust-build on main. `make rust-stamp` then builds throwaway checkouts for the host and checks what build.rs
-  # makes of each: packed refs, modified sources, a shallow clone, no git, and the LG_BUILD_* variables.
+  # the release workflow on main. `make rust-stamp` then builds throwaway checkouts for the host and checks what
+  # build.rs makes of each: packed refs, modified sources, a shallow clone, no git, and the LG_BUILD_* variables.
   rust-test:
     name: test (${{ matrix.target }})
     needs: changes
@@ -274,64 +274,14 @@ jobs:
       # downloads the pinned cargo-deny and checks its SHA-256 before running it.
       - run: make rust-deny
 
-  # The release profile, for both release targets, on main only: a pull request proves the targets build in
-  # rust-test and leaves the slow profile alone. The whole history is fetched so the build number is the real one.
-  rust-build:
-    name: release build (${{ matrix.target }})
-    needs: changes
-    if: ${{ needs.changes.outputs.rust == 'true' && github.event_name == 'push' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-    env:
-      TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Install the pinned toolchain and the target
-        run: |
-          rustup toolchain install
-          rustup target add "$TARGET"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release-${{ matrix.target }}
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: make rust-build RUST_TARGET="$TARGET"
-      - name: Run the release binary and record its size
-        run: |
-          bin="target/$TARGET/release/lookingglass"
-          "$bin" version
-          build=$("$bin" version --json | jq -r .build)
-          commits=$(git rev-list --count HEAD)
-          if [ "$build" != "$commits" ]; then
-            echo "::error::the binary says build $build, and HEAD is commit $commits"
-            exit 1
-          fi
-          case $TARGET in
-            *-musl) file "$bin" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' ;;
-          esac
-          size=$(wc -c <"$bin" | tr -d ' ')
-          echo "$TARGET release binary: $size bytes, build $build" | tee -a "$GITHUB_STEP_SUMMARY"
-
   # The rulesets require only this check. Add each new job to `needs`, and to `$may_skip` if it has an `if:`.
   #
-  # Every job must succeed. One exception, by name: a job whose family `changes` turned off, or rust-build on a pull
-  # request, may be skipped. A job skipped for any other reason (a failed `changes`, say), a failed job and a
-  # cancelled job all fail this check.
+  # Every job must succeed. One exception, by name: a job whose family `changes` turned off may be skipped. A job
+  # skipped for any other reason (a failed `changes`, say), a failed job and a cancelled job all fail this check.
   ci-passed:
     name: ci-passed
     if: ${{ always() }}
-    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny, rust-build]
+    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -341,10 +291,9 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RUST: ${{ needs.changes.outputs.rust }}
           SHELL_SIDE: ${{ needs.changes.outputs.shell }}
-          ON_MAIN: ${{ github.event_name == 'push' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --arg rust "$RUST" --arg shell "$SHELL_SIDE" --arg on_main "$ON_MAIN" '
+          jq -e --arg rust "$RUST" --arg shell "$SHELL_SIDE" '
             ($rust == "false") as $no_rust
             | {
                 "test": ($shell == "false"),
@@ -352,8 +301,7 @@ jobs:
                 "rust-clippy": $no_rust,
                 "rust-doc": $no_rust,
                 "rust-test": $no_rust,
-                "rust-deny": $no_rust,
-                "rust-build": ($no_rust or $on_main == "false")
+                "rust-deny": $no_rust
               } as $may_skip
             | .changes.result == "success"
               and all(
