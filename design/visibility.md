@@ -289,8 +289,12 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
 - **The run page is `/tofu/run?root=<root>&id=<id>`.** Without `root` it looks the id up in `/tofu.json`. Both
   values are checked against the schema's patterns in the browser before they are used in a path, and a bad or
   unknown one reads "This run is not listed" without being echoed. What is destroyed or replaced comes first. A run
-  of more than 50 resources opens as an index: one line a resource, under a heading for what happens to it, each
-  the link to that resource's own page (`&r=<n>`). Nothing is hidden.
+  of more than 50 resources opens as an index: a list of what happens with counts, linking down to a group for
+  each; in a group, one panel for each block of configuration (the address without its keys, such as
+  `github_repository.this`), and in it the resources by what they change. When they all change the same few
+  attributes to the same short values, the panel says so once ("All 120 change: `x` 1 → 2"); else it names the
+  attributes. Each resource is a link, its key as the text, to its own page (`&r=<n>`), which has "Previous" and
+  "Next" in the index's order and goes back to the same place in the index. Nothing is hidden.
 - **`run_url` is never served,** not even in the JSON: only the workflow run's number, as text. Nothing the portal
   serves names another host.
 - **The collector removes sensitive values again.** A path that contains one of the schema's denied names (any
