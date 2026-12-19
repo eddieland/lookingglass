@@ -138,9 +138,10 @@ make check   # the lint, then tests/smoke.sh: needs make, uv, and the network on
 
 ## Develop the Rust binary
 
-The CLI and the service are moving to one Rust binary, a step at a time ([design/rust.md](design/rust.md)). So far it
-has one command, `version`, and nothing in the portal uses it: `install.sh`, `./lookingglass` and `make check` are
-still the shell code.
+The CLI and the service are moving to one Rust binary, a step at a time ([design/rust.md](design/rust.md)).
+`./lookingglass status`, `logs` and `doctor` run the pinned release of it; every other command, `install.sh`, the
+service and `make check` are still the shell code. `LG_IMPL=sh ./lookingglass doctor` runs the shell's version of a
+ported command, and `LG_IMPL=rust` any command through the binary (`config check` exists only there).
 
 It needs [rustup](https://rustup.rs) and nothing else. `rust-toolchain.toml` pins the toolchain, and rustup installs
 it the first time `cargo` runs here.
@@ -150,6 +151,7 @@ make rust-check    # fmt, clippy, doc, test and stamp, every warning an error: w
 make rust-stamp    # only the last: builds throwaway checkouts and checks the version line each reports
 make rust-format   # reformat in place
 make rust-deny     # advisories, licenses and crate sources, with a pinned cargo-deny it downloads into .bin/
+make rust-ops      # tests/ops.sh with the binary's doctor, each run compared whole with the shell's
 make rust-build    # the release binary: target/release/lookingglass
 make test-release  # the release scripts: package, sign and verify, with throwaway keys
 cargo run -- version --json
