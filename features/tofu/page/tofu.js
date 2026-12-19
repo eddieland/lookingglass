@@ -707,36 +707,294 @@
     return art;
   }
 
-  // A large run as an index: one line a resource, each the link to that resource's own page, under a heading
-  // for what happens to it. What is destroyed or replaced comes first.
-  function indexList(r, order) {
-    var frag = document.createDocumentFragment();
-    var open = null;
-    var ul = null;
-    var close = function () {
-      if (!ul) return;
-      var n = ul.children.length;
-      frag.append(section(ACTION[open] + " · " + n + plural(n, " resource", " resources"), ul));
+  // An address without its instance keys, and the keys: `module.repo["a"].github_branch.x[0]` is
+  // `module.repo.github_branch.x` and `["a"][0]`. Resources with the same first part come from one block of the
+  // configuration, and a large run is mostly many of those. A key is read with its quotes, so a "]" or a "." in
+  // one does not end it; an address cut at the exporter's limit keeps what it has.
+  function splitAddress(a) {
+    var base = "";
+    var keys = "";
+    var i = 0;
+    while (i < a.length) {
+      if (a.charAt(i) !== "[") {
+        base += a.charAt(i);
+        i += 1;
+        continue;
+      }
+      var j = i + 1;
+      var quoted = false;
+      while (j < a.length) {
+        var c = a.charAt(j);
+        if (quoted) {
+          if (c === "\\") j += 1;
+          else if (c === '"') quoted = false;
+        } else if (c === '"') quoted = true;
+        else if (c === "]") break;
+        j += 1;
+      }
+      keys += a.slice(i, j + 1);
+      i = j + 1;
+    }
+    return { base: base, keys: keys };
+  }
+  // The text of a resource's link in a block: its key without the brackets when it has one ("repo-a", 0), all
+  // of its keys when it has several, its whole address when it has none.
+  function keyLabel(x) {
+    var k = splitAddress(x.address).keys;
+    if (!k) return x.address;
+    var one = /^\[([^\]]*)\]$/.exec(k);
+    return one && (one[1].charAt(0) !== '"' || /^"([^"\\]|\\.)*"$/.test(one[1])) ? one[1] : k;
+  }
+
+  // What a resource changes, as one string: resources with the same one change the same attributes in the same
+  // way, and are listed together under one description of it.
+  function changeKey(x) {
+    return [actionWords(x), x.attrs_total, x.attrs_truncated]
+      .concat(
+        x.attrs.map(function (a) {
+          return a.path;
+        }),
+      )
+      .join("\n");
+  }
+  // One attribute's change, as text that is the same when the change is.
+  function sameKey(a) {
+    return JSON.stringify([a.before, a.after, a.before_as, a.after_as, a.sensitive, a.unknown, a.cut]);
+  }
+  // Values are written into a block's description only when they are short: anything longer is on the
+  // resource's own page.
+  var SAME_SHORT = 60;
+  var SAME_MOST = 4;
+  var NAMES_MOST = 6;
+  function shortValue(a, which) {
+    if (a.sensitive) return el("span", "tf-word", "sensitive");
+    if (which === "after" && a.unknown) return el("span", "tf-word", "known after apply");
+    var cut = a.cut.indexOf(which) >= 0;
+    var sh = shape(which === "after" ? a.after : a.before, which === "after" ? a.after_as : a.before_as, cut);
+    if (!sh) return el("span", "tf-word", "not set");
+    var t = sh.open + sh.text + sh.close;
+    if (sh.json || sh.cut || t.length > SAME_SHORT || t.indexOf("\n") >= 0) return null;
+    return el("code", "tf-v", t);
+  }
+  // The attributes every resource of a set changes in the same way, path and values, when they are few and
+  // short; else null.
+  function sameChange(xs) {
+    var first = xs[0];
+    if (!first.attrs.length || first.attrs.length > SAME_MOST || first.attrs_truncated) return null;
+    var shows = sides(first);
+    var ul = el("ul", "tf-same");
+    for (var k = 0; k < first.attrs.length; k += 1) {
+      var a = first.attrs[k];
+      var key = sameKey(a);
+      for (var m = 1; m < xs.length; m += 1) if (sameKey(xs[m].attrs[k]) !== key) return null;
+      var li = el("li");
+      li.append(el("code", "tf-path", a.path));
+      var line = el("span", "tf-change");
+      if (a.sensitive) line.append(shortValue(a, "before"));
+      else {
+        var before = shows.before ? shortValue(a, "before") : null;
+        var after = shows.after ? shortValue(a, "after") : null;
+        if ((shows.before && !before) || (shows.after && !after)) return null;
+        if (before) line.append(before);
+        if (before && after) line.append(el("span", "tf-to", " → "));
+        if (after) line.append(after);
+      }
+      li.append(line);
+      ul.append(li);
+    }
+    return ul;
+  }
+  // What one set of resources changes, in words: the attributes with their values when they are the same for
+  // all, else the names of the first few.
+  function changeWords(xs) {
+    var x = xs[0];
+    var box = el("div", "tf-sig");
+    var head = el("p", "tf-sighead");
+    var only = group(x);
+    // The action is said by the heading of the group, unless this resource also does something else.
+    if (x.actions.length !== 1 || x.actions[0] !== only) head.append(actionTag(x));
+    var same = sameChange(xs);
+    var n = xs.length;
+    // What the attributes are to the resource: set by a create, held by what is destroyed or forgotten,
+    // changed by the rest.
+    var verb = only === "create" ? ["set", "Sets"] : only === "delete" || only === "forget" ? ["had", "Had"] : null;
+    verb = verb || ["change", "Changes"];
+    var who = n === 1 ? verb[1] : (n === 2 ? "Both " : "All " + n + " ") + verb[0];
+    if (!x.attrs.length) {
+      head.append(el("span", null, x.attrs_total ? "Attributes cut" : "No attribute changes"));
+    } else if (same) {
+      head.append(el("span", null, who + ":"));
+    } else {
+      var names = x.attrs.slice(0, NAMES_MOST).map(function (a) {
+        return a.path;
+      });
+      var more = x.attrs_total - names.length;
+      var span = el("span", null, who + " " + names.join(", "));
+      if (more > 0) span.append(" and " + more + " more");
+      head.append(span);
+    }
+    box.append(head);
+    if (same) box.append(same);
+    return box;
+  }
+  // A resource's link in a block. Its id is where the resource's own page sends "back" to.
+  function keyLink(r, i) {
+    var a = el("a", "tf-key");
+    a.id = "tf-r" + i;
+    a.href = runHref(r.root, r.id, i);
+    a.append(el("code", null, keyLabel(r.resources[i])));
+    return a;
+  }
+  // More kinds of change than this in one block, and the rest are listed together as "other changes".
+  var KINDS_MOST = 6;
+  // How a large run is laid out: groups by what happens (what goes away first), in each the blocks of
+  // configuration in the order of their first resource, in each the kinds of change, the largest first ("All
+  // 133 change vulnerability_alerts" before the 7 that also change their description). A kind is a list of
+  // positions in r.resources; `other` marks the one that holds the rest when a block has too many kinds.
+  function layout(r, order) {
+    var groups = [];
+    var at = {};
+    var into = function (list, map, key, make) {
+      if (!has(map, key)) {
+        map[key] = make();
+        list.push(map[key]);
+      }
+      return map[key];
     };
     order.forEach(function (i) {
       var x = r.resources[i];
-      var g = group(x);
-      if (g !== open) {
-        close();
-        open = g;
-        ul = el("ul", "lg-list");
-      }
-      var li = el("li", "tf-row");
-      var a = el("a", "tf-line");
-      a.href = runHref(r.root, r.id, i);
-      a.append(actionTag(x), el("code", "tf-addr", x.address));
-      var n = x.attrs_total;
-      a.append(el("span", "tf-n", n ? n + plural(n, " attribute", " attributes") : "no attributes"));
-      li.append(a);
-      ul.append(li);
+      var g = into(groups, at, "g=" + group(x), function () {
+        return { name: group(x), ids: [], blocks: [], at: {} };
+      });
+      g.ids.push(i);
+      var base = splitAddress(x.address).base;
+      var b = into(g.blocks, g.at, "=" + base, function () {
+        return { base: base, ids: [], kinds: [], at: {} };
+      });
+      b.ids.push(i);
+      into(b.kinds, b.at, "=" + changeKey(x), function () {
+        return [];
+      }).push(i);
     });
-    close();
+    groups.forEach(function (g) {
+      g.blocks.forEach(function (b) {
+        b.kinds.sort(function (p, q) {
+          return q.length - p.length || p[0] - q[0];
+        });
+        if (b.kinds.length > KINDS_MOST) {
+          var rest = [].concat.apply([], b.kinds.splice(KINDS_MOST - 1)).sort(function (p, q) {
+            return p - q;
+          });
+          rest.other = true;
+          b.kinds.push(rest);
+        }
+      });
+    });
+    return groups;
+  }
+  // The positions of a large run's resources in the order its index lists them.
+  function laidOut(groups) {
+    var out = [];
+    groups.forEach(function (g) {
+      g.blocks.forEach(function (b) {
+        b.kinds.forEach(function (k) {
+          out.push.apply(out, k);
+        });
+      });
+    });
+    return out;
+  }
+  // One block of configuration in a group: its address without keys, how many of its resources the run changes,
+  // and those resources by what they change, each a link to its own page.
+  function block(r, b) {
+    var art = el("article", "tf-res tf-block");
+    var head = el("header", "tf-head");
+    var n = b.ids.length;
+    if (n === 1) {
+      var only = el("a", "tf-addr", r.resources[b.ids[0]].address);
+      only.id = "tf-r" + b.ids[0];
+      only.href = runHref(r.root, r.id, b.ids[0]);
+      head.append(only);
+    } else {
+      head.append(el("code", "tf-addr", b.base), el("span", "tf-n", n + " resources"));
+    }
+    art.append(head);
+    b.kinds.forEach(function (ids) {
+      var part = el("div", "tf-kind");
+      if (ids.other) {
+        var other = el("div", "tf-sig");
+        other.append(el("p", "tf-sighead", ids.length + " with other changes, on each one's page"));
+        part.append(other);
+      } else {
+        part.append(
+          changeWords(
+            ids.map(function (i) {
+              return r.resources[i];
+            }),
+          ),
+        );
+      }
+      if (n > 1) {
+        var ul = el("ul", "tf-keys");
+        ids.forEach(function (i) {
+          var li = el("li");
+          li.append(keyLink(r, i));
+          ul.append(li);
+        });
+        part.append(ul);
+      }
+      art.append(part);
+    });
+    return art;
+  }
+
+  // A large run as an index: what happens, with counts, as links down to a group for each; in each group the
+  // resources by the block of configuration they come from and by what they change. Every resource is a link to
+  // its own page. What is destroyed or replaced comes first.
+  function indexList(r, groups) {
+    var frag = document.createDocumentFragment();
+    var jump = el("ul", "lg-list tf-jump");
+    groups.forEach(function (g) {
+      var li = el("li");
+      var a = el("a", "tf-line");
+      a.href = "#tf-g-" + g.name;
+      var tag = el("span", "tf-act", ACTION[g.name]);
+      if (g.name === "delete" || g.name === "replace") tag.dataset.weight = "strong";
+      var n = g.ids.length;
+      a.append(tag, el("span", "tf-jn", n + plural(n, " resource", " resources")));
+      li.append(a);
+      jump.append(li);
+    });
+    frag.append(section("What happens", jump));
+    groups.forEach(function (g) {
+      var box = el("div", "tf-list");
+      g.blocks.forEach(function (b) {
+        box.append(block(r, b));
+      });
+      var n = g.ids.length;
+      var sec = section(ACTION[g.name] + " · " + n + plural(n, " resource", " resources"), box);
+      sec.id = "tf-g-" + g.name;
+      frag.append(sec);
+    });
     return frag;
+  }
+
+  // The links of one resource's page: the one before and the one after in the order the run shows them, and
+  // back to where it is in the index.
+  function resourceNav(r, order, index) {
+    var at = order.indexOf(index);
+    var nav = el("nav", "tf-nav");
+    nav.setAttribute("aria-label", "Resources of this run");
+    var link = function (cls, words, i, hash) {
+      var a = el("a", cls, words);
+      a.href = runHref(r.root, r.id, i) + (hash || "");
+      return a;
+    };
+    var prev = at > 0 ? link("tf-prev", "Previous", order[at - 1]) : el("span", "tf-prev");
+    var next = at < order.length - 1 ? link("tf-next", "Next", order[at + 1]) : el("span", "tf-next");
+    var all = link("tf-all", "All " + order.length, null, "#tf-r" + index);
+    nav.append(prev, all, next);
+    return { nav: nav, at: at };
   }
 
   function facts(r) {
@@ -801,27 +1059,37 @@
     } else if (r.truncated) {
       note.push("Some values or attribute lists in this run were cut at the exporter's limits. Each one says so.");
     }
-    var order = ordered(r.resources);
+    // A large run is laid out as an index, and a resource's page follows the index's order for "Previous" and
+    // "Next"; a smaller one is shown whole, in the order of `ordered`.
+    var groups = r.resources.length > INDEX_OVER ? layout(r, ordered(r.resources)) : null;
+    var order = groups ? laidOut(groups) : ordered(r.resources);
     var asIndex = index == null && r.resources.length > INDEX_OVER;
-    if (asIndex) note.push("A large run: each line below opens one resource, with every attribute it changes.");
+    if (asIndex) {
+      note.push(
+        "A large run, so its resources are grouped: by what happens to them, then by the block of configuration " +
+          "they come from. Each name opens that resource with every attribute it changes.",
+      );
+    }
     notices(note);
 
     var frag = document.createDocumentFragment();
     var panel = el("div", "tf-panel");
     panel.append(facts(r));
-    frag.append(section("Run", panel));
+    var facts1 = section("Run", panel);
 
     if (index != null) {
-      var back = el("a", null, "All " + r.resources.length + " resources of this run");
-      back.href = runHref(r.root, r.id);
-      var p = el("p", "tf-back");
-      p.append(back);
+      // One resource: it comes first, under the way to the one before and after it, which stays in one place
+      // from one resource to the next. The run's facts are below.
+      var nav = resourceNav(r, order, index);
       var wrap = el("div", "tf-list");
       wrap.append(resource(r.resources[index], index, true));
-      frag.append(p, section("Resource " + (index + 1) + " of " + r.resources.length, wrap));
+      frag.append(nav.nav, section("Resource " + (nav.at + 1) + " of " + order.length, wrap), facts1);
     } else if (asIndex) {
-      frag.append(indexList(r, order));
-    } else if (r.resources.length) {
+      frag.append(facts1, indexList(r, groups));
+    } else {
+      frag.append(facts1);
+    }
+    if (index == null && !asIndex && r.resources.length) {
       var all = el("div", "tf-list");
       var left = ATTR_BUDGET;
       order.forEach(function (i) {
@@ -834,6 +1102,18 @@
       frag.append(section(n + plural(n, " resource", " resources"), all));
     }
     body.replaceChildren(frag);
+    goToMark();
+  }
+
+  // After "All" on a resource's page, the index opens where that resource is, with its link in focus. The page
+  // is drawn after it loads, so the browser's own jump to the address's #part has found nothing to go to.
+  function goToMark() {
+    var id = location.hash.slice(1);
+    if (!/^tf-(r[0-9]{1,4}|g-[a-z]{1,8})$/.test(id)) return;
+    var to = document.getElementById(id);
+    if (!to) return;
+    to.scrollIntoView({ block: "center" });
+    if (to.tagName === "A") to.focus({ preventScroll: true });
   }
 
   // The run's document as the page uses it, or null when it is not one.

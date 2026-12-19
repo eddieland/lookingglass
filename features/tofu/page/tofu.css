@@ -117,6 +117,124 @@
   white-space: nowrap;
 }
 
+/* a large run's index: what happens, as links down to each group */
+.tf-jump .tf-line {
+  flex-wrap: nowrap;
+}
+.tf-jump li + li {
+  border-top: 1px solid var(--lg-rule);
+}
+.tf-jn {
+  font-size: 0.9375rem;
+  color: var(--lg-accent);
+}
+.tf-line:hover .tf-jn {
+  text-decoration: underline;
+}
+/* A block: one part of the configuration, its resources by what they change, each a link to its own page. */
+.tf-block .tf-head {
+  justify-content: space-between;
+}
+.tf-block .tf-n {
+  margin-left: 0;
+}
+a.tf-addr {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -10px 0;
+  color: var(--lg-accent);
+  overflow-wrap: anywhere;
+}
+.tf-kind {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lg-rule);
+}
+.tf-sighead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--lg-ink-2);
+  overflow-wrap: anywhere;
+}
+.tf-same {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 0.875rem;
+}
+.tf-same li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  padding: 2px 0;
+  min-width: 0;
+}
+.tf-change {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tf-to {
+  color: var(--lg-ink-2);
+}
+/* The resources' keys flow as a row of links, each at least 44px tall to touch. */
+.tf-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2px;
+  list-style: none;
+  margin: 2px -8px 0;
+  padding: 0;
+}
+.tf-key {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 8px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.tf-key code {
+  min-width: 0;
+}
+.tf-key:not(:hover) {
+  text-decoration: none;
+}
+/* one resource's page: the one before, back to the index, the one after */
+.tf-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9375rem;
+}
+.tf-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.tf-prev::before {
+  content: "←";
+  margin-right: 0.4em;
+}
+.tf-next {
+  justify-self: end;
+}
+.tf-next::after {
+  content: "→";
+  margin-left: 0.4em;
+}
+.tf-nav span::before,
+.tf-nav span::after {
+  content: none;
+}
+
 /* resources by type, and the "and n more" line that ends a list */
 .tf-type {
   display: flex;
