@@ -293,6 +293,17 @@ is "$(
   lg_load_config 2>&1
   printf '%s' "$SITE_TITLE"
 )" 'Eddie'\''s "box" <1>' "SITE_TITLE may be any text"
+# The features read their keys from the environment the core leaves, so the file must decide them: a value the
+# caller's environment already had never stands in for one the file leaves out.
+is "$(
+  t_conf TOFU_INTERVAL=30 'SESSIONS_USERS=a b' >/dev/null
+  TOFU_DROP_DIR=/stray SESSIONS_NAMES=on SESSIONS_INTERVAL=5 TOFU_INTERVAL=5
+  export TOFU_DROP_DIR SESSIONS_NAMES SESSIONS_INTERVAL TOFU_INTERVAL
+  lg_load_config
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  sh -c 'printf "%s|%s|%s|%s|%s" "$TOFU_DROP_DIR" "$TOFU_INTERVAL" "$SESSIONS_USERS" "$SESSIONS_NAMES" \
+    "$SESSIONS_INTERVAL"'
+)" '|30|a b|off|15' "the feature keys are exported as the file sets them, with defaults, whatever the environment had"
 
 t_conf LISTEN=auto
 lg_load_config
@@ -382,6 +393,61 @@ fi
 check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
 check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
 check_fails "no command is ported yet: version is not a shell command" "$LG" version
+
+# ---- feature.toml beside each manifest -------------------------------------------------------------------------
+
+# manifest_view MANIFEST VAR=VALUE…: the manifest's keys as the core reads them, with only those variables set.
+manifest_view() {
+  _mv=$1
+  shift
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  env -i PATH="$PATH" "$@" sh -c '
+    NAME="" ROUTE="" BUILD="" INTERVAL="" TITLE="" SUMMARY="" CSP="" SLASH=redirect ROOT_FILES="" FINGERPRINT=""
+    TIMEOUT=900 ENABLED=""
+    . "$1" >/dev/null 2>&1
+    ENABLED=${ENABLED:-yes}
+    for k in NAME ROUTE BUILD INTERVAL TITLE SUMMARY CSP SLASH ROOT_FILES FINGERPRINT TIMEOUT ENABLED; do
+      eval "printf \"%s=%s\n\" \"\$k\" \"\$$k\""
+    done' sh "$_mv"
+}
+toml_view() {
+  _tv=$1
+  shift
+  env -i PATH="$PATH" "$@" "$LG_NODE" "$T_ROOT/tests/manifest-parity.mjs" "$_tv"
+}
+# The values lg_load_config exports, then the edges of each interval rule: empty, not a number, a leading zero,
+# under the minimum, and a key that turns a feature on.
+for scene in \
+  "NOTES_INTERVAL=900 STATUS_INTERVAL=60 SESSIONS_INTERVAL=15 TOFU_INTERVAL=60 TOFU_DROP_DIR=" \
+  "NOTES_INTERVAL=1200 STATUS_INTERVAL=30 SESSIONS_INTERVAL=5 TOFU_INTERVAL=abc TOFU_DROP_DIR=/x" \
+  "NOTES_INTERVAL=7 STATUS_INTERVAL=9 SESSIONS_INTERVAL= TOFU_INTERVAL=05 TOFU_DROP_DIR=/x" \
+  "NOTES_INTERVAL=900 STATUS_INTERVAL=60 SESSIONS_INTERVAL=40 TOFU_INTERVAL=300 TOFU_DROP_DIR=/drop"; do
+  for dir in "$T_ROOT"/features/*/; do
+    dir=${dir%/}
+    [ -f "$dir/manifest" ] || continue
+    if [ ! -f "$dir/feature.toml" ]; then
+      fail "${dir##*/}: a feature.toml beside the manifest"
+      continue
+    fi
+    # shellcheck disable=SC2086  # scene is a list of words
+    want=$(manifest_view "$dir/manifest" $scene)
+    # shellcheck disable=SC2086
+    got=$(toml_view "$dir/feature.toml" $scene 2>&1)
+    if [ "$got" = "$want" ]; then
+      ok "${dir##*/}: feature.toml and the manifest agree ($scene)"
+    else
+      fail "${dir##*/}: feature.toml and the manifest agree ($scene)"
+      printf '%s\n' "$want" >"$T_TMP/parity.want"
+      printf '%s\n' "$got" | diff "$T_TMP/parity.want" - | sed 's/^/      /'
+    fi
+  done
+done
+printf 'name = "x"\nsurprise = "y"\n' >"$T_TMP/bad.toml"
+check_fails "the parity reader refuses a key it does not know" toml_view "$T_TMP/bad.toml"
+printf 'name = "x"\nname = "y"\n' >"$T_TMP/bad.toml"
+check_fails "the parity reader refuses a key set twice" toml_view "$T_TMP/bad.toml"
+printf "name = 'x'\n" >"$T_TMP/bad.toml"
+check_fails "the parity reader refuses what its subset does not hold" toml_view "$T_TMP/bad.toml"
 
 # ---- manifests -------------------------------------------------------------------------------------------------
 

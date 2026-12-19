@@ -23,22 +23,9 @@ export LG_ROOT LG_STATE
 # shellcheck source=lib/site.sh
 . "$LG_ROOT/lib/site.sh"
 
-# conf_get KEY: print KEY as lookingglass.conf sets it, or nothing. The core exports a fixed list of keys, and this
-# feature's two are not in it, so they are read from the file here. The file is sourced in a subshell: whatever
-# else it sets stays there.
-conf_get() {
-  [ -n "${LG_CONF:-}" ] && [ -f "$LG_CONF" ] || return 0
-  (
-    set +eu
-    unset "$1"
-    # shellcheck source=/dev/null
-    . "$LG_CONF" >/dev/null 2>&1
-    eval "printf '%s' \"\${$1:-}\""
-  )
-}
-
-drop=$(conf_get TOFU_DROP_DIR)
-interval=$(conf_get TOFU_INTERVAL)
+# The core exports both keys from lookingglass.conf.
+drop=${TOFU_DROP_DIR:-}
+interval=${TOFU_INTERVAL:-}
 # The manifest's rule, so that tofu.json and the scheduler agree.
 case ${interval:-60} in
   *[!0-9]* | 0*) interval=60 ;;
