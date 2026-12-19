@@ -183,8 +183,9 @@ words and timestamps.
 
 With `AUTO_UPDATE=apply` nobody types anything. Otherwise the manual path is a session as the portal account.
 
-**"As soon as it becomes available"** means within one poll of a published release: the release build (minutes,
-unmeasured) plus at most 5 minutes after Eddie approves the Tag run. It does not mean each merge; see decision 4.
+**"As soon as it becomes available"** means each merge: a merge to `main` that changes what the binary is built
+from publishes a release, and the box applies it within one poll (the release build, minutes and unmeasured, plus at
+most 5 minutes). See "Decided" for decision 4.
 
 **Not proven.** The prototype's handover had no observed failures on a scratch socket. It was not run under launchd
 or behind the real `tailscale serve`, and it leans on the tailscale proxy re-sending a GET when a pooled connection
@@ -198,12 +199,17 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   `deny.toml`'s targets cut to match. One tarball per target named with version and target, one `SHA256SUMS`, a
   build-provenance attestation. The release appears only when every target has built. Pull request CI builds both
   targets too, so a broken target is found before a tag.
-- **Cutting a release** stays Eddie's shared Tag workflow: run by hand, behind an environment with a reviewer. An
-  agent cannot cut a release.
+- **Cutting a release** is automatic: every push to `main` that touches `Cargo.toml`, `Cargo.lock`, `src/` or
+  `share/` builds, signs and publishes one. Nothing else can: the workflow runs only on `main`, and `main` only moves
+  by a pull request Eddie merges. The merge is the approval. An agent still cannot cut a release.
+- **Versions are build numbers.** The binary carries the package version and a build number, which is the count of
+  commits on `main` at the commit it was built from. The release is tagged with it, and "newer" means a greater
+  build number. No pull request bumps a version.
 - **Until the updater exists, a committed pin is the only way in.** `lib/versions.sh` gains the version and one
   SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.bin/` and checks it against the pin and against
   `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is followed by a
-  pin-bump pull request. The release workflow opens it; Eddie merges it. `doctor` fails if the binary is not the
+  pin-bump pull request. The release workflow opens it; Eddie merges it. It touches only `lib/versions.sh`, so its
+  own merge publishes nothing. `doctor` fails if the binary is not the
   pinned version. This lasts from PR 4 to PR 15.
 - **First install is always pinned.** `install.sh` fetches the committed version and checksum, never "latest".
 - **Unattended updates need a signature.** A checksum file from the same release proves the download is intact, not
@@ -221,7 +227,7 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 | Question        | Answer                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------- |
 | Made where      | By Eddie, on his own machine, with a passphrase                                                         |
-| Kept where      | A secret of the protected release environment, which needs a reviewer                                   |
+| Kept where      | A secret of a release environment that only runs for `main`. No reviewer: the merge was the review     |
 | Used where      | A separate signing job that runs no third-party action and no cargo build (build scripts run arbitrary code); every action pinned by commit |
 | Rotation        | The binary holds up to two public keys. A release signed by the old key adds the new one; the next drops the old |
 | Lost or leaked  | No automatic path. Eddie sets `AUTO_UPDATE=off`, and a pin-bump pull request plus `install.sh` reinstalls a build with a new key |
@@ -292,10 +298,21 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
   with its own state directory and socket, publishes it by hand on a second tailnet-only HTTPS port, and runs the
   hammer through the real proxy while reloading. He then removes the handler. Until it passes, the docs keep saying
   "expected, not proven".
-- **Order of `AUTO_UPDATE`:** `off` at PR 16; `notify` once a release has been applied by hand on the box; `apply`
-  after the trial and a few releases, by Eddie's edit to the config.
-- **CI budget:** 10 minutes of wall time for a pull request, jobs in parallel, the cargo cache keyed on `Cargo.lock`.
-  This is a target: nobody has measured the Rust jobs or the dual run.
+- **Order of `AUTO_UPDATE`:** `off` at PR 16; `apply` as soon as the supervised trial has passed and one release has
+  been applied by hand on the box, by Eddie's edit to the config. `notify` stays as a setting, not as a stage.
+- **CI budget:** 10 minutes of wall time for a pull request with a warm cache. This is a target: nobody has measured
+  the Rust jobs or the dual run, and PR 2 records the real figures here.
+- **Caching,** since Rust builds are slow and the runners start empty:
+  - One cargo cache per job and target (registry, git sources and `target/`), keyed on the toolchain and
+    `Cargo.lock`. Only runs on `main` save it; pull requests restore it, so they cannot poison it or evict it.
+  - Lint, test and doc share one debug profile, so clippy's work is reused by the tests. Only the release job
+    builds the release profile, and only on `main`.
+  - Rust jobs are skipped when a pull request touches nothing they build from (docs, pages, feature scripts), and
+    shell jobs likewise. `ci-passed` still needs every job, and counts a skipped one as passed by name.
+  - A new push to a pull request cancels the run before it.
+  - Few and plain dependencies are the cheapest cache: no TLS stack, no C libraries to compile, default features
+    off where they pull in more. A new crate's build cost is part of its stated reason.
+  - The release profile stays quick to build (no fat LTO) until binary size or speed is shown to matter.
 
 ### What was measured
 
@@ -387,7 +404,23 @@ Eddie answered three questions while this note was being written:
 - **How the binary reaches the box:** "CI-built, but the box can build if it needs for testing or whatever." So a
   release is the only thing the live service runs, and `cargo build` in a development checkout stays supported.
 
-Decisions 3 to 5 (self-update trusted by a signing key, release cadence, platforms) are still open.
+### Decided, 2026-12-18
+
+Eddie asked for the three open decisions to be resolved, and added: "It's a public repo so building often is free and
+probably fine. We need to use caching reasonably since Rust is so slow." Resolved as follows; where the text above
+disagreed, it has been changed.
+
+- **Decision 3, self-update:** yes, trusted by a signature against a key compiled into the binary. It ships `off` and
+  goes to `apply` after the supervised trial.
+- **Decision 4, cadence:** a release per merge, not per reviewed tag run. This reverses the recommendation above.
+  What it costs: the merge is the only human step before code runs unattended on the box, which is what a `git pull`
+  deployment already meant, and the signing key sits in an environment with no reviewer. The signature still
+  proves a download came from this repo's `main` and was not swapped afterwards.
+- **Decision 5, platforms:** the LaunchDaemon path only. The LaunchAgent and the systemd user unit are dropped when
+  the ops commands are ported; the Linux binary is still built and tested in CI.
+- **Caching:** the rules under "The migration" above.
+
+All five decisions are now made.
 
 ## Not in this round
 
