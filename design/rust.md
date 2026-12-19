@@ -294,7 +294,7 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | 5  | Shell only: the core exports every config key, features stop sourcing the config, `feature.toml` beside each manifest | Every existing check passes; both manifest forms resolve to the same values |
 | 6  | The config and manifest loaders; `config check`, `debug features`; `status` and `logs` with colour and `--json`, not yet routed | Loader tests (hostile lines, a login of `*`, the 103-byte socket limit); no ANSI under `--color never` |
 | 7  | `doctor`. Route `status`, `logs` and `doctor`, once Eddie has run `config check` on the live file | The 78 doctor checks under both implementations, unedited         |
-| 8  | `design/http.md` and the auth review. No code                                                 | Eddie's merge                                                         |
+| 8  | [`design/http.md`](http.md) and the auth review. No code                                                | Eddie's merge                                                         |
 | 9  | The Rust server behind `HTTP_BACKEND=caddy\|rust`, default `caddy`, started by the shell supervisor as its child in Caddy's place; `/api/v1` | Every route assertion against both backends on both transports, plus the new negative tests |
 | 10 | Flip the default to `rust`                                                                    | `doctor` on the box, run by Eddie                                     |
 | 11 | Remove Caddy, its generator and its pins                                                      | The suite on Rust alone                                               |
