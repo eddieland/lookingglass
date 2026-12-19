@@ -682,9 +682,9 @@ mkdir -p "$T_TMP/bin" "$T_TMP/$MARK-dir"
 FAKE_KIND=''
 if [ "$(uname -s)" != Darwin ] && cp /bin/sh "$T_TMP/bin/claude" 2>/dev/null &&
   "$T_TMP/bin/claude" -c : 2>/dev/null; then
-  FAKE_KIND=sh
+  FAKE_KIND="sh"
 elif cp "$LG_NODE" "$T_TMP/bin/claude" 2>/dev/null && "$T_TMP/bin/claude" -e 0 2>/dev/null; then
-  FAKE_KIND=node
+  FAKE_KIND="node"
 fi
 if [ -n "$FAKE_KIND" ]; then
   # Started by a subshell that exits at once, so the process has no ancestor but init: run from inside a real
