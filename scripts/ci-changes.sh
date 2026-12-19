@@ -29,9 +29,11 @@ while IFS= read -r path; do
     # Both: what the shell core and the Rust loaders each read (src/config.rs, src/feature.rs, tests/features.rs).
     # These arms must stay above the shell-only ones.
     lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
+    # tests/status.rs runs the shell CLI beside the binary and compares them, so the CLI and its core are both's.
+    lookingglass | lib/*) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
-    lookingglass | install.sh | .nvmrc) shell=true ;;
-    lib/* | features/* | service/* | site/* | auth/*) shell=true ;;
+    install.sh | .nvmrc) shell=true ;;
+    features/* | service/* | site/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
     README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;
     .github/dependabot.yml | .rumdl.toml | .editorconfig | .editorconfig-checker.json) ;;

@@ -61,6 +61,8 @@ pub struct Places {
     pub features: Option<PathBuf>,
     /// The current directory, which a relative `LG_CONF` is read against.
     pub cwd: Option<PathBuf>,
+    /// What the service commands read.
+    pub service: crate::service::ServiceEnv,
 }
 
 impl Places {
@@ -74,6 +76,7 @@ impl Places {
             state: var("LG_STATE"),
             features: var("LG_FEATURES_DIR"),
             cwd: std::env::current_dir().ok(),
+            service: crate::service::ServiceEnv::from_process(),
         }
     }
 
