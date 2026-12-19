@@ -344,9 +344,12 @@ else
   esac
 
   # A tarball that is not the pinned one is refused, even with a checksum file that agrees with it, and nothing
-  # of it is unpacked. Repacking the installed directory is enough to change the bytes.
-  mkdir -p "$T_TMP/rel-bad" "$T_TMP/rel-out"
-  COPYFILE_DISABLE=1 tar -czf "$T_TMP/rel-bad/$rel_name.tar.gz" -C "${LG_RELEASE_BIN%/*/*}" "$rel_name"
+  # of it is unpacked. The tampering is one added file: repacking the directory as it is can give the very bytes
+  # of the release (GNU tar keeps the mtimes, and gzip writes no time when it reads a pipe).
+  mkdir -p "$T_TMP/rel-bad" "$T_TMP/rel-out" "$T_TMP/rel-src"
+  cp -R "${LG_RELEASE_BIN%/*}" "$T_TMP/rel-src/$rel_name"
+  echo extra >"$T_TMP/rel-src/$rel_name/extra"
+  COPYFILE_DISABLE=1 tar -czf "$T_TMP/rel-bad/$rel_name.tar.gz" -C "$T_TMP/rel-src" "$rel_name"
   printf '%s  %s.tar.gz\n' "$(lg_sha256 "$T_TMP/rel-bad/$rel_name.tar.gz")" "$rel_name" >"$T_TMP/rel-bad/SHA256SUMS"
   check_fails "a tampered release tarball is refused, though SHA256SUMS agrees with it" \
     _lg_release_unpack "$T_TMP/rel-bad/$rel_name.tar.gz" "$T_TMP/rel-bad/SHA256SUMS" "$T_TMP/rel-out"
