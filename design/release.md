@@ -97,15 +97,10 @@ sed -n 2p ~/.minisign/lookingglass-release.pub   # the public key: 56 characters
 Keep the passphrase in your password manager and a copy of the `.key` file somewhere that is not this machine.
 Neither ever goes in the repository, a pull request, an issue or a chat with an agent.
 
-**2. Make the `release` environment, for `main` only, with no reviewer.** GitHub creates an environment the first
-time a workflow names one, with no rule at all, so this may be an update. Do it before step 3.
+**2. The `release` environment, for `main` only, with no reviewer,** is managed by the org's settings repo
+(github-config, `repos.yaml`: `environments: { release: { branches: ["main"] } }`), not by hand. Check it:
 
 ```sh
-gh api -X PUT repos/eddieland/lookingglass/environments/release --input - <<'JSON'
-{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
-JSON
-gh api -X POST repos/eddieland/lookingglass/environments/release/deployment-branch-policies \
-  -f name=main -f type=branch
 gh api repos/eddieland/lookingglass/environments/release/deployment-branch-policies \
   --jq '.branch_policies[] | "\(.type) \(.name)"'   # must print one line: branch main
 ```
@@ -120,23 +115,13 @@ gh secret set MINISIGN_PASSWORD --env release --repo eddieland/lookingglass   # 
 gh secret list --env release --repo eddieland/lookingglass
 ```
 
-**4. Protect the `build-*` tags.** The tag is the only public link from a build number to a commit, and the
-"Release tags" ruleset covers `v*` alone. This ruleset stops a tag being moved or deleted by anything but a
-repository admin, who must still be able to delete a bad release's tag. It does not restrict creation: the
-workflow's own token creates the tag.
+**4. Protect the `build-*` tags.** The tag is the public link from a build number to a commit, and the org's
+"Release tags" ruleset covers `v*` alone. The settings repo gives this repo a "Fixed tags" ruleset (`fixed_tags:
+["build-*"]`): anyone who can push may create such a tag, as the workflow's own token does, and only a repository
+admin may move or delete one, to take back a bad release. Check it:
 
 ```sh
-gh api -X POST repos/eddieland/lookingglass/rulesets --input - <<'JSON'
-{
-  "name": "Build tags",
-  "target": "tag",
-  "enforcement": "active",
-  "conditions": { "ref_name": { "include": ["refs/tags/build-*"], "exclude": [] } },
-  "rules": [{ "type": "update" }, { "type": "deletion" }],
-  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }]
-}
-JSON
-gh api repos/eddieland/lookingglass/rulesets --jq '.[] | "\(.name) \(.enforcement)"'   # lists: Build tags active
+gh api repos/eddieland/lookingglass/rulesets --jq '.[] | select(.name == "Fixed tags") | .enforcement'   # active
 ```
 
 **5. Commit the public key,** by a pull request. Its merge changes `src/`, so it makes the first release. Fetch
