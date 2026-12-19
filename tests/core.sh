@@ -389,10 +389,21 @@ else
     *) fail "LG_IMPL=rust runs the pinned binary" ;;
   esac
   check_fails "LG_IMPL=rust and a missing binary stop" env LG_IMPL=rust LG_CACHE="$T_TMP/nocache" "$LG" version
+
+  # A ported command runs the binary: only it refuses `logs --json` in these words, before reading any config.
+  "$LG" logs --json >"$T_TMP/ported.out" 2>&1
+  is "$?" 64 "a ported command (logs) runs the binary, which refuses --json as a usage error"
+  check "  in its own words" grep -q 'logs has no --json' "$T_TMP/ported.out"
+  env LG_IMPL=sh "$LG" logs --json >"$T_TMP/ported.out" 2>&1
+  check_fails "LG_IMPL=sh sends a ported command to the shell" grep -q 'logs has no --json' "$T_TMP/ported.out"
+  env LG_CACHE="$T_TMP/nocache" "$LG" logs --json >"$T_TMP/ported.out" 2>&1
+  check_fails "a ported command falls back to the shell when the binary is missing" \
+    grep -q 'logs has no --json' "$T_TMP/ported.out"
+  check "  and says so" grep -q "is not installed, so 'logs' runs as shell" "$T_TMP/ported.out"
 fi
 check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
 check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
-check_fails "no command is ported yet: version is not a shell command" "$LG" version
+check_fails "version is not ported: it is not a shell command" "$LG" version
 
 # ---- feature.toml beside each manifest -------------------------------------------------------------------------
 

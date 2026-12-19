@@ -100,15 +100,18 @@ esac
         fn run(&self, implementation: &str, kind: &str, args: &[&str]) -> Output {
             let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
             let mut command = if implementation == "sh" {
-                let mut c = Command::new(repo.join("lookingglass"));
-                c.env("LG_IMPL", "sh");
-                c
+                Command::new(repo.join("lookingglass"))
             } else {
                 Command::new(env!("CARGO_BIN_EXE_lookingglass"))
             };
+            // The environment is cleared first: LG_IMPL=sh, set after, is what keeps the shim from routing a
+            // ported command to the pinned binary, which would compare the binary with itself.
+            command.env_clear();
+            if implementation == "sh" {
+                command.env("LG_IMPL", "sh");
+            }
             command
                 .args(args)
-                .env_clear()
                 .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
                 .env("HOME", self.path("home"))
                 .env("LG_ROOT", repo)

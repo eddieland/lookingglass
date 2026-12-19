@@ -39,9 +39,10 @@ cmd=${1:-help}
 
 # The launch shim (design/rust.md): a ported command goes to the pinned Rust binary, everything else to the shell
 # below. LG_IMPL=sh sends every command to the shell and LG_IMPL=rust every command to the binary, which refuses
-# the ones it does not know; unset, LG_PORTED decides. No command is ported yet. Where the binary is missing, a
-# ported command falls back to the shell, while LG_IMPL=rust stops.
-LG_PORTED=''
+# the ones it does not know; unset, LG_PORTED decides. Where the binary is missing, a ported command falls back to
+# the shell, while LG_IMPL=rust stops. A command is ported once a release with it is pinned and the box's config has
+# passed `config check` (design/rust.md, "The migration"); LG_IMPL=sh is the way back.
+LG_PORTED='status logs doctor'
 case ${LG_IMPL:-} in
   '')
     case " $LG_PORTED " in
