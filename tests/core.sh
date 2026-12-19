@@ -96,6 +96,36 @@ SUMMARY="Never builds"
 EOF
   printf '#!/bin/sh\nexit 1\n' >"$1/gamma/build.sh"
   chmod +x "$1"/*/build.sh "$1/alpha/fp.sh"
+  # The same three for the Rust core, which serves them with HTTP_BACKEND=rust. Beta's timeout is the shell's
+  # switch, which only the builder reads.
+  cat >"$1/alpha/feature.toml" <<'EOF'
+name = "alpha"
+route = "/alpha"
+build = "./build.sh"
+interval = 2
+title = "Alpha"
+summary = "First stub"
+fingerprint = "./fp.sh token"
+EOF
+  cat >"$1/beta/feature.toml" <<'EOF'
+name = "beta"
+route = "/beta"
+build = "./build.sh"
+interval = 2
+title = "Beta"
+summary = "Second stub"
+slash = "both"
+root_files = ["beta.json"]
+csp = ["default-src 'self'", "img-src 'self' data:"]
+EOF
+  cat >"$1/gamma/feature.toml" <<'EOF'
+name = "gamma"
+route = "/gamma"
+build = "./build.sh"
+interval = 3600
+title = "Gamma"
+summary = "Never builds"
+EOF
   echo t1 >"$LG_T/alpha.token"
 }
 
@@ -132,7 +162,7 @@ header() {
 
 # want CADDY RUST: the answer this run must see, where design/http.md changes Caddy's on purpose.
 want() {
-  case ${HTTP_BACKEND:-caddy} in
+  case $T_HTTP_BACKEND in
     rust) printf '%s\n' "$2" ;;
     *) printf '%s\n' "$1" ;;
   esac
@@ -659,9 +689,14 @@ check_fails "lookingglass build of an unknown feature fails" "$LG" build nope
 # ---- Caddyfile and routes --------------------------------------------------------------------------------------
 
 make_site
+# start_caddy: the server under test, which with HTTP_BACKEND=rust is the binary's (it reads the config itself).
 start_caddy() {
-  XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
-    "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile >"$T_TMP/caddy.log" 2>&1 &
+  if [ "$T_HTTP_BACKEND" = rust ]; then
+    "$LG_HTTP_BIN" http >"$T_TMP/caddy.log" 2>&1 &
+  else
+    XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
+      "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile >"$T_TMP/caddy.log" 2>&1 &
+  fi
   caddy=$!
   t_kill_later "$caddy"
   wait_until 15 answers
@@ -861,10 +896,11 @@ if start_caddy; then
     "raw: a NUL in the login"
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: someone@example.com\351\r\n\r\n")" 403 \
     "raw: a byte outside ASCII in the login"
-  # Go drops the length and reads the chunks; the Rust server refuses the pair.
+  # Both drop the length and read the chunks, as RFC 9112 section 6.1 has it; hyper then closes the connection, so
+  # nothing can be smuggled in behind the request.
   both='Content-Length: 4\r\nTransfer-Encoding: chunked\r\n'
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n${ok_login}${both}\r\n0\r\n\r\n")" \
-    "$(want 200 400)" "raw: Content-Length with Transfer-Encoding"
+    200 "raw: Content-Length with Transfer-Encoding"
   is "$(raw "GET http://evil.example/ HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" "$(want 200 400)" \
     "raw: an absolute-form target"
   # Go's server answers OPTIONS * itself, before any handler: Caddy's auth never sees it. An empty 200 that serves
