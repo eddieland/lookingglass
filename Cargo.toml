@@ -122,10 +122,18 @@ verbose_file_reads = "warn"
 
 # Each dependency has its reason in the pull request that adds it (AGENTS.md).
 [dependencies]
+bytes = "1.12.2"
 clap = { version = "4.6.7", features = ["derive"] }
+flate2 = "1.1.11"
+http = "1.6.0"
+http-body-util = "0.1.5"
+httpdate = "1.0.4"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt", "net", "time", "macros", "signal", "sync", "fs", "io-util"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [profile.release]

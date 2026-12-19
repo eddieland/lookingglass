@@ -1,8 +1,8 @@
 //! lookingglass: a tailnet-only, read-only web front door for a small always-on box.
 //!
 //! This is the start of the Rust command line and service that `design/rust.md` plans. It has `version`, `config
-//! check` and the loaders for the config and the features; the portal itself is still the shell code beside this
-//! crate.
+//! check`, `status`, `logs`, `doctor`, the loaders for the config and the features, and the HTTP server
+//! (`web`) that replaces Caddy while `HTTP_BACKEND=rust`; the rest is still the shell code beside this crate.
 //!
 //! The library holds the logic and the binary in `main.rs` only gathers what the process was given (arguments,
 //! whether the streams are terminals, `NO_COLOR`), so tests call the library directly.
@@ -20,3 +20,4 @@ mod stamp;
 pub mod status;
 pub mod tailscale;
 pub mod version;
+pub mod web;
