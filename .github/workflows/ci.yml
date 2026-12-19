@@ -28,7 +28,7 @@ env:
 #   shell  `test`, the smoke test
 #   rust   the `rust-*` jobs
 #
-# `lint` reads every file, so it always runs. A push to main runs everything.
+# `lint` reads every file, so it always runs, and so does `release-scripts`. A push to main runs everything.
 #
 # The cargo caches (design/rust.md, "Caching"), all Swatinem/rust-cache: the registry, git sources and `target/`
 # without the package's own artifacts. Its key is the `shared-key` below, the runner's OS and architecture, the
@@ -125,6 +125,26 @@ jobs:
             .bin
             .cache
           key: ${{ steps.tools.outputs.cache-primary-key }}
+
+  # The scripts release.yml runs on main (design/release.md), checked here on both release platforms so that a
+  # pull request finds what main otherwise would: package, sign and verify with throwaway keys and a stand-in
+  # binary. It builds nothing and is quick, so it always runs, like the lint.
+  release-scripts:
+    name: release scripts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Downloads the pinned minisign and checks it, as the release does.
+      - run: make test-release
 
   rust-fmt:
     name: rustfmt
@@ -311,7 +331,7 @@ jobs:
   ci-passed:
     name: ci-passed
     if: ${{ always() }}
-    needs: [changes, lint, test, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny, rust-build]
+    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny, rust-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
