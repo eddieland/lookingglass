@@ -5,19 +5,87 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+# Each job asks for what it needs.
+permissions: {}
 
+# A new push to a pull request cancels the run before it: those runs share a group per ref. A run on main has a
+# group of its own (its run id), so it is neither cancelled nor queued behind another. Sharing one group would not
+# do: a group holds one running and one pending run, and a third push would cancel the pending one whatever
+# `cancel-in-progress` says. Every merge needs its run, which saves the caches.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
 
 # The Makefile holds each step's command, so CI and a local run cannot drift.
+#
+# Two job families, each skipped only when every path a pull request touches is listed as the other family's or
+# as documentation (the `changes` job decides, from scripts/ci-changes.sh; an unlisted path runs both). A
+# workflow-level `paths` filter would leave the required check unreported instead.
+#
+#   shell  `test`, the smoke test
+#   rust   the `rust-*` jobs
+#
+# `lint` reads every file, so it always runs. A push to main runs everything.
+#
+# The cargo caches (design/rust.md, "Caching"), all Swatinem/rust-cache: the registry, git sources and `target/`
+# without the package's own artifacts. Its key is the `shared-key` below, the runner's OS and architecture, the
+# rustc version, and a hash of Cargo.lock, Cargo.toml and rust-toolchain.toml.
+#
+# Only a run on main saves a cache, the smoke test's tools cache included; a pull request restores main's. So a pull
+# request can neither poison a cache nor, by filling the repository's quota, evict one.
+#
+#   check              rust-clippy saves it and rust-doc only restores it. Both need the dependencies type-checked
+#                      and nothing more, so rustdoc reuses exactly what clippy built.
+#   test-<target>      rust-test, one per release target. Tests need the dependencies compiled, which `check` does
+#                      not hold; it shares the dev profile with clippy and rustdoc, not their artifacts.
+#   release-<target>   rust-build: the release profile, which only main builds.
+#
+# rust-fmt and rust-deny compile nothing and have no cache.
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # list the pull request's files
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      shell: ${{ steps.filter.outputs.shell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the classifier against its expected answers
+        run: make test-changes
+      - name: Decide which job families run
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          # A push to main runs everything. So does a pull request too large for the API to list in full.
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$CHANGED_FILES" -ge 3000 ]; then
+            printf 'rust=true\nshell=true\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A renamed file counts under both names. A failed listing fails this job, and with it ci-passed.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' >"$RUNNER_TEMP/changed"
+          # Indented, so that the runner cannot read a file name that starts with `::` as a workflow command.
+          sed 's/^/  /' "$RUNNER_TEMP/changed"
+          scripts/ci-changes.sh <"$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     name: lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,34 +96,248 @@ jobs:
 
   test:
     name: smoke test
+    needs: changes
+    if: ${{ needs.changes.outputs.shell == 'true' }}
     runs-on: ubuntu-latest
     # A cold run downloads Caddy, Node and Quartz with its packages, then builds the fixture vault several times.
     timeout-minutes: 25
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The pinned downloads. lib/tools.sh checks every tarball against lib/versions.sh when it fetches it, and a
       # new pin changes the key, so a cache hit is always the versions this commit asks for.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored everywhere and saved only on main, like the cargo caches.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
         with:
           path: |
             .bin
             .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make test
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .bin
+            .cache
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
-  # The rulesets require only this check. It passes when every job in `needs` passes. Add each new job to `needs`.
+  rust-fmt:
+    name: rustfmt
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # no args: installs what rust-toolchain.toml pins
+      - run: make rust-fmt
+
+  rust-clippy:
+    name: clippy
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: make rust-clippy
+
+  rust-doc:
+    name: rustdoc
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # The cache rust-clippy saves: never saved here, so the two jobs do not race to write one key.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          cache-bin: false
+          save-if: false
+      - run: make rust-doc
+
+  # The tests run for the two targets a release is built for, in the dev profile. Building the tests builds the
+  # binary, so this is also the pull request's proof that both targets compile and link. Nothing here installs a C
+  # toolchain for musl: a dependency that needs one fails the Linux build, which is the point.
+  #
+  # The whole history is fetched, so the build number is counted here, on the pull request, and not first by
+  # rust-build on main. `make rust-stamp` then builds throwaway checkouts for the host and checks what build.rs
+  # makes of each: packed refs, modified sources, a shallow clone, no git, and the LG_BUILD_* variables.
+  rust-test:
+    name: test (${{ matrix.target }})
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the pinned toolchain and the target
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ matrix.target }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: make rust-test RUST_TARGET="$TARGET"
+      - name: Run the binary the tests built
+        run: |
+          bin="target/$TARGET/debug/lookingglass"
+          "$bin" version
+          "$bin" version --json
+          # A clean, full checkout: the build number is the commit count, and nothing is marked dirty.
+          commits=$(git rev-list --count HEAD)
+          commit=$(git rev-parse HEAD | cut -c1-7)
+          if ! "$bin" version | grep -Fq " build $commits ($commit "; then
+            echo "::error::the binary does not say build $commits at $commit"
+            exit 1
+          fi
+          case $TARGET in
+            *-musl) file "$bin" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' ;;
+          esac
+      - run: make rust-stamp
+
+  rust-deny:
+    name: cargo-deny
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # Advisories, licenses and crate sources for everything in Cargo.lock, as deny.toml sets out. The script
+      # downloads the pinned cargo-deny and checks its SHA-256 before running it.
+      - run: make rust-deny
+
+  # The release profile, for both release targets, on main only: a pull request proves the targets build in
+  # rust-test and leaves the slow profile alone. The whole history is fetched so the build number is the real one.
+  rust-build:
+    name: release build (${{ matrix.target }})
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' && github.event_name == 'push' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the pinned toolchain and the target
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-${{ matrix.target }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: make rust-build RUST_TARGET="$TARGET"
+      - name: Run the release binary and record its size
+        run: |
+          bin="target/$TARGET/release/lookingglass"
+          "$bin" version
+          build=$("$bin" version --json | jq -r .build)
+          commits=$(git rev-list --count HEAD)
+          if [ "$build" != "$commits" ]; then
+            echo "::error::the binary says build $build, and HEAD is commit $commits"
+            exit 1
+          fi
+          case $TARGET in
+            *-musl) file "$bin" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' ;;
+          esac
+          size=$(wc -c <"$bin" | tr -d ' ')
+          echo "$TARGET release binary: $size bytes, build $build" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The rulesets require only this check. Add each new job to `needs`, and to `$may_skip` if it has an `if:`.
+  #
+  # Every job must succeed. One exception, by name: a job whose family `changes` turned off, or rust-build on a pull
+  # request, may be skipped. A job skipped for any other reason (a failed `changes`, say), a failed job and a
+  # cancelled job all fail this check.
   ci-passed:
     name: ci-passed
     if: ${{ always() }}
-    needs: [lint, test]
+    needs: [changes, lint, test, rust-fmt, rust-clippy, rust-doc, rust-test, rust-deny, rust-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {}
     steps:
       - name: Check that every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+          RUST: ${{ needs.changes.outputs.rust }}
+          SHELL_SIDE: ${{ needs.changes.outputs.shell }}
+          ON_MAIN: ${{ github.event_name == 'push' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
+          jq -e --arg rust "$RUST" --arg shell "$SHELL_SIDE" --arg on_main "$ON_MAIN" '
+            ($rust == "false") as $no_rust
+            | {
+                "test": ($shell == "false"),
+                "rust-fmt": $no_rust,
+                "rust-clippy": $no_rust,
+                "rust-doc": $no_rust,
+                "rust-test": $no_rust,
+                "rust-deny": $no_rust,
+                "rust-build": ($no_rust or $on_main == "false")
+              } as $may_skip
+            | .changes.result == "success"
+              and all(
+                to_entries[];
+                .value.result == "success" or (.value.result == "skipped" and $may_skip[.key] == true)
+              )
+          ' <<<"$NEEDS" >/dev/null

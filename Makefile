@@ -2,6 +2,9 @@
 #
 # CI calls these same targets, so the commands live in one place. The lint tools run through uvx at the versions
 # pinned below: the only things to install are make and uv (https://docs.astral.sh/uv/).
+#
+# The rust-* targets are the Rust side (design/rust.md). They need rustup, which installs the toolchain that
+# rust-toolchain.toml pins on first use. `make check` does not run them yet: nothing in the portal uses the binary.
 
 SHELLCHECK := uvx --from shellcheck-py==0.12.0.1 shellcheck
 SHFMT := uvx --from shfmt-py==4.3.0 shfmt
@@ -19,7 +22,7 @@ SH_FILES = $(shell git grep -l --untracked '^\#!/bin/sh' -- . ':!*.md' ':!.claud
 
 .PHONY: help
 help: ## List the targets
-	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z_-]+:.*## / { printf "  %-8s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z_-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 .PHONY: check
 check: lint test ## Everything CI runs: lint, then test
@@ -43,3 +46,52 @@ lint: ## Lint without changing a file: shfmt, shellcheck, rumdl, ec, actionlint,
 .PHONY: test
 test: ## Run the smoke test (the first run downloads the pinned tools into .bin/ and .cache/)
 	tests/smoke.sh
+
+.PHONY: test-changes
+test-changes: ## Check CI's path classifier (scripts/ci-changes.sh) against its expected answers
+	scripts/ci-changes-test.sh
+
+# ---- Rust --------------------------------------------------------------------------------------------------------
+
+# Every warning is an error, here as in CI. Only the rust-* targets see these.
+rust-%: export RUSTFLAGS := -D warnings
+rust-%: export RUSTDOCFLAGS := -D warnings
+
+# RUST_TARGET=<triple> builds and tests for that target, as CI does for the two release targets. Empty: the host.
+RUST_TARGET ?=
+CARGO_TARGET := $(if $(RUST_TARGET),--target $(RUST_TARGET))
+
+.PHONY: rust-check
+rust-check: rust-fmt rust-clippy rust-doc rust-test rust-stamp ## The Rust checks: fmt, clippy, doc, test and stamp
+
+.PHONY: rust-fmt
+rust-fmt: ## Check the Rust formatting, without changing a file
+	cargo fmt --all --check
+
+.PHONY: rust-format
+rust-format: ## Reformat the Rust code in place
+	cargo fmt --all
+
+.PHONY: rust-clippy
+rust-clippy: ## Lint every Rust target with the strict set in Cargo.toml
+	cargo clippy --workspace --all-targets --all-features --locked $(CARGO_TARGET)
+
+.PHONY: rust-doc
+rust-doc: ## Build the Rust docs, private items included
+	cargo doc --workspace --all-features --no-deps --document-private-items --locked $(CARGO_TARGET)
+
+.PHONY: rust-test
+rust-test: ## Run the Rust tests
+	cargo test --workspace --all-features --locked $(CARGO_TARGET)
+
+.PHONY: rust-stamp
+rust-stamp: ## Build throwaway checkouts and check the build number, commit and dirty mark each one reports
+	scripts/stamp-test.sh
+
+.PHONY: rust-deny
+rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)
+	scripts/cargo-deny.sh --locked check
+
+.PHONY: rust-build
+rust-build: ## Build the release binary into target/
+	cargo build --release --locked $(CARGO_TARGET)

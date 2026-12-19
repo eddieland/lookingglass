@@ -17,6 +17,10 @@ make check                                        # what CI runs: the lint, then
 workflows and `.editorconfig` without changing a file. The lint tools run through `uvx` at the versions the Makefile
 pins, so the only things to install are make and [uv](https://docs.astral.sh/uv/).
 
+The Rust package ([design/rust.md](design/rust.md)) has its own targets, which need rustup: `make rust-check` (fmt,
+clippy, doc, test and the build-stamp check, every warning an error) and `make rust-deny`. Run both when you change
+anything Rust; `make check` does not run them yet. `make test-changes` checks CI's path classifier.
+
 Report what `doctor` and `make check` printed, and say plainly what you could not check (for example a test from a
 phone).
 
@@ -39,5 +43,8 @@ phone).
 - Rust for the CLI and the service, following the Rust template's lints ([design/rust.md](design/rust.md)). POSIX shell
   only for `install.sh`, the launch shim and feature build scripts. Until each part is ported, its shell stays. No
   Docker requirement. Pin every downloaded tool and verify its published checksum.
-- CI's `ci-passed` job is the one check the rulesets require. Add each new job to its `needs`.
+- CI's `ci-passed` job is the one check the rulesets require. Add each new job to its `needs`, and a job with an `if:`
+  to its list of jobs that may be skipped. `scripts/ci-changes.sh` decides which jobs a pull request may skip: a path
+  is skipped only by being listed there, and when Rust starts to read a path listed as shell-only, the same pull
+  request moves it.
 - Small conventional commits.

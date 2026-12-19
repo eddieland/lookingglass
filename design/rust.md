@@ -122,7 +122,11 @@ lookingglass [--color auto|always|never] [--json] [-v|-q] <command>
   today's (`ok    name  N unit`, `doctor: N ok, N warn, N FAIL`), so the existing tests pass unedited.
 - **`--json`** on `status`, `doctor`, `build`, `update check` and `version`: one document with a `schema` field. On any
   other command it is an error, never ignored. It replaces the five inline `node -e` parsers.
-- **Version:** `lookingglass 0.1.0 (abc1234 2026-12-18)` from `build.rs`, as edlicense does.
+- **Version:** `lookingglass 0.1.0 build 15 (abc1234 2026-12-18)` from `build.rs`, as edlicense does: the package
+  version, the build number, the commit and its date. A build from modified sources is `build 0 (abc1234-dirty …)`,
+  so it can never pass for a release.
+- **A closed pipe** (`… | head -1`) ends the command silently with exit 141, the code a shell reports when the shell
+  CLI dies of `SIGPIPE` there. Any other write error is exit 1 with a message.
 - **Unchanged:** `install`, `stop`, `logs` and `uninstall` run with a broken config. No command prints a login link.
 
 ## Update without downtime
@@ -305,11 +309,17 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 - **Caching,** since Rust builds are slow and the runners start empty:
   - One cargo cache per job and target (registry, git sources and `target/`), keyed on the toolchain and
     `Cargo.lock`. Only runs on `main` save it; pull requests restore it, so they cannot poison it or evict it.
-  - Lint, test and doc share one debug profile, so clippy's work is reused by the tests. Only the release job
-    builds the release profile, and only on `main`.
+    The smoke test's tools cache follows the same rule.
+  - Lint, test and doc share one debug profile. Only the release job builds the release profile, and only on
+    `main`. As built in PR 2: clippy and rustdoc share one cache, since both only type-check the dependencies. The
+    tests need them compiled, which a type-check does not give, so each target's test job has its own cache.
+    A pull request proves both release targets build by running the tests for them.
   - Rust jobs are skipped when a pull request touches nothing they build from (docs, pages, feature scripts), and
-    shell jobs likewise. `ci-passed` still needs every job, and counts a skipped one as passed by name.
-  - A new push to a pull request cancels the run before it.
+    shell jobs likewise. `ci-passed` still needs every job, and counts a skipped one as passed by name. As built in
+    PR 2: a family is skipped only for paths `scripts/ci-changes.sh` lists as the other family's or as documents; a
+    path it does not list runs both.
+  - A new push to a pull request cancels the run before it. Runs on `main` each have their own concurrency group, so
+    none is cancelled or left waiting behind another.
   - Few and plain dependencies are the cheapest cache: no TLS stack, no C libraries to compile, default features
     off where they pull in more. A new crate's build cost is part of its stated reason.
   - The release profile stays quick to build (no fat LTO) until binary size or speed is shown to matter.
@@ -323,7 +333,9 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | Handover: 0 failed of 4,010 requests over six handovers; about 7,500 across all runs | Architecture scout, a 400-line prototype on a scratch socket |
 | Prototype 1.9 MB and 3.4 MB resident; Caddy 49 MB and 55 MB | Same scout. The real binary will be larger                   |
 | A release binary from Eddie's pipeline is ad-hoc signed and runs after a `curl` download | Conventions scout, on edlicense's bare binary. A tarball is untested until PR 3 |
-| Toolchain 1.100.0                                  | Read in the template's `rust-toolchain.toml`. PR 2 records the template commit it copies |
+| Toolchain 1.100.0                                  | The template's `rust-toolchain.toml`. PR 2 copied the template at commit `f0d95b7243ff7ea58b47476b0a35bd7df912d7c2` |
+| `version`-only release binary: 766,272 bytes       | PR 2, `aarch64-apple-darwin`, built on a development Mac with toolchain 1.100.0, stripped, no LTO. The musl binary is unmeasured |
+| CI timings for the Rust jobs, cold and warm        | Unmeasured until PR 2's first runs: one on a pull request and one on `main`, which is the first to save a cache |
 
 ## Rules kept and rules changed
 

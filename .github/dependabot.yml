@@ -1,7 +1,22 @@
-# Weekly pull requests for the actions the workflows pin by commit, after a week's cooldown so a bad release is
-# likely yanked first. The lint tools pinned in the Makefile are moved by hand.
+# Weekly pull requests for the actions the workflows pin by commit and for the crates in Cargo.lock, after a week's
+# cooldown so a bad release is likely yanked first. The lint tools pinned in the Makefile, the cargo-deny pinned in
+# scripts/cargo-deny.sh and the toolchain in rust-toolchain.toml are moved by hand.
 version: 2
 updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # Patch and minor releases arrive as one pull request. A major release gets its own, since it needs reading.
+      compatible:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
