@@ -191,7 +191,8 @@ relied on by `auth/tailscale.caddy` and is checked on the box before PR 10 flips
 | Two fields, in either order, or the same twice  | 403: exactly one field                   | core.sh today                   |
 | Two logins in one field                         | 403: no comma                            | core.sh today                   |
 | `*`, a placeholder                              | 403: never interpreted                   | core.sh today                   |
-| A field split over lines (obs-fold)             | 400 from the parser                      | PR 9, new                       |
+| A field split over lines (obs-fold)             | 400 from the parser (Caddy: joined, 200) | PR 9, new                       |
+| `OPTIONS *`, with or without a login            | 400 (Caddy: 200 from Go, before auth)    | PR 9, new                       |
 | A NUL, CR or non-ASCII byte in the value        | 400 from the parser, or 403              | PR 9, new                       |
 | Spaces around the value                         | Trimmed by the parser, as for Caddy      | PR 9, new                       |
 | A header block over 16 KB, or a slow one        | 431, or the connection closed after 10 s | PR 9, new                       |
@@ -200,7 +201,7 @@ relied on by `auth/tailscale.caddy` and is checked on the box before PR 10 flips
 | A symlink in a build that leads out of it       | 404                                      | PR 9, new                       |
 | `Range` on an error page                        | The whole page                           | core.sh today                   |
 | `If-None-Match` with the 403 page's ETag        | 403, whole page: errors carry no ETag    | PR 9, new                       |
-| Request smuggling (`Content-Length` with `Transfer-Encoding`) | 400 from hyper; and serve sits in front | PR 9, new           |
+| Request smuggling (`Content-Length` with `Transfer-Encoding`) | 400 (Caddy: drops the length, 200) | PR 9, new              |
 
 ### What a refusal reveals
 
@@ -231,8 +232,14 @@ Each is a tightening, has a test in PR 9, and is listed in the pull request:
 - `.` or `..` segments, `//` and encoded `/` are 404 instead of being cleaned.
 - Dotfiles in a build are 404.
 - A symlink in a build that leads outside it is 404.
-- No content sniffing: an unknown extension is `application/octet-stream`.
 - HTTP/1.1 only; no h2c.
+- `OPTIONS *` is 400. Today Go's server answers it with an empty 200 before any handler, so before Caddy's auth: the
+  one response that bypasses the check. It serves nothing, but no answer should come from outside the auth layer.
+- A folded header is 400; Go joins the lines, so a folded login gets in today. Only a local process on the socket can
+  send one: `tailscale serve` rewrites the header.
+- `Content-Length` with `Transfer-Encoding` is 400; Go drops the length and reads the chunks.
+- An unknown extension is `application/octet-stream`; Caddy sends no type, and which extensions it knows depends on
+  the platform's MIME table (`.xyz` is `chemical/x-xyz` on macOS).
 - gzip only; no zstd.
 - Several ranges give the whole file instead of a multipart response.
 - Error pages carry no ETag or Last-Modified, so a conditional request can never turn a 403 into a 304. (Caddy
