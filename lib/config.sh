@@ -47,6 +47,7 @@ lg_load_config() {
   LISTEN=auto
   SOCKET_PATH=$HOME/.local/state/lookingglass/caddy.sock
   PORT=8484
+  HTTP_BACKEND=caddy
   TS_HTTPS_PORT=443
   NOTES_INTERVAL=900
   STATUS_INTERVAL=60
@@ -101,6 +102,10 @@ lg_load_config() {
     auto | unix | tcp) ;;
     *) lg_die "LISTEN must be auto, unix or tcp in $LG_CONF (got '$LISTEN')" ;;
   esac
+  case $HTTP_BACKEND in
+    caddy | rust) ;;
+    *) lg_die "HTTP_BACKEND must be caddy or rust in $LG_CONF (got '$HTTP_BACKEND')" ;;
+  esac
   _lg_conf_int PORT "$PORT"
   _lg_conf_int TS_HTTPS_PORT "$TS_HTTPS_PORT"
   [ "$PORT" -le 65535 ] || lg_die "PORT must be at most 65535 in $LG_CONF (got '$PORT')"
@@ -122,8 +127,8 @@ lg_load_config() {
   [ "$(printf '%s' "$SOCKET_PATH" | wc -c)" -le 103 ] ||
     lg_die "SOCKET_PATH in $LG_CONF is longer than 103 bytes, the limit for a unix socket"
 
-  export LG_CONF LG_STATE LG_CACHE LG_BIN ALLOWED_LOGINS VAULT_PATH EXCLUDE LISTEN SOCKET_PATH PORT TS_HTTPS_PORT \
-    NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE DISK_WARN_PERCENT DISK_FAIL_PERCENT VAULT_SYNC_WARN_HOURS \
+  export LG_CONF LG_STATE LG_CACHE LG_BIN ALLOWED_LOGINS VAULT_PATH EXCLUDE LISTEN SOCKET_PATH PORT HTTP_BACKEND \
+    TS_HTTPS_PORT NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE DISK_WARN_PERCENT DISK_FAIL_PERCENT VAULT_SYNC_WARN_HOURS \
     OPTIONAL_COLLECTORS STATUS_FILE SESSIONS_USERS SESSIONS_NAMES SESSIONS_INTERVAL TOFU_DROP_DIR TOFU_INTERVAL
 }
 

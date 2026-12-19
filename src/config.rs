@@ -27,6 +27,7 @@ const KEYS: &[(&str, &str)] = &[
     ("LISTEN", "auto"),
     ("SOCKET_PATH", "~/.local/state/lookingglass/caddy.sock"),
     ("PORT", "8484"),
+    ("HTTP_BACKEND", "caddy"),
     ("TS_HTTPS_PORT", "443"),
     ("NOTES_INTERVAL", "900"),
     ("STATUS_INTERVAL", "60"),
@@ -446,6 +447,13 @@ fn validate(values: &mut BTreeMap<&'static str, String>, conf: &str, state: &str
             format!("LISTEN must be auto, unix or tcp in {conf} (got '{listen}')"),
         );
     }
+    let backend = get(values, "HTTP_BACKEND");
+    if !matches!(backend.as_str(), "caddy" | "rust") {
+        fail(
+            "HTTP_BACKEND",
+            format!("HTTP_BACKEND must be caddy or rust in {conf} (got '{backend}')"),
+        );
+    }
     for key in [
         "PORT",
         "TS_HTTPS_PORT",
@@ -627,6 +635,7 @@ mod tests {
         let config = checked.config.expect("a login is enough");
         for (key, want) in [
             ("PORT", "8484"),
+            ("HTTP_BACKEND", "caddy"),
             ("SOCKET_PATH", "/home/portal/.local/state/lookingglass/caddy.sock"),
             ("TOFU_DROP_DIR", ""),
             ("TOFU_INTERVAL", "60"),
