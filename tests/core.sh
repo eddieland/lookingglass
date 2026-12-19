@@ -130,6 +130,14 @@ header() {
     tolower($1) == h { sub(/^[^:]*: */, ""); print; exit }'
 }
 
+# want CADDY RUST: the answer this run must see, where design/http.md changes Caddy's on purpose.
+want() {
+  case ${HTTP_BACKEND:-caddy} in
+    rust) printf '%s\n' "$2" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 # is VALUE WANT DESC
 is() {
   if [ "$1" = "$2" ]; then ok "$3"; else fail "$3 (wanted '$2', got '$1')"; fi
@@ -773,6 +781,88 @@ if start_caddy; then
   check "the access log has the login and the status" \
     grep -q '"status":403,"login":"mallory@example.com"' "$T_TMP/caddy.log"
   check_fails "the access log has no request headers" grep -q '"headers"' "$T_TMP/caddy.log"
+
+  # ---- the negative tests of design/http.md ----------------------------------------------------------------------
+  # Written before the Rust server, against Caddy. Where the design changes Caddy's answer on purpose, `want` names
+  # both, and HTTP_BACKEND (caddy, the default, or rust) picks the one this run must see.
+  build=$(cd -P "$LG_STATE/www/alpha/current" && pwd)
+  printf 'hidden\n' >"$build/.secret"
+  printf 'outside the build\n' >"$T_TMP/outside.txt"
+  ln -s "$T_TMP/outside.txt" "$build/escape.txt"
+  printf 'plain words in a file with no known extension\n' >"$build/blob.lgunknown"
+  awk 'BEGIN { for (i = 0; i < 200; i++) print "<p>a line of text to make the page worth compressing</p>" }' \
+    >"$build/big.html"
+
+  # Paths.
+  expect "paths: encoded traversal is 404" 404 /alpha/%2e%2e/%2e%2e/etc/passwd -H "$LOGIN" --path-as-is
+  expect "paths: a . segment" "$(want 200 404)" /alpha/./page -H "$LOGIN" --path-as-is
+  expect "paths: a .. segment inside the route" "$(want 200 404)" /alpha/sub/../page -H "$LOGIN" --path-as-is
+  expect "paths: an empty segment" "$(want 200 404)" /alpha//page -H "$LOGIN" --path-as-is
+  expect "paths: an encoded slash" "$(want 200 404)" /alpha/sub%2Findex.html -H "$LOGIN" --path-as-is
+  expect "paths: a dotfile in a build" "$(want 200 404)" /alpha/.secret -H "$LOGIN"
+  expect "paths: a symlink that leads out of a build" "$(want 200 404)" /alpha/escape.txt -H "$LOGIN"
+
+  # Types: for an extension it cannot name, Caddy sends no type at all; the Rust server says octet-stream.
+  expect "types: an unknown extension" 200 /alpha/blob.lgunknown -H "$LOGIN"
+  is "$(header Content-Type)" "$(want '' application/octet-stream)" \
+    "types: an unknown extension's type"
+
+  # Ranges and validators.
+  expect "range: one range" 206 /alpha/page.html -H "$LOGIN" -H 'Range: bytes=0-3'
+  is "$(cat "$T_TMP/body")" '<!do' "range: the bytes asked for"
+  expect "range: several ranges" "$(want 206 200)" /alpha/page.html -H "$LOGIN" -H 'Range: bytes=0-1,3-4'
+  expect "range: an unsatisfiable range" 416 /alpha/page.html -H "$LOGIN" -H 'Range: bytes=9999-'
+  expect "validators: the 403 page" 403 /
+  denied_etag=$(header Etag)
+  expect "validators: a 403 page's ETag never makes a 304" 403 / -H "If-None-Match: ${denied_etag:-\"x\"}"
+
+  # Compression.
+  expect "gzip: a large text page" 200 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: gzip'
+  is "$(header Content-Encoding)" gzip "gzip: it is compressed"
+  expect "zstd: asked for alone" 200 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: zstd'
+  is "$(header Content-Encoding)" "$(want zstd '')" "zstd: compressed only by Caddy"
+  expect "gzip: never with a range" 206 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: gzip' -H 'Range: bytes=0-9'
+  is "$(header Content-Encoding)" "" "gzip: a range is sent as it is"
+
+  # Headers.
+  expect "headers: spaces around the login are the parser's" 200 / -H 'Tailscale-User-Login:   someone@example.com  '
+  big=$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf "a" }')
+  expect "headers: over 16 KB" 431 / -H "$LOGIN" -H "X-Big: $big"
+  many=''
+  i=0
+  while [ "$i" -lt 150 ]; do
+    many="$many -H X-Many-$i:x"
+    i=$((i + 1))
+  done
+  # shellcheck disable=SC2086  # one argument per header
+  expect "headers: 150 small fields" "$(want 200 431)" / -H "$LOGIN" $many
+
+  # Raw requests, which curl will not send.
+  # raw FORMAT [HOLD]: the request is a printf format, so its escapes (\r\n, \000) become the bytes sent.
+  # shellcheck disable=SC2059
+  raw() { printf "$1" | "$LG_NODE" "$T_ROOT/tests/http-raw.mjs" "$PORT" ${2:+"$2"}; }
+  ok_login='Tailscale-User-Login: someone@example.com\r\n'
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" 200 "raw: a plain request"
+  # Go joins a folded header and lets the login through; hyper refuses the fold.
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login:\r\n someone@example.com\r\n\r\n")" \
+    "$(want 200 400)" "raw: a folded login header"
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: someone@example.com\000\r\n\r\n")" 400 \
+    "raw: a NUL in the login"
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: someone@example.com\351\r\n\r\n")" 403 \
+    "raw: a byte outside ASCII in the login"
+  # Go drops the length and reads the chunks; the Rust server refuses the pair.
+  both='Content-Length: 4\r\nTransfer-Encoding: chunked\r\n'
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n${ok_login}${both}\r\n0\r\n\r\n")" \
+    "$(want 200 400)" "raw: Content-Length with Transfer-Encoding"
+  is "$(raw "GET http://evil.example/ HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" "$(want 200 400)" \
+    "raw: an absolute-form target"
+  # Go's server answers OPTIONS * itself, before any handler: Caddy's auth never sees it. An empty 200 that serves
+  # nothing; the Rust server refuses the target.
+  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" "$(want 200 400)" "raw: OPTIONS *"
+  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")" "$(want 200 400)" "raw: OPTIONS * without a login"
+  is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n" 12)" closed "raw: a header block not finished in 10 s is dropped"
+
+  rm -f "$build/.secret" "$build/escape.txt" "$build/blob.lgunknown" "$build/big.html"
   stop_caddy
 else
   fail "Caddy starts with the generated Caddyfile (tcp); see $T_TMP/caddy.log"
