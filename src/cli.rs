@@ -59,6 +59,14 @@ pub struct Cli {
 pub enum Command {
     /// Print the version, the build number and the commit this was built from.
     Version,
+    /// Show the service state and each feature's last build. Exit 1 unless the service runs.
+    Status,
+    /// Show the service's last 100 log lines.
+    Logs {
+        /// Then keep printing what comes next.
+        #[arg(short, long)]
+        follow: bool,
+    },
     /// Read lookingglass.conf.
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -121,6 +129,17 @@ where
     let color = cli.color.enabled(environment.stdout_terminal, environment.no_color);
     let written = match cli.command {
         Some(Command::Version) => version(&BuildInfo::current(), cli.json, color, out),
+        Some(Command::Status) => return coded(status(places, cli.json, color, out, err), err),
+        Some(Command::Logs { .. }) if cli.json => {
+            let error = Cli::command().error(ErrorKind::ArgumentConflict, "logs has no --json");
+            return report(&error, cli.color, environment, out, err);
+        }
+        Some(Command::Logs { follow }) => {
+            return coded(
+                crate::status::logs(&places.service, &places.root(), follow, out, err),
+                err,
+            );
+        }
         Some(Command::Config(ConfigCommand::Check)) => {
             return coded(config_check(places, cli.json, color, out, err), err);
         }
@@ -225,6 +244,35 @@ fn config_check(places: &Places, json: bool, color: bool, out: &mut dyn Write, e
         writeln!(out, "config check: {ok} ok, {warn} warn, {fail} FAIL")?;
     }
     Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
+}
+
+/// `lookingglass status`: the shell's lines, or one JSON document. Exit 1 unless the service runs.
+fn status(places: &Places, json: bool, color: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let loaded = config::load(places)
+        .map_err(|error| error.to_string())
+        .and_then(|config| {
+            feature::discover(&places.features_path(), &config, false)
+                .map(|features| (config, features))
+                .map_err(|error| error.to_string())
+        });
+    let (config, features) = match loaded {
+        Ok(loaded) => loaded,
+        Err(message) => {
+            writeln!(err, "lookingglass: {message}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    let report = crate::status::report(&config, &features, &places.service);
+    if json {
+        writeln!(out, "{}", serde_json::to_string(&report).map_err(io::Error::other)?)?;
+    } else {
+        crate::status::write_text(&report, &config, color, out)?;
+    }
+    Ok(if report.service.state == crate::service::State::Running {
+        EXIT_OK
+    } else {
+        EXIT_FAILURE
+    })
 }
 
 /// `lookingglass debug features`: each feature's values as `KEY=value` lines, a blank line between features; or one
@@ -655,6 +703,14 @@ mod tests {
         let (code, _, err) = lg_conf(&["debug", "features"], BAD, PIPE);
         assert_eq!(code, EXIT_FAILURE, "a bad config stops it");
         assert!(err.contains("line 2: VAULT_PATH"), "with the first problem: {err}");
+    }
+
+    #[test]
+    fn logs_has_no_json() {
+        let (code, out, err) = lg(&["logs", "--json"], PIPE);
+        assert_eq!(code, EXIT_USAGE, "a usage error");
+        assert_eq!(out, "", "nothing on standard output");
+        assert!(err.contains("logs has no --json"), "{err}");
     }
 
     #[test]
