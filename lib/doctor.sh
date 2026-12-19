@@ -50,6 +50,19 @@ _lg_doctor_tools() {
       _lg_doc_fail "caddy at $_dt_caddy says '${_dt_v:-nothing}', the pin is v${LG_CADDY_VERSION:-?}"
     fi
   fi
+
+  _dt_rel=$(lg_release_bin)
+  if [ -z "$_dt_rel" ]; then
+    _lg_doc_warn "no lookingglass release is built for $(uname -s) $(uname -m): every command runs as shell here"
+  elif [ ! -x "$_dt_rel" ]; then
+    _lg_doc_fail "lookingglass build ${LG_RELEASE_BUILD:-?} is not installed: run ./lookingglass install"
+  elif _lg_release_is_pinned "$_dt_rel"; then
+    _lg_doc_ok "lookingglass build $LG_RELEASE_BUILD (pinned)"
+  else
+    _dt_v=$("$_dt_rel" version 2>/dev/null) || _dt_v=''
+    _lg_doc_fail "lookingglass at $_dt_rel says '${_dt_v:-nothing}', the pin is build $LG_RELEASE_BUILD" \
+      "from ${LG_RELEASE_COMMIT:-?}"
+  fi
 }
 
 # ---- tailscale: CLI, login, HTTPS --------------------------------------------------------------------------------

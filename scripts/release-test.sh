@@ -251,6 +251,40 @@ signed_with "$work/t7" "$work/s7.tar.gz"
 refuses "verify: a signed tarball whose binary was built from modified sources" "built from modified sources" \
   "$here/release-verify.sh" "$build" "$host" "$work/t7"
 
+# release-pin.sh, on a copy of lib/versions.sh: the pin moves forward to a build SHA256SUMS lists, and only that.
+pinned=$(sed -n 's/^LG_RELEASE_BUILD=//p' "$here/../lib/versions.sh")
+next=$((pinned + 1))
+cp "$here/../lib/versions.sh" "$work/versions.sh"
+hex_a=$(printf '%064d' 0 | tr 0 a)
+hex_b=$(printf '%064d' 0 | tr 0 b)
+printf '%s  lookingglass-%s-%s.tar.gz\n' "$hex_a" "$next" "$host" "$hex_b" "$next" "$other" >"$work/pin-sums"
+passes "pin: build $next" "$here/release-pin.sh" "$work/versions.sh" "$next" "$commit" "$work/pin-sums" \
+  "$host" "$other"
+host_var=LG_RELEASE_SHA256_$(printf '%s' "$host" | tr - _)
+if grep -qx "LG_RELEASE_BUILD=$next" "$work/versions.sh" &&
+  grep -qx "LG_RELEASE_COMMIT=$commit" "$work/versions.sh" &&
+  grep -qx "$host_var=$hex_a" "$work/versions.sh" &&
+  [ "$(grep -cv '^LG_RELEASE_' "$work/versions.sh")" -eq "$(grep -cv '^LG_RELEASE_' "$here/../lib/versions.sh")" ]; then
+  ok "pin: the four lines name the new build, and nothing else changed"
+else
+  fail "pin: the four lines name the new build, and nothing else changed"
+fi
+refuses "pin: the same build again" "a pin only goes forward" \
+  "$here/release-pin.sh" "$work/versions.sh" "$next" "$commit" "$work/pin-sums" "$host" "$other"
+cp "$here/../lib/versions.sh" "$work/versions.sh"
+refuses "pin: a build older than the pin" "a pin only goes forward" \
+  "$here/release-pin.sh" "$work/versions.sh" "$((pinned - 1))" "$commit" "$work/pin-sums" "$host" "$other"
+head -n 1 "$work/pin-sums" >"$work/pin-sums-host"
+refuses "pin: a target SHA256SUMS does not list" "has no SHA-256 for lookingglass-$next-$other.tar.gz" \
+  "$here/release-pin.sh" "$work/versions.sh" "$next" "$commit" "$work/pin-sums-host" "$host" "$other"
+refuses "pin: fewer targets than the file pins" "pins 2 targets, and 1 were given" \
+  "$here/release-pin.sh" "$work/versions.sh" "$next" "$commit" "$work/pin-sums" "$host"
+refuses "pin: a short commit id" "is not a full commit id" \
+  "$here/release-pin.sh" "$work/versions.sh" "$next" 0123456 "$work/pin-sums" "$host" "$other"
+echo "LG_RELEASE_BUILD=1" >>"$work/versions.sh"
+refuses "pin: a file that sets the build twice" "lines that set LG_RELEASE_BUILD, not one" \
+  "$here/release-pin.sh" "$work/versions.sh" "$next" "$commit" "$work/pin-sums" "$host" "$other"
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi

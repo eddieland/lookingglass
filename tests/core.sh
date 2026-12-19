@@ -329,6 +329,60 @@ esac
 is "$(node -v 2>/dev/null)" "v$LG_NODE_VERSION" "lg_tools_ensure: the pinned Node is first on PATH"
 is "$(cat "$T_ROOT/.nvmrc")" "$LG_NODE_VERSION" ".nvmrc carries the pinned Node version"
 
+# The pinned release of lookingglass itself, on the two platforms a release is built for.
+rel_target=$(lg_release_target)
+if [ -z "$rel_target" ]; then
+  t_skip "the pinned release: none is built for $(uname -s) $(uname -m)"
+  is "$LG_RELEASE_BIN" "" "lg_tools_ensure: no release binary where none is built"
+else
+  is "$LG_RELEASE_BIN" "$(lg_release_bin)" "lg_tools_ensure: LG_RELEASE_BIN is where lg_release_bin says"
+  check "lg_tools_ensure: the release binary is the pinned build and commit" _lg_release_is_pinned "$LG_RELEASE_BIN"
+  rel_name=lookingglass-$LG_RELEASE_BUILD-$rel_target
+  case $LG_RELEASE_BIN in
+    */release/$rel_name/lookingglass) ok "the release sits in a directory named after its build and target" ;;
+    *) fail "the release sits in a directory named after its build and target" ;;
+  esac
+
+  # A tarball that is not the pinned one is refused, even with a checksum file that agrees with it, and nothing
+  # of it is unpacked. The tampering is one added file: repacking the directory as it is can give the very bytes
+  # of the release (GNU tar keeps the mtimes, and gzip writes no time when it reads a pipe).
+  mkdir -p "$T_TMP/rel-bad" "$T_TMP/rel-out" "$T_TMP/rel-src"
+  cp -R "${LG_RELEASE_BIN%/*}" "$T_TMP/rel-src/$rel_name"
+  echo extra >"$T_TMP/rel-src/$rel_name/extra"
+  COPYFILE_DISABLE=1 tar -czf "$T_TMP/rel-bad/$rel_name.tar.gz" -C "$T_TMP/rel-src" "$rel_name"
+  printf '%s  %s.tar.gz\n' "$(lg_sha256 "$T_TMP/rel-bad/$rel_name.tar.gz")" "$rel_name" >"$T_TMP/rel-bad/SHA256SUMS"
+  check_fails "a tampered release tarball is refused, though SHA256SUMS agrees with it" \
+    _lg_release_unpack "$T_TMP/rel-bad/$rel_name.tar.gz" "$T_TMP/rel-bad/SHA256SUMS" "$T_TMP/rel-out"
+  check_fails "  and nothing of it was unpacked" test -e "$T_TMP/rel-out/$rel_name"
+  _lg_release_unpack "$T_TMP/rel-bad/$rel_name.tar.gz" "$T_TMP/rel-bad/SHA256SUMS" "$T_TMP/rel-out" \
+    2>"$T_TMP/rel-bad/log" || :
+  check "  and the reason is the pin" grep -q "against the pinned value in lib/versions.sh" "$T_TMP/rel-bad/log"
+  check_fails "a tarball named for another build is refused" \
+    _lg_release_unpack "$T_TMP/rel-bad/lookingglass-1-$rel_target.tar.gz" "$T_TMP/rel-bad/SHA256SUMS" \
+    "$T_TMP/rel-out"
+
+  # A binary in the right place that is not the pinned build is not trusted, and LG_OFFLINE=1 cannot replace it.
+  mkdir -p "$T_TMP/relcache/release/$rel_name"
+  printf '#!/bin/sh\necho "lookingglass 0.1.0 build 1 (0000000 2026-01-01)"\n' \
+    >"$T_TMP/relcache/release/$rel_name/lookingglass"
+  chmod 755 "$T_TMP/relcache/release/$rel_name/lookingglass"
+  check_fails "a binary of another build is not the pin" _lg_release_is_pinned \
+    "$T_TMP/relcache/release/$rel_name/lookingglass"
+  check_fails "LG_OFFLINE=1 refuses to fetch the release" \
+    env LG_OFFLINE=1 LG_CACHE="$T_TMP/relcache" sh -c '. "$1/lib/util.sh"; . "$1/lib/versions.sh"
+      . "$1/lib/tools.sh"; _lg_release_ensure' sh "$T_ROOT"
+
+  # The shim: LG_IMPL=rust sends a command to the pinned binary, LG_IMPL=sh and the empty ported list to shell.
+  case $(LG_IMPL=rust "$LG" version 2>&1) in
+    "lookingglass "*" build $LG_RELEASE_BUILD ("*) ok "LG_IMPL=rust runs the pinned binary" ;;
+    *) fail "LG_IMPL=rust runs the pinned binary" ;;
+  esac
+  check_fails "LG_IMPL=rust and a missing binary stop" env LG_IMPL=rust LG_CACHE="$T_TMP/nocache" "$LG" version
+fi
+check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
+check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
+check_fails "no command is ported yet: version is not a shell command" "$LG" version
+
 # ---- manifests -------------------------------------------------------------------------------------------------
 
 LG_FEATURES_DIR=$T_TMP/features

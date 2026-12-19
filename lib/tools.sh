@@ -147,8 +147,100 @@ _lg_node_ensure() {
   return 1
 }
 
-# lg_tools_ensure: check the prerequisites, download and verify Caddy and Node if they are missing, then set and
-# export LG_CADDY and LG_NODE and put Node's bin dir first on PATH. Idempotent; dies with the reason on failure.
+# ---- lookingglass's own release (design/rust.md, "Distribution and trust") ------------------------------------
+
+# lg_release_target: print the release target this machine runs, or nothing: a release is built for macOS on
+# Apple silicon and for Linux on x86_64 only.
+lg_release_target() {
+  case "$(uname -s) $(uname -m)" in
+    "Darwin arm64") echo aarch64-apple-darwin ;;
+    "Linux x86_64" | "Linux amd64") echo x86_64-unknown-linux-musl ;;
+  esac
+}
+
+# lg_release_bin: print where the pinned binary for this machine goes, or nothing where no release is built.
+# The directory is named after the build, so a binary found there is the pinned build unless someone replaced it.
+lg_release_bin() {
+  _rb_target=$(lg_release_target)
+  [ -n "$_rb_target" ] || return 0
+  printf '%s\n' "${LG_CACHE:-$LG_ROOT/.cache}/release/lookingglass-$LG_RELEASE_BUILD-$_rb_target/lookingglass"
+}
+
+# _lg_release_is_pinned BIN: true when BIN says it is the pinned build, from the pinned commit.
+_lg_release_is_pinned() {
+  _rp_line=$("$1" version 2>/dev/null) || return 1
+  _rp_commit=$(printf '%s' "$LG_RELEASE_COMMIT" | cut -c 1-7)
+  case $_rp_line in
+    "lookingglass "*" build $LG_RELEASE_BUILD ($_rp_commit "*) return 0 ;;
+  esac
+  return 1
+}
+
+# _lg_release_unpack TARBALL SUMSFILE DIR: check TARBALL against the pin and against the release's SHA256SUMS,
+# unpack it into DIR and check that the binary inside is the pinned build. TARBALL is
+# lookingglass-<build>-<target>.tar.gz, and holds one directory of the same name.
+_lg_release_unpack() {
+  _ru_name=$(basename "$1" .tar.gz)
+  _ru_target=${_ru_name#lookingglass-"$LG_RELEASE_BUILD"-}
+  case $_ru_target in
+    "$_ru_name" | '' | *[!a-z0-9_-]*)
+      lg_log "$_ru_name.tar.gz is not a tarball of build $LG_RELEASE_BUILD"
+      return 1
+      ;;
+  esac
+  eval "_ru_want=\${LG_RELEASE_SHA256_$(printf '%s' "$_ru_target" | tr - _):-}"
+  # shellcheck disable=SC2154  # _ru_want is set by the eval above
+  _lg_tools_verify "$1" 256 "$_ru_want" "$2" "$_ru_name.tar.gz" || return 1
+  # The bytes are the pinned ones, so this only keeps a mistake in packing from spilling out of DIR.
+  if tar -tzf "$1" | grep -Ev "^$_ru_name(/|\$)" | grep -q . || tar -tzf "$1" | grep -q '\.\.'; then
+    lg_log "$_ru_name.tar.gz holds an entry outside $_ru_name/"
+    return 1
+  fi
+  tar -xzf "$1" -C "$3" || return 1
+  if ! _lg_release_is_pinned "$3/$_ru_name/lookingglass"; then
+    lg_log "the binary in $_ru_name.tar.gz is not build $LG_RELEASE_BUILD from commit $LG_RELEASE_COMMIT"
+    return 1
+  fi
+}
+
+# _lg_release_ensure: make lg_release_bin the pinned build. Sets LG_RELEASE_BIN, empty where no release is built.
+_lg_release_ensure() {
+  LG_RELEASE_BIN=$(lg_release_bin)
+  [ -n "$LG_RELEASE_BIN" ] || return 0
+  if [ -x "$LG_RELEASE_BIN" ] && _lg_release_is_pinned "$LG_RELEASE_BIN"; then
+    return 0
+  fi
+  _lg_tools_offline "lookingglass build $LG_RELEASE_BUILD ($LG_RELEASE_BIN)" || return 1
+
+  _re_name=lookingglass-$LG_RELEASE_BUILD-$(lg_release_target)
+  _re_dir=${LG_RELEASE_BIN%/*/*}
+  _re_base=https://github.com/eddieland/lookingglass/releases/download/build-$LG_RELEASE_BUILD
+
+  mkdir -p "$_re_dir" || return 1
+  _lg_tools_sweep "$_re_dir" '.release-dl.*'
+  _re_tmp=$(mktemp -d "$_re_dir/.release-dl.XXXXXX") || return 1
+  lg_log "fetching lookingglass build $LG_RELEASE_BUILD ($_re_name.tar.gz)"
+  if _lg_tools_fetch "$_re_base/$_re_name.tar.gz" "$_re_tmp/$_re_name.tar.gz" &&
+    _lg_tools_fetch "$_re_base/SHA256SUMS" "$_re_tmp/SHA256SUMS" &&
+    _lg_release_unpack "$_re_tmp/$_re_name.tar.gz" "$_re_tmp/SHA256SUMS" "$_re_tmp" &&
+    rm -rf "${_re_dir:?}/$_re_name" &&
+    mv "$_re_tmp/$_re_name" "$_re_dir/$_re_name"; then
+    rm -rf "$_re_tmp"
+    # Earlier builds: nothing runs from this directory yet, so nothing can still be using one.
+    find "$_re_dir" -mindepth 1 -maxdepth 1 -name 'lookingglass-*' ! -name "$_re_name" -exec rm -rf {} + \
+      2>/dev/null || :
+    lg_log "installed lookingglass build $LG_RELEASE_BUILD into $_re_dir"
+    return 0
+  fi
+  rm -rf "$_re_tmp"
+  lg_log "could not install lookingglass build $LG_RELEASE_BUILD from $_re_base/$_re_name.tar.gz"
+  return 1
+}
+
+# lg_tools_ensure: check the prerequisites, download and verify Caddy, Node and the pinned lookingglass release if
+# they are missing, then set and export LG_CADDY, LG_NODE and LG_RELEASE_BIN and put Node's bin dir first on PATH.
+# Idempotent; dies with the reason when Caddy or Node cannot be had. The release is not needed by any command yet,
+# so failing to get it is logged, LG_RELEASE_BIN is left empty and doctor reports it.
 # LG_OFFLINE=1 forbids downloads: a missing tool is then an error.
 lg_tools_ensure() {
   for _te in curl tar git; do
@@ -163,10 +255,14 @@ lg_tools_ensure() {
   _lg_tools_platform || exit 1
   _lg_caddy_ensure || exit 1
   _lg_node_ensure || exit 1
+  if ! _lg_release_ensure; then
+    lg_log "carrying on without lookingglass build $LG_RELEASE_BUILD: every command still runs as shell"
+    LG_RELEASE_BIN=''
+  fi
 
   case :$PATH: in
     *":${LG_NODE%/*}:"*) ;;
     *) PATH=${LG_NODE%/*}:$PATH ;;
   esac
-  export LG_BIN LG_CACHE LG_CADDY LG_NODE PATH
+  export LG_BIN LG_CACHE LG_CADDY LG_NODE LG_RELEASE_BIN PATH
 }
