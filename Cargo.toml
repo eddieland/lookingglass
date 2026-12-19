@@ -125,7 +125,12 @@ verbose_file_reads = "warn"
 clap = { version = "4.6.7", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2.0.21"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 [profile.release]
 strip = true # Release binaries ship without symbols, which takes about a quarter off their size.
+
+[dev-dependencies]
+tempfile = "3.27.0"
 # No LTO: the release profile stays quick to build until size or speed is shown to matter (design/rust.md).

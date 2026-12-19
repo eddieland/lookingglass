@@ -26,8 +26,11 @@ while IFS= read -r path; do
     tests/*/*) rust=true shell=true ;;
     tests/*.rs) rust=true ;;
     tests/*.sh) shell=true ;;
+    # Both: what the shell core and the Rust loaders each read (src/config.rs, src/feature.rs, tests/features.rs).
+    # These arms must stay above the shell-only ones.
+    lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
-    lookingglass | install.sh | lookingglass.conf.example | .nvmrc) shell=true ;;
+    lookingglass | install.sh | .nvmrc) shell=true ;;
     lib/* | features/* | service/* | site/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
     README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;

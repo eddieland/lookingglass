@@ -69,6 +69,12 @@ Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, 
 | `TOFU_DROP_DIR` | empty | The directory an exporter writes OpenTofu summaries into, one subdirectory per root. Empty: there is no `/tofu`. Restart after setting it |
 | `TOFU_INTERVAL` | `60` | Seconds between rebuilds of `/tofu` (never under 10) |
 
+The Rust core will read this file as data, never as shell: one `KEY=value` a line, the value one word, `"double
+quoted"` (no `$`, backtick or backslash) or `'single quoted'`, a leading `~/` for the home directory, and comments
+on their own line or after a blank. `lookingglass config check` (in the binary: `LG_IMPL=rust ./lookingglass config
+check`) lists every line it would refuse and every value that fails a check, and exits 1 if there is one. Run it on
+the live file before a command is routed to Rust.
+
 ## Trust model
 
 Auth is the `Tailscale-User-Login` header that `tailscale serve` adds to each request from the tailnet. Caddy answers 403
