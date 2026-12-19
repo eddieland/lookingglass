@@ -30,19 +30,30 @@ attestation for the tarballs and `SHA256SUMS`.
 
 ```text
 plan ──> build (linux musl) ──┐
-     └─> build (macOS arm64) ─┴─> sign ──> publish ──> verify (linux), verify (macOS)
+     └─> build (macOS arm64) ─┴─> sign ──> attest ──> publish ──> verify (linux), verify (macOS)
+                                                              └─> latest
 ```
 
 | Job       | Does                                                                              | Can                          |
 | --------- | --------------------------------------------------------------------------------- | ---------------------------- |
-| `plan`    | Counts the commits; stops unless the run is on `main` and `build-<N>` does not exist | Read the repository       |
-| `build`   | Builds the release profile and packs the tarball; refuses a binary that does not report build N from unmodified sources | Read the repository |
+| `plan`    | Counts the commits; stops unless the run is on `main`, `build-<N>` does not exist and no later build is published | Read the repository |
+| `build`   | Builds the release profile, with no cache, and packs the tarball; refuses a binary that does not report build N from unmodified sources | Read the repository |
 | `sign`    | Hashes the tarballs into `SHA256SUMS`, signs it, verifies the signature against `src/release-keys.pub` | Read the repository; read the `release` environment's secrets |
-| `publish` | Verifies the signature and every tarball again, attests, creates the release and its tag | Write contents and attestations |
+| `attest`  | Verifies the signature and every tarball again, then attests them                 | Read the repository; write attestations |
+| `publish` | Verifies once more, creates the release and its tag, then checks the tag is at the commit that was built | Write contents |
+| `latest`  | Marks the release with the greatest build number as the latest; runs nothing from the repository | Write contents |
 | `verify`  | Downloads the published files with `curl` and no token, verifies them, unpacks, runs `version` | Read the repository |
 
-Each job needs the one before it. A target that does not build, a missing key, or a signature that does not verify
-against the committed public key means `publish` never starts.
+Each job needs the one before it; `latest` and `verify` both follow `publish`. A target that does not build, a
+missing key, or a signature that does not verify against the committed public key means `publish` never starts.
+
+`build` is the only job anywhere that builds the release profile, and it restores no cache and saves none. Any job
+of any run on `main` can write the repository's caches, and cargo trusts what a cache holds, so a cache would be a
+way round review. Cargo downloads each crate and checks it against `Cargo.lock`.
+
+Runs for two merges can publish out of order. `plan` refuses a build older than one already published, and `latest`
+marks the greatest build number whoever finishes last. Nothing in lookingglass reads "latest": the updater will
+compare build numbers.
 
 `sign` is the only job that sees the key. It runs no cargo build, since build scripts run arbitrary code, and no
 action from outside GitHub's own `actions` organisation. It never unpacks or runs what it signs. The minisign it uses
@@ -53,16 +64,20 @@ signature its author publishes.
 
 | Check                                                            | `sign` | `publish` | `verify` |
 | ---------------------------------------------------------------- | ------ | --------- | -------- |
-| The signature is by a key in `src/release-keys.pub`, and names build N | yes | yes    | yes      |
+| The signature is by a key in `src/release-keys.pub`, and names build N and the run's commit | yes | yes | yes |
 | Each tarball matches its line in `SHA256SUMS`                    | writes it | yes    | yes      |
 | Every entry is a plain file or directory under the tarball's own directory | no | yes | yes     |
 | The unpacked binary runs and reports build N, unmodified         | no (`build` did, before packing) | no | yes |
+
+The `publish` column is `attest` and `publish` alike: both run `scripts/release-verify.sh --no-run --commit <id>`.
 
 `verify` runs after the release is public, so a failure there does not take the release back. If it fails, delete
 the release and its tag (`gh release delete build-<N> --cleanup-tag`) and read the job's log.
 
 `scripts/release-verify.sh --fetch <N> <target> <dir>` runs the same checks from any checkout, against the key file
-in that checkout. `make test-release` checks the scripts themselves, with throwaway keys and a stand-in binary.
+in that checkout, so the checkout must hold the key's line (`git pull` on `main` first). Add `--commit <full id>` to
+check the commit the signature names as well. `make test-release` checks the scripts themselves, with throwaway
+keys and a stand-in binary.
 
 ## Eddie's steps, once
 
@@ -105,40 +120,74 @@ gh secret set MINISIGN_PASSWORD --env release --repo eddieland/lookingglass   # 
 gh secret list --env release --repo eddieland/lookingglass
 ```
 
-**4. Commit the public key,** by a pull request. Its merge changes `src/`, so it makes the first release.
+**4. Protect the `build-*` tags.** The tag is the only public link from a build number to a commit, and the
+"Release tags" ruleset covers `v*` alone. This ruleset stops a tag being moved or deleted by anything but a
+repository admin, who must still be able to delete a bad release's tag. It does not restrict creation: the
+workflow's own token creates the tag.
 
 ```sh
-git switch -c chore/release-key origin/main
-sed -n 2p ~/.minisign/lookingglass-release.pub >>src/release-keys.pub
-git commit -am "chore(release): add the release signing key"
-git push -u origin chore/release-key && gh pr create --fill
+gh api -X POST repos/eddieland/lookingglass/rulesets --input - <<'JSON'
+{
+  "name": "Build tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/build-*"], "exclude": [] } },
+  "rules": [{ "type": "update" }, { "type": "deletion" }],
+  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }]
+}
+JSON
+gh api repos/eddieland/lookingglass/rulesets --jq '.[] | "\(.name) \(.enforcement)"'   # lists: Build tags active
 ```
 
-**5. Check the first release** once the run is green. N is the number in the run's `plan` job and in the tag.
+**5. Commit the public key,** by a pull request. Its merge changes `src/`, so it makes the first release. Fetch
+first: `src/release-keys.pub` exists only once the pull request that added the workflow is on `main`. The lines are
+chained, so a failure stops before anything is pushed.
+
+```sh
+git fetch origin &&
+  git switch -c chore/release-key origin/main &&
+  test -f src/release-keys.pub &&
+  sed -n 2p ~/.minisign/lookingglass-release.pub >>src/release-keys.pub &&
+  git commit -am "chore(release): add the release signing key" &&
+  git push -u origin chore/release-key &&
+  gh pr create --fill
+```
+
+**6. Check the first release** once the run is green. N is the number in the run's `plan` job and in the tag. Run
+this from a checkout that holds the key's line, so after `git switch main && git pull`.
 
 ```sh
 gh release view build-<N> --repo eddieland/lookingglass
 scripts/release-verify.sh --fetch <N> aarch64-apple-darwin "$(mktemp -d)"
 ```
 
-Optional, in the repository's rules: a tag ruleset for `build-*` that restricts updates and deletions, so a
-published tag cannot be moved. Do not restrict creation: the workflow's own token creates the tag.
+To consider once a release has worked: GitHub's immutable releases (the repository's settings), which stop a
+published release's files and tag from being changed by anyone. Nothing here has been tried with it on, and with
+it a deleted release's tag name cannot be used again.
 
 ## When a run fails
 
 | The run stops at | Because                                                       | Do                                         |
 | ---------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| `plan`           | It is not on `main`, or `build-<N>` already exists            | Nothing: that commit is released, or never will be |
+| `plan`           | It is not on `main`, `build-<N>` already exists, or a later build is published | Nothing: that commit is released, or never will be |
+| Any job, "never run again" | The run was started with "Re-run"                   | Run the workflow again as below            |
 | `build`          | A target failed, or the binary did not report build N         | Fix it in a pull request; its merge releases |
 | `sign`, "no signing key" | The secrets are missing                               | Steps 2 and 3, then run the workflow again |
-| `sign`, "no public key"  | `src/release-keys.pub` holds no key                   | Step 4                                     |
+| `sign`, "no public key"  | `src/release-keys.pub` holds no key                   | Step 5                                     |
 | `sign`, "could not sign" | The passphrase or the key secret is wrong             | Step 3 again                               |
-| `sign`, "are not a pair" | The secret is not the pair of a committed key         | Step 3 with the right key, or step 4       |
-| `publish`        | The signature or a tarball failed the second check, or GitHub refused | Read the log; nothing was published |
+| `sign`, "are not a pair" | The secret is not the pair of a committed key         | Step 3 with the right key, or step 5       |
+| `attest`         | The signature or a tarball failed the second check, or GitHub refused | Read the log; nothing was published |
+| `publish`, before "Check where the tag points" | The third check failed, the tag appeared during the run, or GitHub refused | Read the log; if a release was half made, delete it and its tag |
+| `publish`, "Check where the tag points" | The tag is not at the commit that was built | Delete the release and its tag; find out who made the tag |
+| `latest`         | GitHub refused, or the list could not be read                 | `gh release edit build-<N> --latest` for the greatest N |
 | `verify`         | What was published does not check out                         | Delete the release and its tag; read the log |
 
-To run the workflow again for the same commit: `gh workflow run release.yml --ref main`. It works only while `main`
-is still at a commit with no release.
+To try again: `gh workflow run release.yml --ref main`. It builds `main` as it is now, and works only while that
+commit has no release.
+
+Never use "Re-run" on a release run, old or new. A re-run keeps the commit the run began with, and that commit's
+workflow, scripts and key file, so re-running an old failed run (every run before the key was set up is one) would
+publish a stale build. `plan`, `sign`, `attest` and `publish` each stop on a second attempt.
 
 ## Rotation
 

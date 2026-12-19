@@ -224,9 +224,11 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   signature that verifies against a public key compiled into the running binary.
 - **As built in PR 3** ([release.md](release.md) is the guide): `SHA256SUMS.minisig` carries the trusted comment
   `lookingglass build=15 commit=<id>`, which the signature covers, so the checksum file of one build cannot be
-  offered as another's. The signing job verifies its own signature against the committed keys, and the publishing
-  job verifies it and every tarball again. A job then downloads the release with `curl` on macOS and Linux and runs
-  the checks below, apart from "strictly greater", through `scripts/release-verify.sh`.
+  offered as another's. The signing job verifies its own signature against the committed keys, and the attesting
+  and publishing jobs each verify it and every tarball again, for that build and that commit. A run is never run
+  again, since a re-run would publish the commit the run began with. A job then downloads the release with `curl`
+  on macOS and Linux and runs the checks below, apart from "strictly greater", through
+  `scripts/release-verify.sh`.
 - **What is checked:** the signature; the tarball's hash; that the file name has the expected version and target;
   that the binary inside reports that same version; and that it is strictly greater than the running one.
 - **The download:** `/usr/bin/curl`, HTTPS only including redirects, size and time limits, verified before unpacking;
@@ -323,8 +325,10 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
     `main`. As built in PR 2: clippy and rustdoc share one cache, since both only type-check the dependencies. The
     tests need them compiled, which a type-check does not give, so each target's test job has its own cache.
     A pull request proves both release targets build by running the tests for them. As built in PR 3: the release
-    workflow restores the `release-<target>` cache and never saves it; CI's release build, which runs for the same
-    push, does. So a release is built only from caches that runs on `main` wrote.
+    workflow's `build` job is that one release job, and CI has none. It builds cold, with no cache restored or
+    saved. Any job of any run on `main` can write the repository's caches, and cargo trusts the sources and
+    artifacts a cache holds, so a cache would let bytes nobody reviewed into a signed tarball. A change to the
+    `Makefile` or a workflow alone is therefore not tried against the release profile until the next release.
   - Rust jobs are skipped when a pull request touches nothing they build from (docs, pages, feature scripts), and
     shell jobs likewise. `ci-passed` still needs every job, and counts a skipped one as passed by name. As built in
     PR 2: a family is skipped only for paths `scripts/ci-changes.sh` lists as the other family's or as documents; a
