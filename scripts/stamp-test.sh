@@ -38,7 +38,7 @@ g() {
 
 # build <dir>: `cargo build` there. The output goes to the log; the exit code is cargo's.
 build() {
-  (cd "$1" && cargo build --locked) >"$log" 2>&1
+  (cd "$1" && CARGO_TERM_COLOR=never cargo build --locked) >"$log" 2>&1
 }
 
 fail() {
