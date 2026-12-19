@@ -212,11 +212,12 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   commits on `main` at the commit it was built from. The release is tagged with it, as `build-15`: a bare number can
   be read as the start of a commit id. "Newer" means a greater build number. No pull request bumps a version.
 - **Until the updater exists, a committed pin is the only way in.** `lib/versions.sh` gains the version and one
-  SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.bin/` and checks it against the pin and against
-  `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is followed by a
-  pin-bump pull request. The release workflow opens it; Eddie merges it. It touches only `lib/versions.sh`, so its
-  own merge publishes nothing. `doctor` fails if the binary is not the
-  pinned version. This lasts from PR 4 to PR 15.
+  SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.cache/release/` and checks it against the pin
+  and against `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is
+  followed by a pin-bump pull request. The release workflow pushes its branch, and Eddie opens and merges it: a pull
+  request opened with the workflow's own token would start no workflow, so CI and the approval gate would never run
+  on it ([release.md](release.md), "The pin"). It touches only `lib/versions.sh`, so its own merge publishes
+  nothing. `doctor` fails if the binary is not the pinned version. This lasts from PR 4 to PR 15.
 - **First install is always pinned.** `install.sh` fetches the committed version and checksum, never "latest".
 - **Unattended updates need a signature.** A checksum file from the same release proves the download is intact, not
   who made it. Release assets can be replaced by anyone with write access, while `main` is protected by rulesets and

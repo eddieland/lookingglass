@@ -4,8 +4,10 @@ How a lookingglass release is made, what is signed, and the steps that are Eddie
 rotating it. [rust.md](rust.md) holds the reasons ("Distribution and trust"); this is the guide to what
 `.github/workflows/release.yml` and `scripts/release-*.sh` do.
 
-Nothing on the box uses a release yet. The pin and the verified fetch are the next pull request, and the updater
-that compiles the public key in comes later (rust.md, PR 4 and PR 15).
+The box runs the build `lib/versions.sh` pins: `lookingglass install` (and `serve`, on its way up) downloads it and
+checks it against the pin and against `SHA256SUMS`, as for Caddy and Node, and `doctor` fails if it is missing or
+another build. Each release is followed by a pull request that moves the pin ("The pin", below). The updater that
+compiles the public key in and checks the signature on the box comes later (rust.md, PR 15).
 
 ## What a release is
 
@@ -30,7 +32,7 @@ attestation for the tarballs and `SHA256SUMS`.
 
 ```text
 plan ──> build (linux musl) ──┐
-     └─> build (macOS arm64) ─┴─> sign ──> attest ──> publish ──> verify (linux), verify (macOS)
+     └─> build (macOS arm64) ─┴─> sign ──> attest ──> publish ──> verify (linux), verify (macOS) ──> pin
                                                               └─> latest
 ```
 
@@ -43,9 +45,11 @@ plan ──> build (linux musl) ──┐
 | `publish` | Verifies once more, creates the release and its tag, then checks the tag is at the commit that was built | Write contents |
 | `latest`  | Marks the release with the greatest build number as the latest; runs nothing from the repository | Write contents |
 | `verify`  | Downloads the published files with `curl` and no token, verifies them, unpacks, runs `version` | Read the repository |
+| `pin`     | If this is the newest release, pushes `release/pin-build-<N>`: one commit that pins it in `lib/versions.sh` | Write contents |
 
-Each job needs the one before it; `latest` and `verify` both follow `publish`. A target that does not build, a
-missing key, or a signature that does not verify against the committed public key means `publish` never starts.
+Each job needs the one before it; `latest` and `verify` both follow `publish`, and `pin` follows both `verify`
+jobs. A target that does not build, a missing key, or a signature that does not verify against the committed public
+key means `publish` never starts.
 
 `build` is the only job anywhere that builds the release profile, and it restores no cache and saves none. Any job
 of any run on `main` can write the repository's caches, and cargo trusts what a cache holds, so a cache would be a
@@ -181,13 +185,35 @@ it a deleted release's tag name cannot be used again.
 | `publish`, "Check where the tag points" | The tag is not at the commit that was built | Delete the release and its tag; find out who made the tag |
 | `latest`         | GitHub refused, or the list could not be read                 | `gh release edit build-<N> --latest` for the greatest N |
 | `verify`         | What was published does not check out                         | Delete the release and its tag; read the log |
+| `pin`            | The pin is already at or past N, the branch exists, or GitHub refused | Read the log; a session can push the branch by hand ("The pin") |
 
 To try again: `gh workflow run release.yml --ref main`. It builds `main` as it is now, and works only while that
 commit has no release.
 
 Never use "Re-run" on a release run, old or new. A re-run keeps the commit the run began with, and that commit's
 workflow, scripts and key file, so re-running an old failed run (every run before the key was set up is one) would
-publish a stale build. `plan`, `sign`, `attest` and `publish` each stop on a second attempt.
+publish a stale build. `plan`, `sign`, `attest`, `publish` and `pin` each stop on a second attempt.
+
+## The pin
+
+Until the updater exists, the box takes a build only from `lib/versions.sh` (rust.md, "Until the updater exists").
+After `verify` has passed on both platforms, `pin` writes the build number, the commit and each tarball's SHA-256
+into a copy of main's `lib/versions.sh` with `scripts/release-pin.sh`, and pushes it as the one commit of a branch
+`release/pin-build-<N>` off main. The commit is made through GitHub's API, so it is signed by GitHub. Only the
+newest build does this, and it deletes the pin branches of older builds, which closes their pull requests.
+
+It does not open the pull request. One opened with the run's own token would start no workflow: neither CI nor the
+org's approval gate would run, and the pull request could never merge. The run's summary gives the command, which
+Eddie runs, or asks a session to:
+
+```sh
+gh pr create -R eddieland/lookingglass --head release/pin-build-<N> --title 'chore(release): pin build <N>' --body '…'
+```
+
+The merge changes no input of the binary, so it publishes nothing. On the box, `git pull && ./lookingglass restart`
+then fetches the new build. To push a branch by hand instead, run `scripts/release-pin.sh lib/versions.sh <N>
+<commit> <SHA256SUMS> x86_64-unknown-linux-musl aarch64-apple-darwin` on a branch off main, with the `SHA256SUMS` of
+that release, after `scripts/release-verify.sh --fetch` has passed for it.
 
 ## Rotation
 
