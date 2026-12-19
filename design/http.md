@@ -53,22 +53,27 @@ inside `lookingglass serve` and the subcommand goes.
 
 ### Crates
 
-axum on hyper-util's connection builder, tower-http for compression only, tokio. Each comes in with its reason in
-PR 9, under deny.toml. tower-http's `fs` service is **not** used: the file serving below is ours, about 300 lines,
-because each of its rules is part of this contract and the tests must be able to name them.
+hyper's HTTP/1.1 server with hyper-util's tokio glue, tokio, `http` and `http-body-util`, `httpdate` for dates and
+flate2 for gzip (its default backend is pure Rust). No axum and no tower-http: the router is a fixed table of a
+dozen lines, so a framework would only add a layer to review, and the file serving below is ours because each of
+its rules is part of this contract and the tests must be able to name them. `Login` keeps its guarantee without
+extractors: the router takes one, and only an `Auth` makes one.
 
 ### Listener
 
 - **Unix socket.** Bound under a private temporary name in the socket's directory with umask 077, chmod 0600, then
   renamed over `SOCKET_PATH`, so no client ever sees a socket with a wider mode. At start the server checks the
   directory is owned by its own user and not writable by others, and refuses to start otherwise.
-- **TCP** only with `LISTEN=tcp` in the config: `127.0.0.1:PORT`. The address type cannot hold another address.
-  `LISTEN=auto` no longer falls back to TCP (design/rust.md); `doctor` keeps warning about TCP.
+- **TCP** `127.0.0.1:PORT`. The address type cannot hold another address. While the shell supervisor starts the
+  server, the transport is the shell's (`LISTEN`, or for `auto` the installer's record in `.run/listen`), so the
+  supervisor's readiness check asks where the server listens. `LISTEN=auto` stops falling back to TCP with the
+  Rust supervisor (design/rust.md); `doctor` keeps warning about TCP.
 - **HTTP/1.1 only.** `tailscale serve` speaks HTTP/1.1 to its backend. h2c is off, so there is no second parser to
   review.
-- **Limits:** headers read within 10 s; idle connections closed after 2 min; at most 16 KB and 100 fields of
-  headers (431 beyond); at most 256 open connections (new ones wait in the accept queue); a response that is not
-  written within 60 s is abandoned.
+- **Limits:** headers read within 10 s; at most 16 KB and 100 fields of headers (431 beyond); at most 256 open
+  connections (new ones wait in the accept queue). hyper has no idle or write timeout of its own; until the
+  server wraps its connections in one, the header timeout is the only clock, and `tailscale serve` is the only
+  client that can hold a connection open.
 - **Bodies are never read.** A GET or HEAD may carry one; hyper discards up to 64 KB of it and closes the
   connection after a larger one.
 
@@ -76,12 +81,15 @@ because each of its rules is part of this contract and the tests must be able to
 
 1. **Access log.** Records the request when the response is done.
 2. **Common headers.** On every response, errors included; a later layer may replace the policy.
-3. **Auth.** Below.
-4. **Method gate.** GET and HEAD pass; anything else is 405 with `Allow: GET, HEAD`.
-5. **Path check.** Below.
-6. **Router.** The routes above, from a table built at start: feature root files, feature routes, `/api/v1`, the
+3. **Request form.** An origin-form target (`/…`), else 400. It is checked before auth because it is the
+   parser's business: a 400 says nothing about who may come in, and no answer should come from outside the auth
+   layer, as Go's 200 to `OPTIONS *` does.
+4. **Auth.** Below.
+5. **Method gate.** GET and HEAD pass; anything else is 405 with `Allow: GET, HEAD`.
+6. **Path check.** Below.
+7. **Router.** The routes above, from a table built at start: feature root files, feature routes, `/api/v1`, the
    portal.
-7. **Fallback.** 404.
+8. **Fallback.** 404.
 
 Errors from any layer are rendered by one function: the page from `site/errors/`, or plain text, with
 `Cache-Control: no-store` and the right policy, and never a byte range.
@@ -253,10 +261,10 @@ layers, the error pages, the log line's fields and their order.
 ## PR 9, in order
 
 1. The new negative tests, run against Caddy first, so each records today's answer (some will show where Caddy
-   differs from the list above, and those become marked expectations).
+   differs from the list above, and those become marked expectations). Done in #31.
 2. The server, behind `HTTP_BACKEND`, started by the supervisor in Caddy's place.
-3. Every HTTP assertion in the suite, run against both backends on both transports. CI runs the smoke test once per
-   backend until PR 11.
+3. Every HTTP assertion of `tests/core.sh` and `tests/smoke.sh`, run against both backends on both transports
+   (`make rust-http`, CI's `http server` job), the smoke test with the real features and the supervisor.
 4. `/api/v1`, its visibility entries, and the router-walking test.
 
 ## Not in this round
