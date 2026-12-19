@@ -92,6 +92,15 @@ rust-test: ## Run the Rust tests
 rust-stamp: ## Build throwaway checkouts and check the build number, commit and dirty mark each one reports
 	scripts/stamp-test.sh
 
+# The debug binary the suites below run in place of the shell or Caddy.
+RUST_DEBUG_BIN = $(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass
+
+.PHONY: rust-http
+rust-http: ## Run tests/core.sh and tests/smoke.sh with the binary's HTTP server (HTTP_BACKEND=rust) for Caddy
+	cargo build --locked $(CARGO_TARGET)
+	HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
+	HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/smoke.sh
+
 .PHONY: rust-ops
 rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, each run compared whole with the shell's
 	cargo build --locked $(CARGO_TARGET)

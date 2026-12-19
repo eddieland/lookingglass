@@ -286,6 +286,35 @@ jobs:
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make rust-ops
 
+  # tests/core.sh and tests/smoke.sh with HTTP_BACKEND=rust: every HTTP assertion of both against the binary's server
+  # in place of Caddy, on both transports, and the supervisor starting and reaping it (design/http.md). Caches as
+  # rust-ops.
+  rust-http:
+    name: http server
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ops
+          cache-bin: false
+          save-if: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .bin
+            .cache
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
+      - run: make rust-http
+
   rust-deny:
     name: cargo-deny
     needs: changes
@@ -310,7 +339,18 @@ jobs:
   ci-passed:
     name: ci-passed
     if: ${{ always() }}
-    needs: [changes, lint, test, release-scripts, rust-fmt, rust-clippy, rust-doc, rust-test, rust-ops, rust-deny]
+    needs:
+      - changes
+      - lint
+      - test
+      - release-scripts
+      - rust-fmt
+      - rust-clippy
+      - rust-doc
+      - rust-test
+      - rust-ops
+      - rust-http
+      - rust-deny
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -331,6 +371,7 @@ jobs:
                 "rust-doc": $no_rust,
                 "rust-test": $no_rust,
                 "rust-ops": $no_rust,
+                "rust-http": $no_rust,
                 "rust-deny": $no_rust
               } as $may_skip
             | .changes.result == "success"

@@ -23,6 +23,10 @@ LISTEN=auto
 SOCKET_PATH=~/.local/state/lookingglass/caddy.sock
 PORT=8484
 
+# What serves HTTP on that socket or port: caddy, or rust for the binary's own server (design/http.md). Same routes,
+# same auth; rust refuses a few ambiguous requests Caddy accepts. Restart after changing it.
+HTTP_BACKEND=caddy
+
 # The tailnet HTTPS port tailscale serve publishes the portal on. The installer never replaces a handler it did not
 # create: if 443 already serves something else on this node, use 8443 or 10000.
 TS_HTTPS_PORT=443

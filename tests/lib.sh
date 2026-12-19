@@ -118,6 +118,24 @@ t_port() {
 # t_conf [KEY=VALUE…]: write $T_TMP/lookingglass.conf and point the environment at it. The values are written
 # single-quoted, so they may contain anything but a newline. Defaults: one allowed login, the fixture vault, a
 # TCP listener on a free port and a socket path inside T_TMP.
+# The HTTP server the suites run against: HTTP_BACKEND as the suite was started with, caddy by default. Read once
+# here, because loading a config sets HTTP_BACKEND from the file. With rust, LG_HTTP_BIN is the binary to run.
+T_HTTP_BACKEND=${HTTP_BACKEND:-caddy}
+case $T_HTTP_BACKEND in
+  caddy) ;;
+  rust)
+    [ -x "${LG_HTTP_BIN:-}" ] || {
+      echo "HTTP_BACKEND=rust needs LG_HTTP_BIN, the lookingglass binary to serve with" >&2
+      exit 2
+    }
+    export LG_HTTP_BIN
+    ;;
+  *)
+    echo "HTTP_BACKEND must be caddy or rust (got '$T_HTTP_BACKEND')" >&2
+    exit 2
+    ;;
+esac
+
 t_conf() {
   [ -n "$T_TMP" ] || t_tmpdir
   LG_ROOT=$T_ROOT
@@ -130,6 +148,7 @@ t_conf() {
     printf "LISTEN='tcp'\n"
     printf "PORT='%s'\n" "$(t_port)"
     printf "SOCKET_PATH='%s'\n" "$T_TMP/caddy.sock"
+    printf "HTTP_BACKEND='%s'\n" "$T_HTTP_BACKEND"
     for _t_kv in "$@"; do
       printf "%s='%s'\n" "${_t_kv%%=*}" "$(printf '%s' "${_t_kv#*=}" | sed "s/'/'\\\\''/g")"
     done

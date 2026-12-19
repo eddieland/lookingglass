@@ -75,6 +75,9 @@ pub enum Command {
     /// For tests and feature scripts.
     #[command(subcommand, hide = true)]
     Debug(DebugCommand),
+    /// Serve the portal over HTTP until stopped: run by the supervisor in Caddy's place while `HTTP_BACKEND=rust`.
+    #[command(hide = true)]
+    Http,
 }
 
 /// `lookingglass config …`.
@@ -133,6 +136,7 @@ where
         Some(Command::Version) => version(&BuildInfo::current(), cli.json, color, out),
         Some(Command::Status) => return coded(status(places, cli.json, color, out, err), err),
         Some(Command::Doctor) => return coded(doctor(places, cli.json, color, out, err), err),
+        Some(Command::Http) => return http(places, err),
         Some(Command::Logs { .. }) if cli.json => {
             let error = Cli::command().error(ErrorKind::ArgumentConflict, "logs has no --json");
             return report(&error, cli.color, environment, out, err);
@@ -254,6 +258,31 @@ fn loaded(places: &Places) -> Result<(config::Config, Vec<feature::Feature>), St
     let config = config::load(places).map_err(|error| error.to_string())?;
     let features = feature::discover(&places.features_path(), &config, false).map_err(|error| error.to_string())?;
     Ok((config, features))
+}
+
+/// `lookingglass http`: serve until a stop signal. Exit 1 when the config, the features or the listener fail.
+fn http(places: &Places, err: &mut dyn Write) -> u8 {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => return fail(err, &message),
+    };
+    let listen = if crate::status::listen_mode(&config) == "tcp" {
+        match config.get("PORT").and_then(|port| port.parse().ok()) {
+            Some(port) => crate::web::Listen::Tcp(port),
+            None => return fail(err, "PORT is not a port"),
+        }
+    } else {
+        crate::web::Listen::Unix(config.get("SOCKET_PATH").unwrap_or_default().into())
+    };
+    match crate::web::run(crate::web::Site::new(&config, &features), &listen) {
+        Ok(()) => EXIT_OK,
+        Err(error) => fail(err, &error.to_string()),
+    }
+}
+
+fn fail(err: &mut dyn Write, message: &str) -> u8 {
+    let _ignored = writeln!(err, "lookingglass: {message}");
+    EXIT_FAILURE
 }
 
 /// `lookingglass doctor`: the shell's lines, or one JSON document. Exit 1 on any FAIL.
