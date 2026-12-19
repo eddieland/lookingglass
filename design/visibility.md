@@ -248,7 +248,9 @@ secrets are, so a secret is removed before the file exists, not after.
 changed, and the last drift run with how many resources differed), then recent runs, newest first, one row each:
 kind (plan, apply, drift), time, short commit, the pull request number, and the add, change and destroy counts. A
 drift run that finds differences is `warn`; a failed plan or apply is `fail`. `/tofu/run?id=<id>` is the deep dive:
-one row per resource that changes, with its address, the action and the names of the attributes that change.
+one row per resource that changes, with its address, the action and the names of the attributes that change. (This
+is the proposal. The state rule, the run page's address and the depth changed in the building: see "`/tofu` as
+built" below.)
 
 | Field                         | Policy                                                                             |
 | ----------------------------- | ---------------------------------------------------------------------------------- |
@@ -271,6 +273,60 @@ feature directory and needs neither.
 
 **Not verified.** Nothing here was run: the shape of `tofu show -json` for an encrypted plan file, and whether the
 runner's job can write outside its work directory, both need a spike as the settings account.
+
+### `/tofu` as built
+
+The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCHEMA.md); the feature is
+`features/tofu/`. Where it differs from the text above and from the "Allowed" tables of the schema:
+
+- **Depth** is the decision of 2026-12-18: every changed attribute with its value before and after. The field table
+  above still describes the first proposal (names only, an allow-list).
+- **Two kinds of data file.** `/tofu.json` holds the roots, each state summary and each run's row. A run's
+  resources and attributes are in a file of its own, `/tofu/runs/<root>/<id>.json`, which only the run page reads.
+  One document with everything could reach 50 MiB a root, and the list refetches every minute on a phone. A run's
+  file holds only what is set (no null value, no false flag), and a build links the file from the build before
+  when its bytes are the same, so a build every minute does not rewrite every run.
+- **The run page is `/tofu/run?root=<root>&id=<id>`.** Without `root` it looks the id up in `/tofu.json`. Both
+  values are checked against the schema's patterns in the browser before they are used in a path, and a bad or
+  unknown one reads "This run is not listed" without being echoed. What is destroyed or replaced comes first. A run
+  of more than 50 resources opens as an index: one line a resource, under a heading for what happens to it, each
+  the link to that resource's own page (`&r=<n>`). Nothing is hidden.
+- **`run_url` is never served,** not even in the JSON: only the workflow run's number, as text. Nothing the portal
+  serves names another host.
+- **The collector removes sensitive values again.** A path that contains one of the schema's denied names (any
+  letter case, `-` and `_` alike, map keys included), and a value that is a PEM block or a URL with a user name or
+  a query string, reads "sensitive" whatever the file says. This over-matches a little more than the exporter does.
+- **What is dropped, and how it shows.** A file that is not a regular file, is over its size limit, does not parse
+  or disagrees with its own name is left out and counted; the page gives the count and no reason. So is a run dated
+  more than ten minutes in the future, one whose `at` is not the time in its id, and an apply with the result
+  `changes`. A resource or attribute entry that does not fit is dropped and the run is marked as cut. Control
+  characters and bidi overrides in addresses, paths and values are replaced with U+FFFD (a tab or a line break in a
+  value is kept).
+- **Limits of one build:** 8 roots, the newest 50 runs a root (200 files tried), 64 MiB read in all.
+- **Feature state.** `fail`: the newest apply failed. `warn`: the newest drift run found differences or did not
+  finish; nothing has run for 48 hours (the schema's first draft said 26); no drift run has for 48 hours, whatever
+  else ran, so a dead nightly job cannot hide behind pull-request plans; or the drop directory cannot be listed.
+  `unknown`: nothing has been exported yet. A root with no runs has no say while another has some. A failed plan on
+  a pull request is `fail` on its own row only, and the verdict sentence speaks of the last drift check and the
+  last apply, nothing else. The newest apply and drift are taken from the run files and from `state.json`,
+  whichever is later, so they survive pruning.
+- **Two badges that are not states.** A plan or an apply that finished and changes resources reads "Changes", and
+  one that destroys or replaces any reads "Destroys" or "Destroyed", in a badge with no state colour (grey outline;
+  filled in the ink colour). A green "OK" on a plan that deletes two repositories was the wrong glance. The five
+  states and their colours are untouched; the destroy count is also first and bold in the row.
+- **Values.** A string is shown in quotes with its line breaks and inner quotes as they are. One that is exactly
+  compact JSON is laid out over lines and says so. In long values the part that differs from the other side is
+  marked. A cut value ends in an ellipsis and "cut after n characters", and the path line says which side.
+- **On `/status` and `/`.** The core knows a feature's build as `ok` or `fail` only, so the verdict above reaches
+  `/status` through an optional check: `OPTIONAL_COLLECTORS=tofu` adds an "OpenTofu" row (a state, a count, a time
+  and a reason from a fixed list; no address and no value). The landing card follows that check (a check whose id
+  is a feature's name is that feature's verdict: the one hook in `site/assets/status.js`). While the check is not
+  turned on, `/tofu` says so in a notice.
+- **Not set up.** With `TOFU_DROP_DIR` empty the manifest says `ENABLED=no` and the feature is off: no link in the
+  bar, no card, no route, no build, no row on `/status`. This is the one hook in the core (`lg_features` leaves
+  out a manifest that says so).
+- **Config keys.** `TOFU_DROP_DIR` and `TOFU_INTERVAL` are read from the config file by the feature's own build
+  and manifest, since the core exports a fixed list of keys.
 
 ## Build plan
 

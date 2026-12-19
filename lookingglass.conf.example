@@ -38,11 +38,13 @@ SITE_TITLE=lookingglass
 DISK_WARN_PERCENT=15
 DISK_FAIL_PERCENT=5
 
-# Optional status collectors (space-separated): vault-git, status-file.
+# Optional status collectors (space-separated): vault-git, status-file, tofu.
 OPTIONAL_COLLECTORS=
 # For vault-git: warn when the vault's last fetch or commit is older than this many hours. VAULT_PATH must be the top
 # of its own git repo.
 VAULT_SYNC_WARN_HOURS=24
+# tofu puts the /tofu verdict on /status and on the landing page: fail when the newest apply failed, warn on drift
+# or two days without a drift run. Add it whenever TOFU_DROP_DIR is set; /tofu says so while it is missing.
 # For status-file: a STATUS.md-style file whose open "- [ ]" items are counted (counts and timestamps only).
 STATUS_FILE=
 
@@ -58,3 +60,10 @@ SESSIONS_USERS=
 SESSIONS_NAMES=off
 # Seconds between refreshes of /sessions/sessions.json. 10 at least.
 SESSIONS_INTERVAL=15
+
+# /tofu: the directory another account's exporter writes its OpenTofu summaries into, one subdirectory per root
+# (features/tofu/SCHEMA.md). Empty: there is no /tofu at all. Set it, add tofu to OPTIONAL_COLLECTORS above, and run
+# ./lookingglass restart. The portal only reads the directory, and trusts nothing in it.
+TOFU_DROP_DIR=
+# Seconds between rebuilds of /tofu (never under 10).
+TOFU_INTERVAL=60

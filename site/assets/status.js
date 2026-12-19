@@ -259,7 +259,8 @@
     root.replaceChildren(frag);
   }
 
-  // What a landing card says: the status card carries the roll-up, any other card its own feature's build.
+  // What a landing card says: the status card carries the roll-up, any other card its own feature's build, or
+  // the feature's own check when it has one.
   function cardFact(name) {
     if (name === "status") {
       var n = total();
@@ -280,6 +281,14 @@
     })[0];
     if (!f) return null;
     var size = f.count != null ? f.count + (f.count_unit ? " " + f.count_unit : "") : "";
+    // A check named after the feature is the feature's own verdict (the tofu check, for one). While the build is
+    // good and that check is not, the card says what the check says, so it never reads OK above a failing page.
+    var own = data.checks.filter(function (c) {
+      return c.id === name.replace(/-/g, "_");
+    })[0];
+    if (f.state === "ok" && own && own.state !== "ok") {
+      return { state: own.state, fact: join([own.reason ? reason(own.reason) : "", measure(own)]) || size };
+    }
     return { state: f.state, fact: join([size, built(f)]) || (f.reason ? reason(f.reason) : "") };
   }
 
@@ -347,6 +356,7 @@
       counts: { ok: count("ok"), warn: count("warn"), fail: count("fail"), unknown: count("unknown") },
       checks: list(d.checks).map(function (c) {
         return {
+          id: text(c.id),
           group: text(c.group) || "box",
           label: text(c.label) || text(c.id) || "Check",
           state: text(c.state) || "unknown",

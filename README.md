@@ -1,12 +1,15 @@
 # lookingglass
 
 A tailnet-only web front door for a small always-on box (today: agentbox). One URL on the tailnet, with a landing page
-and three features:
+and these features:
 
 - `/notes`: the Obsidian vault, built into a static site by Quartz.
 - `/sessions`: the Claude sessions running on the box and their process trees, backed by `/sessions/sessions.json`
   ([design/visibility.md](design/visibility.md)).
 - `/status`: a read-only status page, backed by `/status.json`.
+- `/tofu`: OpenTofu state, plans and drift, read from summaries another account exports
+  ([features/tofu/SCHEMA.md](features/tofu/SCHEMA.md)); backed by `/tofu.json`. It is off, with no link and no
+  route, until `TOFU_DROP_DIR` is set.
 
 Caddy serves everything on a unix socket (or `127.0.0.1` as a fallback) and checks who is asking. `tailscale serve`
 puts it on the tailnet over HTTPS. Nothing listens on a public interface, and nothing is ever exposed with Funnel.
@@ -57,12 +60,14 @@ Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, 
 | `SITE_TITLE` | `lookingglass` | Title in the bar of every page, the notes included |
 | `DISK_WARN_PERCENT` | `15` | The disk check warns below this much free space |
 | `DISK_FAIL_PERCENT` | `5` | The disk check fails below this much free space |
-| `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file` |
+| `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file`, `tofu`. Add `tofu` whenever `TOFU_DROP_DIR` is set: it puts the `/tofu` verdict on `/status` and on the landing page |
 | `VAULT_SYNC_WARN_HOURS` | `24` | `vault-git` warns when the vault's last fetch or commit is older |
 | `STATUS_FILE` | empty | For `status-file`: a Markdown file whose open `- [ ]` items are counted |
 | `SESSIONS_USERS` | the service's own account | Local accounts whose Claude sessions `/sessions` lists, space-separated, in page order. Only the service's own account shows working or idle and the facts below; any other shows processes only |
 | `SESSIONS_NAMES` | `off` | `on` titles the service account's sessions with their project folder's name and shows the branch class; otherwise rows read "Interactive session" |
 | `SESSIONS_INTERVAL` | `15` | Seconds between `sessions.json` refreshes, 10 at least |
+| `TOFU_DROP_DIR` | empty | The directory an exporter writes OpenTofu summaries into, one subdirectory per root. Empty: there is no `/tofu`. Restart after setting it |
+| `TOFU_INTERVAL` | `60` | Seconds between rebuilds of `/tofu` (never under 10) |
 
 ## Trust model
 
@@ -107,8 +112,11 @@ The keys:
 | `CSP` | no | Content-Security-Policy for the feature's pages (default `default-src 'self'` and no framing) |
 | `SLASH` | no | `redirect` (default) sends `/name` to `/name/`; `both` serves a single page at either |
 | `ROOT_FILES` | no | Files of the build also served at the site root (status uses `status.json`) |
+| `ENABLED` | no | `no` turns the feature off: no link, card, route, build or status row. For a feature that needs a config key which is empty (`tofu` reads its own from `$LG_CONF`) |
 
 The build may write `count=<n>` and `count_unit=<word>` to the file named by `LG_FEATURE_META`; `/status` shows them.
+A status check whose `id` is the feature's name is the feature's own verdict: while the build is good and that check
+is not, the landing card shows the check's state.
 `features/status/collectors/README.md` describes how to add a status check.
 
 ## Test

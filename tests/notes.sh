@@ -97,7 +97,9 @@ bar_is() {
   same "$(printf '%s' "$1" | awk '{ print gsub(/[|]1[|]/, "") }')" 1 || return 1
   same "$(printf '%s' "$1" | tr -cd '\n|' | wc -c | tr -d ' ')" "$((3 * features))"
 }
-features=$(find "$ROOT/features" -mindepth 2 -maxdepth 2 -name manifest | wc -l | tr -d ' ')
+# Counted the way the portal lists them: a feature whose manifest says ENABLED=no has no link.
+features=$(LG_ROOT=$ROOT sh -c '. "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/features.sh"; lg_features' | wc -l)
+features=$((features))
 check "bar.sh lists every feature, notes marked current" bar_is "$(bar_lines)" "/status|Status"
 mkdir "$T_TMP/features"
 cp -R "$ROOT/features/." "$T_TMP/features/"
