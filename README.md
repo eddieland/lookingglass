@@ -125,6 +125,36 @@ is not, the landing card shows the check's state.
 make check   # the lint, then tests/smoke.sh: needs make, uv, and the network on the first run
 ```
 
+## Develop the Rust binary
+
+The CLI and the service are moving to one Rust binary, a step at a time ([design/rust.md](design/rust.md)). So far it
+has one command, `version`, and nothing in the portal uses it: `install.sh`, `./lookingglass` and `make check` are
+still the shell code.
+
+It needs [rustup](https://rustup.rs) and nothing else. `rust-toolchain.toml` pins the toolchain, and rustup installs
+it the first time `cargo` runs here.
+
+```sh
+make rust-check    # fmt, clippy, doc and test, every warning an error: what CI's Rust jobs run
+make rust-format   # reformat in place
+make rust-deny     # advisories, licenses and crate sources, with a pinned cargo-deny it downloads into .bin/
+make rust-build    # the release binary: target/release/lookingglass
+cargo run -- version --json
+```
+
+`lookingglass version` prints the package version, a build number and the commit, such as
+`lookingglass 0.1.0 build 15 (abc1234 2026-12-18)`. The build number is the count of commits behind the commit it
+was built from; it is 0 when the build cannot count them (no git, or a shallow clone). `--json` prints the same as
+one document. Output is coloured only on a terminal with `NO_COLOR` unset, or with `--color always`.
+
+Building on the box is for testing. The service there will run only a released binary, downloaded and verified;
+never one built in a checkout.
+
+CI runs the Rust jobs only when a pull request changes what they build from, and the smoke test only when it changes
+anything else that is not documentation; `scripts/ci-changes.sh` holds the lists. The package was started from
+[eddieland/rust-template](https://github.com/eddieland/rust-template) at commit `f0d95b7`: its lints, `clippy.toml`,
+`deny.toml`, `rustfmt.toml` and pinned toolchain.
+
 ## Uninstall
 
 ```sh
