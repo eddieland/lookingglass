@@ -1,6 +1,7 @@
 # Weekly pull requests for the actions the workflows pin by commit and for the crates in Cargo.lock, after a week's
 # cooldown so a bad release is likely yanked first. The lint tools pinned in the Makefile, the cargo-deny pinned in
-# scripts/cargo-deny.sh and the toolchain in rust-toolchain.toml are moved by hand.
+# scripts/cargo-deny.sh, the minisign pinned in scripts/minisign.sh and the toolchain in rust-toolchain.toml are moved
+# by hand.
 version: 2
 updates:
   - package-ecosystem: cargo
