@@ -169,6 +169,12 @@ else
 fi
 passes "verify: $host, unpacked and run" "$here/release-verify.sh" "$build" "$host" "$work/good"
 passes "verify: $other with --no-run" "$here/release-verify.sh" --no-run "$build" "$other" "$work/good"
+passes "verify: the commit the signature names" \
+  "$here/release-verify.sh" --no-run --commit "$commit" "$build" "$host" "$work/good"
+refuses "verify: signed for another commit" "and this is commit ffffffffffffffffffffffffffffffffffffffff" \
+  "$here/release-verify.sh" --no-run --commit ffffffffffffffffffffffffffffffffffffffff "$build" "$host" "$work/good"
+refuses "verify: --commit with a short id" "not a full commit id" \
+  "$here/release-verify.sh" --no-run --commit 0123456 "$build" "$host" "$work/good"
 refuses "verify: $other cannot run here" "cannot run" "$here/release-verify.sh" "$build" "$other" "$work/good"
 
 # Rotation: with two keys committed, a release signed by either verifies.

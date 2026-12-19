@@ -84,7 +84,7 @@ rm -rf "$tmp"
 trap - EXIT
 
 # A secret that is not the pair of a committed key must not produce a release.
-if ! (verify_sums "$dir" "$build") >/dev/null 2>&1; then
+if ! (verify_sums "$dir" "$build" "$commit") >/dev/null 2>&1; then
   rm -f "$dir/SHA256SUMS" "$dir/SHA256SUMS.minisig"
   die "the signature does not verify against src/release-keys.pub: the secret in the 'release' environment and" \
     "the committed public key are not a pair (design/release.md)"

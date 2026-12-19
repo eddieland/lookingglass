@@ -81,8 +81,9 @@ release_keys() {
   [ "$count" -le 2 ] || die "$RELEASE_KEYS holds $count keys, and two is the most"
 }
 
-# verify_sums DIR BUILD: check that DIR/SHA256SUMS.minisig is a signature of DIR/SHA256SUMS by one of the committed
-# keys, and that its trusted comment names BUILD. Prints the trusted comment.
+# verify_sums DIR BUILD [COMMIT]: check that DIR/SHA256SUMS.minisig is a signature of DIR/SHA256SUMS by one of the
+# committed keys, and that its trusted comment names BUILD and, when COMMIT is given, that commit. The box knows
+# only the build it asked for; the release workflow knows the commit too. Prints the trusted comment.
 verify_sums() {
   [ -f "$1/SHA256SUMS" ] || die "$1/SHA256SUMS is missing"
   [ -f "$1/SHA256SUMS.minisig" ] || die "$1/SHA256SUMS.minisig is missing"
@@ -101,5 +102,8 @@ verify_sums() {
     "lookingglass build=$2 commit="*) ;;
     *) die "the signature is for '$comment', and this is build $2" ;;
   esac
+  if [ -n "${3:-}" ] && [ "$comment" != "lookingglass build=$2 commit=$3" ]; then
+    die "the signature is for '$comment', and this is commit $3"
+  fi
   printf '%s\n' "$comment"
 }

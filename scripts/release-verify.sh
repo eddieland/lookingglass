@@ -1,5 +1,6 @@
 #!/bin/sh
-# Checks one release tarball the way the box will: `release-verify.sh [--fetch] [--no-run] <build> <target> <dir>`.
+# Checks one release tarball the way the box will:
+# `release-verify.sh [--fetch] [--no-run] [--commit <id>] <build> <target> <dir>`.
 #
 # <dir> holds lookingglass-<build>-<target>.tar.gz, SHA256SUMS and SHA256SUMS.minisig. With --fetch they are first
 # downloaded there with curl from the published release, over HTTPS only, with no token.
@@ -7,7 +8,8 @@
 # In order, and stopping at the first failure:
 #
 #   1. SHA256SUMS.minisig is a signature of SHA256SUMS by a key committed in src/release-keys.pub, and its trusted
-#      comment names this build.
+#      comment names this build. With --commit it must name that full commit id too: the release workflow
+#      passes the commit it built.
 #   2. SHA256SUMS lists the tarball once, and the tarball has that SHA-256.
 #   3. Every entry in the tarball is a plain file or directory under lookingglass-<build>-<target>/.
 #   4. Unpacked into a temporary directory, the binary runs and `version` reports this build, from unmodified
@@ -26,15 +28,23 @@ RELEASES=https://github.com/eddieland/lookingglass/releases/download
 
 fetch=false
 run=true
+commit=
+usage="usage: release-verify.sh [--fetch] [--no-run] [--commit <id>] <build> <target> <dir>"
 while :; do
   case ${1:-} in
     --fetch) fetch=true ;;
     --no-run) run=false ;;
+    --commit)
+      [ $# -ge 2 ] || die "$usage"
+      commit=$2
+      check_commit "$commit"
+      shift
+      ;;
     *) break ;;
   esac
   shift
 done
-[ $# -eq 3 ] || die "usage: release-verify.sh [--fetch] [--no-run] <build> <target> <dir>"
+[ $# -eq 3 ] || die "$usage"
 build=$1 target=$2 dir=$3
 check_build "$build"
 check_target "$target"
@@ -55,7 +65,7 @@ fi
 [ -f "$dir/$name.tar.gz" ] || die "$dir/$name.tar.gz is missing"
 
 # 1. The signature.
-comment=$(verify_sums "$dir" "$build")
+comment=$(verify_sums "$dir" "$build" "$commit")
 echo "ok    signature: SHA256SUMS is signed by a committed key ($comment)"
 
 # 2. The checksum.
