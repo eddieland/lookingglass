@@ -64,8 +64,8 @@ _lg_serve_reap_caddy() {
   lg_pid_alive "$_rc_pid" || return 0
   _rc_args=$(ps -p "$_rc_pid" -o args= 2>/dev/null) || return 0
   case $_rc_args in
-    *caddy*"$LG_STATE/Caddyfile"*)
-      lg_log "stopping a Caddy left over from an earlier run (pid $_rc_pid)"
+    *caddy*"$LG_STATE/Caddyfile"* | */lookingglass\ http)
+      lg_log "stopping a server left over from an earlier run (pid $_rc_pid)"
       lg_stop_tree "$_rc_pid" 5
       ;;
   esac
@@ -177,7 +177,17 @@ lg_cmd_serve() {
   if command -v lg_site_build >/dev/null 2>&1; then
     lg_site_build || lg_log "the portal site could not be built; serving what is already there"
   fi
-  if ! lg_caddyfile_write; then
+  # HTTP_BACKEND=rust: the binary's own server (design/http.md) takes Caddy's place, and its pid Caddy's file.
+  # LG_HTTP_BIN names another binary: the tests' own build.
+  _sv_server=Caddy
+  if [ "${HTTP_BACKEND:-caddy}" = rust ]; then
+    _sv_server='the HTTP server'
+    _sv_http=${LG_HTTP_BIN:-${LG_RELEASE_BIN:-}}
+    if [ -z "$_sv_http" ] || [ ! -x "$_sv_http" ]; then
+      lg_log "HTTP_BACKEND=rust, but no lookingglass binary is installed, so there is nothing to serve"
+      exit 1
+    fi
+  elif ! lg_caddyfile_write; then
     lg_log "no usable Caddyfile, so there is nothing to serve"
     exit 1
   fi
@@ -190,8 +200,12 @@ lg_cmd_serve() {
   fi
   [ -z "$_LG_SV_STOP" ] || exit 0
 
-  XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
-    "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile &
+  if [ "$_sv_server" = Caddy ]; then
+    XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
+      "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile &
+  else
+    "$_sv_http" http &
+  fi
   _LG_SV_CADDY=$!
   printf '%s\n' "$_LG_SV_CADDY" >"$LG_STATE/caddy.pid"
 
@@ -203,20 +217,20 @@ lg_cmd_serve() {
       exit 0
     fi
     if ! kill -s 0 "$_LG_SV_CADDY" 2>/dev/null; then
-      lg_log "Caddy exited while starting"
+      lg_log "$_sv_server exited while starting"
       _LG_SV_CADDY=
       exit 1
     fi
     if [ "$(lg_now)" -ge "$_sv_end" ]; then
-      lg_log "Caddy did not answer within 30 s"
+      lg_log "$_sv_server did not answer within 30 s"
       exit 1
     fi
     sleep 0.2 2>/dev/null || sleep 1
   done
   if [ "$_sv_mode" = unix ]; then
-    lg_log "serving on unix socket $SOCKET_PATH (caddy pid $_LG_SV_CADDY)"
+    lg_log "serving on unix socket $SOCKET_PATH ($_sv_server pid $_LG_SV_CADDY)"
   else
-    lg_log "serving on 127.0.0.1:$PORT (caddy pid $_LG_SV_CADDY)"
+    lg_log "serving on 127.0.0.1:$PORT ($_sv_server pid $_LG_SV_CADDY)"
   fi
 
   _lg_serve_schedule
@@ -228,7 +242,7 @@ lg_cmd_serve() {
     fi
     if ! kill -s 0 "$_LG_SV_CADDY" 2>/dev/null; then
       wait "$_LG_SV_CADDY" 2>/dev/null
-      lg_log "Caddy exited on its own (status $?)"
+      lg_log "$_sv_server exited on its own (status $?)"
       _LG_SV_CADDY=
       _sv_rc=1
       break
