@@ -8,10 +8,12 @@ on:
 # Each job asks for what it needs.
 permissions: {}
 
-# A new push to a pull request cancels the run before it. A run on main is never cancelled: it is the only kind
-# that saves a cache.
+# A new push to a pull request cancels the run before it: those runs share a group per ref. A run on main has a
+# group of its own (its run id), so it is neither cancelled nor queued behind another. Sharing one group would not
+# do: a group holds one running and one pending run, and a third push would cancel the pending one whatever
+# `cancel-in-progress` says. Every merge needs its run, which saves the caches.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -19,8 +21,9 @@ env:
 
 # The Makefile holds each step's command, so CI and a local run cannot drift.
 #
-# Two job families, each skipped when a pull request touches nothing it builds from (the `changes` job decides, from
-# scripts/ci-changes.sh). A workflow-level `paths` filter would leave the required check unreported instead.
+# Two job families, each skipped only when every path a pull request touches is listed as the other family's or
+# as documentation (the `changes` job decides, from scripts/ci-changes.sh; an unlisted path runs both). A
+# workflow-level `paths` filter would leave the required check unreported instead.
 #
 #   shell  `test`, the smoke test
 #   rust   the `rust-*` jobs
@@ -29,8 +32,10 @@ env:
 #
 # The cargo caches (design/rust.md, "Caching"), all Swatinem/rust-cache: the registry, git sources and `target/`
 # without the package's own artifacts. Its key is the `shared-key` below, the runner's OS and architecture, the
-# rustc version, and a hash of Cargo.lock, Cargo.toml and rust-toolchain.toml. Only a run on main saves one; a pull
-# request restores main's, so it can neither poison nor evict it.
+# rustc version, and a hash of Cargo.lock, Cargo.toml and rust-toolchain.toml.
+#
+# Only a run on main saves a cache, the smoke test's tools cache included; a pull request restores main's. So a pull
+# request can neither poison a cache nor, by filling the repository's quota, evict one.
 #
 #   check              rust-clippy saves it and rust-doc only restores it. Both need the dependencies type-checked
 #                      and nothing more, so rustdoc reuses exactly what clippy built.
@@ -54,6 +59,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the classifier against its expected answers
+        run: make test-changes
       - name: Decide which job families run
         id: filter
         env:
@@ -69,7 +76,8 @@ jobs:
           # A renamed file counts under both names. A failed listing fails this job, and with it ci-passed.
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' >"$RUNNER_TEMP/changed"
-          cat "$RUNNER_TEMP/changed"
+          # Indented, so that the runner cannot read a file name that starts with `::` as a workflow command.
+          sed 's/^/  /' "$RUNNER_TEMP/changed"
           scripts/ci-changes.sh <"$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
 
   lint:
@@ -101,13 +109,22 @@ jobs:
           persist-credentials: false
       # The pinned downloads. lib/tools.sh checks every tarball against lib/versions.sh when it fetches it, and a
       # new pin changes the key, so a cache hit is always the versions this commit asks for.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored everywhere and saved only on main, like the cargo caches.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
         with:
           path: |
             .bin
             .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make test
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .bin
+            .cache
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
   rust-fmt:
     name: rustfmt
@@ -168,6 +185,10 @@ jobs:
   # The tests run for the two targets a release is built for, in the dev profile. Building the tests builds the
   # binary, so this is also the pull request's proof that both targets compile and link. Nothing here installs a C
   # toolchain for musl: a dependency that needs one fails the Linux build, which is the point.
+  #
+  # The whole history is fetched, so the build number is counted here, on the pull request, and not first by
+  # rust-build on main. `make rust-stamp` then builds throwaway checkouts for the host and checks what build.rs
+  # makes of each: packed refs, modified sources, a shallow clone, no git, and the LG_BUILD_* variables.
   rust-test:
     name: test (${{ matrix.target }})
     needs: changes
@@ -188,6 +209,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install the pinned toolchain and the target
         run: |
           rustup toolchain install
@@ -203,9 +225,17 @@ jobs:
           bin="target/$TARGET/debug/lookingglass"
           "$bin" version
           "$bin" version --json
+          # A clean, full checkout: the build number is the commit count, and nothing is marked dirty.
+          commits=$(git rev-list --count HEAD)
+          commit=$(git rev-parse HEAD | cut -c1-7)
+          if ! "$bin" version | grep -Fq " build $commits ($commit "; then
+            echo "::error::the binary does not say build $commits at $commit"
+            exit 1
+          fi
           case $TARGET in
             *-musl) file "$bin" | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked' ;;
           esac
+      - run: make rust-stamp
 
   rust-deny:
     name: cargo-deny
