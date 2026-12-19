@@ -404,7 +404,7 @@ Eddie answered three questions while this note was being written:
 - **How the binary reaches the box:** "CI-built, but the box can build if it needs for testing or whatever." So a
   release is the only thing the live service runs, and `cargo build` in a development checkout stays supported.
 
-### Decided, 2026-12-18
+### Decided later the same day
 
 Eddie asked for the three open decisions to be resolved, and added: "It's a public repo so building often is free and
 probably fine. We need to use caching reasonably since Rust is so slow." Resolved as follows; where the text above
