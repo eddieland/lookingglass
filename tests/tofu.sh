@@ -206,6 +206,13 @@ eq "an unknown one has no value after" "$D" \
   "payload,,true"
 eq "a module address with a for_each key" "$D" \
   'res("module.group.terraform_data.member[\"bob\"]").actions.join()' delete
+D=$O/runs/example-root/20261217T151500Z-apply-bbbbbbb.json
+eq "an apply: what the plan could not know is there, read from the state after it" "$D" \
+  '[attr("terraform_data.fresh", "id").after, attr("terraform_data.settings", "output.visibility").after,
+    d.resources.flatMap((x) => x.attrs).filter((a) => a.unknown).length].join()' \
+  "bedc9983-f7d0-c52a-8c10-9b2ddb09c514,public,0"
+eq "an apply: a copy of a sensitive value is still hidden" "$D" \
+  'JSON.stringify(attr("terraform_data.hook", "output.auth"))' '{"path":"output.auth","sensitive":true}'
 D=$O/runs/example-root/20261217T180000Z-plan-eeeeeee.json
 eq "oversized: 200 of 252 attributes, and it says so" "$D" \
   '(({ attrs, attrs_total, attrs_truncated }) =>
