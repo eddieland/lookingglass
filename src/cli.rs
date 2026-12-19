@@ -13,7 +13,9 @@ use clap::builder::styling::{AnsiColor, Color, Style, Styles};
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
-use crate::color::ColorWhen;
+use crate::color::{ColorWhen, paint};
+use crate::config::{self, Level, Places};
+use crate::feature;
 use crate::version::BuildInfo;
 
 /// The exit code for success.
@@ -57,6 +59,31 @@ pub struct Cli {
 pub enum Command {
     /// Print the version, the build number and the commit this was built from.
     Version,
+    /// Read lookingglass.conf.
+    #[command(subcommand)]
+    Config(ConfigCommand),
+    /// For tests and feature scripts.
+    #[command(subcommand, hide = true)]
+    Debug(DebugCommand),
+}
+
+/// `lookingglass config …`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum ConfigCommand {
+    /// Read lookingglass.conf as data, as the Rust core will, and report every line it refuses and every value
+    /// that fails a check. Exit 1 on any failure.
+    Check,
+}
+
+/// `lookingglass debug …`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum DebugCommand {
+    /// Print each feature as its feature.toml resolves against the config, in the shell manifest's terms.
+    Features {
+        /// Also the features this box has not set up.
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 /// What the process was started with, beyond its arguments. `main` reads it once, and tests make it up.
@@ -71,7 +98,17 @@ pub struct Environment {
 }
 
 /// Runs the command line `args` (the program's name first), writing to `out` and `err`, and returns the exit code.
+/// The places come from this process's environment.
 pub fn run<I, T>(args: I, environment: Environment, out: &mut dyn Write, err: &mut dyn Write) -> u8
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_in(args, environment, &Places::from_process(), out, err)
+}
+
+/// [`run`], with the places given.
+pub fn run_in<I, T>(args: I, environment: Environment, places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> u8
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
@@ -84,6 +121,12 @@ where
     let color = cli.color.enabled(environment.stdout_terminal, environment.no_color);
     let written = match cli.command {
         Some(Command::Version) => version(&BuildInfo::current(), cli.json, color, out),
+        Some(Command::Config(ConfigCommand::Check)) => {
+            return coded(config_check(places, cli.json, color, out, err), err);
+        }
+        Some(Command::Debug(DebugCommand::Features { all })) => {
+            return coded(debug_features(places, all, cli.json, out, err), err);
+        }
         None if cli.json => {
             let error = Cli::command().error(ErrorKind::MissingSubcommand, "--json needs a command that supports it");
             return report(&error, cli.color, environment, out, err);
@@ -111,6 +154,106 @@ fn finish(written: io::Result<()>, err: &mut dyn Write) -> u8 {
             EXIT_FAILURE
         }
     }
+}
+
+/// [`finish`] for a command that decides its own exit code.
+fn coded(result: io::Result<u8>, err: &mut dyn Write) -> u8 {
+    match result {
+        Ok(code) => code,
+        Err(error) => finish(Err(error), err),
+    }
+}
+
+/// `lookingglass config check`: the file's problems, one a line, then a count; or one JSON document.
+fn config_check(places: &Places, json: bool, color: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let checked = match config::check(places) {
+        Ok(checked) => checked,
+        Err(error) => {
+            writeln!(err, "lookingglass: {error}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    let failed = checked.problems.iter().any(|p| p.level == Level::Fail);
+    if json {
+        writeln!(
+            out,
+            "{}",
+            serde_json::to_string(&checked.report()).map_err(io::Error::other)?
+        )?;
+    } else {
+        let (mut ok, mut warn, mut fail) = (0, 0, 0);
+        let mut line = |out: &mut dyn Write, level: &str, text: &str| -> io::Result<()> {
+            let style = match level {
+                "ok" => {
+                    ok += 1;
+                    Style::new().fg_color(Some(Color::Ansi(AnsiColor::Green)))
+                }
+                "warn" => {
+                    warn += 1;
+                    Style::new().fg_color(Some(Color::Ansi(AnsiColor::Yellow)))
+                }
+                _ => {
+                    fail += 1;
+                    Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red))).bold()
+                }
+            };
+            writeln!(
+                out,
+                "{}{:pad$}{text}",
+                paint(level, style, color),
+                "",
+                pad = 6 - level.len()
+            )
+        };
+        line(
+            out,
+            "ok",
+            &format!(
+                "read {}: {} lines, {} keys set",
+                checked.path.display(),
+                checked.lines,
+                checked.keys
+            ),
+        )?;
+        for problem in &checked.problems {
+            let level = if problem.level == Level::Fail { "FAIL" } else { "warn" };
+            line(out, level, &problem.to_string())?;
+        }
+        if !failed {
+            line(out, "ok", "every value passes the checks lib/config.sh makes")?;
+        }
+        writeln!(out, "config check: {ok} ok, {warn} warn, {fail} FAIL")?;
+    }
+    Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
+}
+
+/// `lookingglass debug features`: each feature's values as `KEY=value` lines, a blank line between features; or one
+/// JSON document.
+fn debug_features(places: &Places, all: bool, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let features = config::load(places)
+        .map_err(|error| error.to_string())
+        .and_then(|config| feature::discover(&places.features_path(), &config, all).map_err(|error| error.to_string()));
+    let features = match features {
+        Ok(features) => features,
+        Err(message) => {
+            writeln!(err, "lookingglass: {message}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    if json {
+        let document = serde_json::json!({ "schema": 1, "features": features });
+        writeln!(out, "{document}")?;
+    } else {
+        for (index, feature) in features.iter().enumerate() {
+            if index > 0 {
+                writeln!(out)?;
+            }
+            for line in feature.manifest_lines() {
+                writeln!(out, "{line}")?;
+            }
+        }
+    }
+    Ok(EXIT_OK)
 }
 
 /// The `--color` the arguments ask for, read without clap, for when clap stops before it has a [`Cli`] to give:
@@ -394,6 +537,131 @@ mod tests {
         let (code, _, err) = lg(&["--color"], PIPE);
         assert_eq!(code, EXIT_USAGE, "--color needs a value");
         assert!(!err.contains(ESC), "plain into a pipe");
+    }
+
+    /// Runs `lookingglass <args>` with the config `text` and the repository's features.
+    fn lg_conf(args: &[&str], text: &str, environment: Environment) -> (u8, String, String) {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let conf = dir.path().join("lookingglass.conf");
+        std::fs::write(&conf, text).expect("the config is written");
+        let places = Places {
+            home: Some("/home/portal".into()),
+            root: Some(env!("CARGO_MANIFEST_DIR").into()),
+            conf: Some(conf),
+            state: Some(dir.path().join(".run")),
+            ..Places::default()
+        };
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_in(
+            std::iter::once("lookingglass").chain(args.iter().copied()),
+            environment,
+            &places,
+            &mut out,
+            &mut err,
+        );
+        (
+            code,
+            String::from_utf8(out).expect("standard output is UTF-8"),
+            String::from_utf8(err).expect("standard error is UTF-8"),
+        )
+    }
+
+    const GOOD: &str = "ALLOWED_LOGINS=a@example.com\n";
+    const BAD: &str = "ALLOWED_LOGINS=*\nVAULT_PATH=$HOME/v\nFOO=1\n";
+
+    #[test]
+    fn config_check_passes_a_good_file() {
+        let (code, out, err) = lg_conf(&["config", "check"], GOOD, PIPE);
+        assert_eq!(code, EXIT_OK, "a good config passes");
+        assert_eq!(err, "", "nothing on standard error");
+        assert!(out.starts_with("ok    read "), "it says what it read: {out:?}");
+        assert!(
+            out.ends_with("config check: 2 ok, 0 warn, 0 FAIL\n"),
+            "and counts: {out:?}"
+        );
+    }
+
+    #[test]
+    fn config_check_lists_every_problem_and_fails() {
+        let (code, out, _) = lg_conf(&["config", "check"], BAD, PIPE);
+        assert_eq!(code, EXIT_FAILURE, "a refused line fails");
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(
+            lines[1].starts_with("FAIL  line 2: VAULT_PATH: '$' is refused"),
+            "{out}"
+        );
+        assert!(lines[2].starts_with("warn  line 3: FOO is not a key"), "{out}");
+        assert!(lines[3].starts_with("FAIL  ALLOWED_LOGINS in "), "{out}");
+        assert_eq!(lines[4], "config check: 1 ok, 1 warn, 2 FAIL", "{out}");
+    }
+
+    #[test]
+    fn config_check_colours_only_a_terminal() {
+        let (_, coloured, _) = lg_conf(&["config", "check"], BAD, TERMINAL);
+        assert!(coloured.contains(ESC), "a terminal is coloured");
+        for (args, environment) in [
+            (&["--color", "never", "config", "check"][..], TERMINAL),
+            (&["config", "check"][..], TERMINAL_NO_COLOR),
+            (&["config", "check"][..], PIPE),
+            (&["config", "check", "--json"][..], TERMINAL),
+        ] {
+            let (_, out, _) = lg_conf(args, BAD, environment);
+            assert!(!out.contains(ESC), "{args:?}: no escape sequence in {out:?}");
+        }
+    }
+
+    #[test]
+    fn config_check_json_is_one_document() {
+        let (code, out, _) = lg_conf(&["config", "check", "--json"], BAD, PIPE);
+        assert_eq!(code, EXIT_FAILURE, "still a failure");
+        assert_eq!(out.lines().count(), 1, "one line");
+        let value: serde_json::Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(value["schema"], 1, "the schema");
+        assert_eq!(value["ok"], false, "not ok");
+        assert_eq!(value["problems"][0]["level"], "fail", "the first problem fails");
+        assert_eq!(value["problems"][0]["line"], 2, "on line 2");
+    }
+
+    #[test]
+    fn config_check_without_a_file_says_so() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let places = Places {
+            home: Some("/h".into()),
+            conf: Some("/nonexistent/lookingglass.conf".into()),
+            ..Places::default()
+        };
+        let code = run_in(["lookingglass", "config", "check"], PIPE, &places, &mut out, &mut err);
+        assert_eq!(code, EXIT_FAILURE, "no file is a failure");
+        assert!(
+            String::from_utf8_lossy(&err).starts_with("lookingglass: no config at /nonexistent/lookingglass.conf"),
+            "the shell core's message"
+        );
+    }
+
+    #[test]
+    fn debug_features_prints_the_manifest_values() {
+        let (code, out, err) = lg_conf(&["debug", "features"], GOOD, PIPE);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""), "it succeeds");
+        assert!(out.starts_with("NAME=notes\nROUTE=/notes\n"), "notes first: {out}");
+        assert!(!out.contains("NAME=tofu"), "tofu is off without TOFU_DROP_DIR");
+        let (_, all, _) = lg_conf(&["debug", "features", "--all"], GOOD, PIPE);
+        assert!(all.contains("NAME=tofu\n"), "--all lists it");
+        assert!(all.contains("ENABLED=no"), "as off");
+        let (_, json, _) = lg_conf(&["debug", "features", "--json"], GOOD, PIPE);
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(value["features"][0]["name"], "notes", "the JSON has the features");
+        let (code, _, err) = lg_conf(&["debug", "features"], BAD, PIPE);
+        assert_eq!(code, EXIT_FAILURE, "a bad config stops it");
+        assert!(err.contains("line 2: VAULT_PATH"), "with the first problem: {err}");
+    }
+
+    #[test]
+    fn debug_is_not_in_the_help() {
+        let (_, out, _) = lg(&["--help"], PIPE);
+        assert!(!out.contains("debug"), "a hidden command: {out}");
+        assert!(out.contains("config"), "config is listed");
     }
 
     /// A stream that refuses every write with `kind`.
