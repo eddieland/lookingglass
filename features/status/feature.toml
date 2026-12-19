@@ -1,0 +1,9 @@
+# The feature for the Rust core: features/notes/feature.toml describes the format.
+name = "status"
+route = "/status"
+build = "./build.sh"
+interval = { key = "STATUS_INTERVAL", default = 60 }
+title = "Status"
+summary = "Checks on this box"
+slash = "both"
+root_files = ["status.json"]
