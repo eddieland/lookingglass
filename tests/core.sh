@@ -4,7 +4,8 @@
 # depend on the real features building. Runs the server (the pinned release's, or LG_HTTP_BIN) on a free
 # 127.0.0.1 port and on a socket in a temp dir.
 # LG_BUILD_BIN names a lookingglass binary to build with in place of the shell (`make rust-build`): the same
-# checks read either.
+# checks read either. LG_SERVE_BIN names one to run `serve` with (`make rust-serve`): the scheduler and the server
+# are then one process, so the checks of a separate server process become checks of the builds it leaves.
 # shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
 set -u
 
@@ -984,8 +985,22 @@ leftovers() {
   # shellcheck disable=SC2009  # pgrep cannot print the full command line portably
   ps -A -o pid,args | grep -e "$T_TMP" -e 'sleep 3117' | grep -v -e grep -e "tests/core.sh" || :
 }
+# serve_cli: `lookingglass serve`, by the shell or by LG_SERVE_BIN under the shim's umask. It execs, so the pid
+# is the supervisor's.
+serve_cli() {
+  if [ -n "${LG_SERVE_BIN:-}" ]; then
+    beta_timeout_toml
+    umask 077
+    exec "$LG_SERVE_BIN" serve
+  fi
+  exec "$LG" serve
+}
+# server_pid: the process that answers HTTP: the shell supervisor's child, or the Rust serve itself.
+server_pid() {
+  if [ -n "${LG_SERVE_BIN:-}" ]; then echo "$serve"; else cat "$LG_STATE/http.pid"; fi
+}
 start_serve() {
-  "$LG" serve >>"$T_TMP/serve.log" 2>&1 &
+  (serve_cli) >>"$T_TMP/serve.log" 2>&1 &
   serve=$!
   t_kill_later "$serve"
   wait_until 30 answers
@@ -1026,7 +1041,7 @@ if start_serve; then
   expect "serve: its last good build is still served" 200 /beta -H "$LOGIN"
   check "serve: the supervisor survives failing builds" kill -s 0 "$serve"
 
-  "$LG" serve >"$T_TMP/serve2.log" 2>&1
+  (serve_cli) >"$T_TMP/serve2.log" 2>&1
   is "$?" 1 "serve: a second serve refuses to start"
   check "serve: and says who holds the lock" grep -q "already running (pid $serve" "$T_TMP/serve2.log"
   expect "serve: the first one is untouched" 200 /alpha/ -H "$LOGIN"
@@ -1045,7 +1060,7 @@ if start_serve; then
   check "serve: the slow build still holds its lock" test -d "$LG_STATE/build/beta.lock"
 
   # TERM in the middle of a long build: everything stops, nothing is left.
-  server=$(cat "$LG_STATE/http.pid")
+  server=$(server_pid)
   kill -s TERM "$serve"
   wait_until 20 gone "$serve"
   wait "$serve" 2>/dev/null
@@ -1067,11 +1082,19 @@ if start_serve; then
   ok "serve: a stale serve.pid is replaced"
   is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: the lock names the new supervisor"
   check "serve: the feature whose build was stopped builds again" wait_until 10 state_is beta ok
-  server=$(cat "$LG_STATE/http.pid")
-  kill -s KILL "$server"
-  wait_until 10 gone "$serve"
-  wait "$serve" 2>/dev/null
-  is "$?" 1 "serve: exits 1 when the server dies"
+  if [ -n "${LG_SERVE_BIN:-}" ]; then
+    # No server of its own to die: a plain stop, and the next case starts afresh.
+    kill -s TERM "$serve"
+    wait_until 20 gone "$serve"
+    wait "$serve" 2>/dev/null
+    is "$?" 0 "serve: TERM again is a clean stop"
+  else
+    server=$(server_pid)
+    kill -s KILL "$server"
+    wait_until 10 gone "$serve"
+    wait "$serve" 2>/dev/null
+    is "$?" 1 "serve: exits 1 when the server dies"
+  fi
   is "$(leftovers)" "" "serve: no process is left after the server died"
   check_fails "serve: serve.pid is removed after the server died" test -e "$LG_STATE/serve.pid"
 else
@@ -1079,15 +1102,24 @@ else
   cat "$T_TMP/serve.log"
 fi
 
-# SIGKILL of the supervisor orphans the server; the next start must stop it before it binds.
+# SIGKILL of the supervisor orphans its server (the shell's) or a running build (the Rust serve's); the next start
+# must stop it.
 if start_serve; then
-  orphan=$(cat "$LG_STATE/http.pid")
+  if [ -n "${LG_SERVE_BIN:-}" ]; then
+    echo slow >"$LG_T/beta.mode"
+    wait_until 15 beta_building || fail "serve: the slow build started before the SIGKILL"
+    orphan=$(pgrep -f 'sleep 3117' | head -n 1)
+  else
+    orphan=$(cat "$LG_STATE/http.pid")
+  fi
   kill -s KILL "$serve"
   wait "$serve" 2>/dev/null
   t_kill_later "$orphan"
-  sleep 3 # let a build that was running finish
-  if start_serve && wait_until 15 new_server "$orphan"; then
-    check "serve: a server orphaned by SIGKILL is stopped by the next start" gone "$orphan"
+  check "serve: SIGKILL leaves it running" kill -s 0 "$orphan"
+  echo ok >"$LG_T/beta.mode"
+  [ -n "${LG_SERVE_BIN:-}" ] || sleep 3 # let a build that was running finish
+  if start_serve && { [ -n "${LG_SERVE_BIN:-}" ] || wait_until 15 new_server "$orphan"; }; then
+    check "serve: what SIGKILL orphaned is stopped by the next start" wait_until 15 gone "$orphan"
     # A scheduled job that is still in its fingerprint command holds no lock. A lock on its feature then belongs
     # to another build (a hand-run one), and the stop must leave it and its tmp dir alone.
     slow_fp 3117

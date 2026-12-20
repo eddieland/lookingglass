@@ -56,6 +56,11 @@ esac
 if [ "$lg_impl" = rust ]; then
   lg_rust=$(lg_release_bin)
   if [ -n "$lg_rust" ] && [ -x "$lg_rust" ]; then
+    # The binary downloads nothing: serve's builds need the pinned Node, fetched here as the shell's serve does.
+    if [ "$cmd" = serve ]; then
+      lg_load_config
+      lg_tools_ensure
+    fi
     exec "$lg_rust" "$@"
   fi
   [ -z "${LG_IMPL:-}" ] ||

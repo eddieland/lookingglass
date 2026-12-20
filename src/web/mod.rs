@@ -483,9 +483,56 @@ pub fn run(site: Site, listen: &Listen) -> Result<(), StartError> {
         .enable_all()
         .build()
         .map_err(|e| StartError::Io("cannot start the runtime".to_owned(), e))?;
-    runtime.block_on(serve(Arc::new(site), listen))
+    runtime.block_on(async {
+        let mut signals = Signals::new().map_err(|e| StartError::Io("cannot watch for signals".to_owned(), e))?;
+        let bound = bind(listen).await?;
+        serve_on(Arc::new(site), bound, async move {
+            signals.next().await;
+        })
+        .await;
+        Ok(())
+    })
 }
 
+/// The stop signals, TERM, INT and HUP, watched from the moment this is made: one that arrives before anything
+/// waits on it is kept, not lost. Needs a running Tokio runtime.
+#[derive(Debug)]
+pub struct Signals {
+    term: tokio::signal::unix::Signal,
+    int: tokio::signal::unix::Signal,
+    hup: tokio::signal::unix::Signal,
+}
+
+impl Signals {
+    /// Starts watching.
+    ///
+    /// # Errors
+    ///
+    /// When the runtime cannot install a handler.
+    pub fn new() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            term: signal(SignalKind::terminate())?,
+            int: signal(SignalKind::interrupt())?,
+            hup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    /// The next one to arrive, by its name without `SIG`.
+    pub async fn next(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.term.recv() => "TERM",
+            _ = self.int.recv() => "INT",
+            _ = self.hup.recv() => "HUP",
+        }
+    }
+}
+
+/// A listener that is bound and not yet served: [`bind`] then [`serve_on`].
+#[derive(Debug)]
+pub struct Bound(Listener);
+
+#[derive(Debug)]
 enum Listener {
     Unix(UnixListener, PathBuf),
     Tcp(TcpListener),
@@ -523,19 +570,29 @@ fn bind_unix(socket: &Path) -> Result<Listener, StartError> {
     Ok(Listener::Unix(listener, socket.to_path_buf()))
 }
 
-async fn serve(site: Arc<Site>, listen: &Listen) -> Result<(), StartError> {
-    let listener = match listen {
+/// Binds `listen`: the unix socket, mode 0600 in a directory only this account can write, or `127.0.0.1:PORT`.
+///
+/// # Errors
+///
+/// When it cannot listen.
+pub async fn bind(listen: &Listen) -> Result<Bound, StartError> {
+    Ok(Bound(match listen {
         Listen::Unix(socket) => bind_unix(socket)?,
         Listen::Tcp(port) => Listener::Tcp(
             TcpListener::bind(("127.0.0.1", *port))
                 .await
                 .map_err(|e| StartError::Io(format!("cannot listen on 127.0.0.1:{port}"), e))?,
         ),
-    };
+    }))
+}
+
+/// Serves `site` on `bound` until `stop` completes; then removes the socket, ends the event streams and gives the
+/// open connections a few seconds to finish.
+pub async fn serve_on(site: Arc<Site>, bound: Bound, stop: impl Future<Output = ()>) {
+    let Bound(listener) = bound;
     site.events.watch();
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     let mut connections = tokio::task::JoinSet::new();
-    let stop = stop_signal();
     tokio::pin!(stop);
     loop {
         let Ok(permit) = Arc::clone(&slots).acquire_owned().await else {
@@ -568,7 +625,6 @@ async fn serve(site: Arc<Site>, listen: &Listen) -> Result<(), StartError> {
     // Every stream ends now, so the grace period is not spent waiting on them.
     site.events.close();
     let _ignored = tokio::time::timeout(GRACE, async { while connections.join_next().await.is_some() {} }).await;
-    Ok(())
 }
 
 type Io = TokioIo<Box<dyn Stream>>;
@@ -586,22 +642,6 @@ async fn accept(listener: &Listener) -> Option<(Io, String)> {
             let (stream, peer) = listener.accept().await.ok()?;
             Some((TokioIo::new(Box::new(stream)), peer.ip().to_string()))
         }
-    }
-}
-
-async fn stop_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut term), Ok(mut int), Ok(mut hup)) = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-        signal(SignalKind::hangup()),
-    ) else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = term.recv() => {}
-        _ = int.recv() => {}
-        _ = hup.recv() => {}
     }
 }
 

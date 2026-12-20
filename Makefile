@@ -107,9 +107,10 @@ rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, 
 	LG_OPS_BIN="$(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass" tests/ops.sh
 
 .PHONY: rust-build-parity
-rust-build-parity: ## Run tests/core.sh with the binary building the features in place of the shell's builder
+rust-build-parity: ## Run tests/core.sh with the binary building the features and running serve
 	cargo build --locked $(CARGO_TARGET)
-	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_BUILD_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
+	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_BUILD_BIN="$(RUST_DEBUG_BIN)" LG_SERVE_BIN="$(RUST_DEBUG_BIN)" \
+		LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
 
 .PHONY: rust-deny
 rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)
