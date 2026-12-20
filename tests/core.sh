@@ -1156,7 +1156,8 @@ t_kill_later "$serve"
 if wait_until 30 answers; then
   ok "serve: rust without a binary still serves"
   check "serve: through Caddy, and says so" grep -q "serving with Caddy instead" "$T_TMP/serve.log"
-  check "serve: the log names Caddy as the server" grep -q "(Caddy pid" "$T_TMP/serve.log"
+  # Written once serve's own readiness check passes, which can be just after the port first answers.
+  check "serve: the log names Caddy as the server" wait_until 15 grep -q "(Caddy pid" "$T_TMP/serve.log"
   kill -s TERM "$serve"
   wait_until 20 gone "$serve"
   wait "$serve" 2>/dev/null
