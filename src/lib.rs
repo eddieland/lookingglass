@@ -7,7 +7,9 @@
 //! The library holds the logic and the binary in `main.rs` only gathers what the process was given (arguments,
 //! whether the streams are terminals, `NO_COLOR`), so tests call the library directly.
 
+pub mod build;
 pub mod cli;
+pub mod clock;
 pub mod color;
 pub mod config;
 pub mod doctor;

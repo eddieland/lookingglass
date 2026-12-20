@@ -189,10 +189,10 @@ pub fn run(config: &Config, features: &[Feature], service: &ServiceEnv, env: &Do
 
 /// The pins in `lib/versions.sh`: its plain `KEY=value` lines.
 #[derive(Debug, Default)]
-struct Versions(Vec<(String, String)>);
+pub(crate) struct Versions(Vec<(String, String)>);
 
 impl Versions {
-    fn read(root: &Path) -> Self {
+    pub(crate) fn read(root: &Path) -> Self {
         let text = fs::read_to_string(root.join("lib/versions.sh")).unwrap_or_default();
         Self(
             text.lines()
@@ -209,7 +209,7 @@ impl Versions {
         )
     }
 
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.0
             .iter()
             .rev()
@@ -228,24 +228,31 @@ fn said(program: &Path, args: &[&str]) -> String {
     process::run(program, args).map_or_default(|ran| ran.text_if_ok().to_owned())
 }
 
+/// The pinned Node in the cache, `<cache>/node/node-v<version>-<os>-<arch>/bin/node`, as the shell looks for it.
+pub(crate) fn pinned_node(cache: &Path, version: &str) -> Option<PathBuf> {
+    let dir = cache.join("node");
+    let prefix = format!("node-v{version}-");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .rev()
+        .map(|name| dir.join(name).join("bin/node"))
+        .find(|f| executable(f))
+}
+
 fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
     let node_version = versions.get("LG_NODE_VERSION").unwrap_or_default();
-    let node = env.node.clone().filter(|n| executable(n)).or_else(|| {
-        let dir = env.cache().join("node");
-        let prefix = format!("node-v{node_version}-");
-        let mut names: Vec<String> = fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.starts_with(&prefix))
-            .collect();
-        names.sort();
-        names
-            .iter()
-            .rev()
-            .map(|name| dir.join(name).join("bin/node"))
-            .find(|f| executable(f))
-    });
+    let node = env
+        .node
+        .clone()
+        .filter(|n| executable(n))
+        .or_else(|| pinned_node(&env.cache(), node_version));
     match node {
         None => report.fail(format!(
             "node {} is not installed: run ./lookingglass install",
