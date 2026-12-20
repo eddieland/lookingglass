@@ -219,6 +219,44 @@ fn the_api() {
 }
 
 #[test]
+fn the_event_route() {
+    let f = fixture();
+    let events = ask(&f.site, "/api/v1/events");
+    assert_eq!(events.status, StatusCode::OK, "events");
+    assert_eq!(events.header("content-type"), "text/event-stream", "its type");
+    assert_eq!(events.header("cache-control"), "no-store", "never cached");
+    assert_eq!(events.header("x-content-type-options"), "nosniff", "the common headers");
+    let refused = ask_with(&f.site, &Method::GET, "/api/v1/events", &[]);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "no login, no stream");
+    assert_eq!(
+        refused.header("content-type"),
+        "text/html; charset=utf-8",
+        "the 403 page"
+    );
+    let request = |login: bool| {
+        let builder = Request::builder().uri("/api/v1/events");
+        let builder = if login {
+            builder.header(auth::LOGIN_HEADER, LOGIN)
+        } else {
+            builder
+        };
+        builder.body(()).expect("a request")
+    };
+    let (marked, _) = f.site.respond(&request(true));
+    assert!(marked.extensions().get::<Streams>().is_some(), "the stream is marked");
+    let (denied, _) = f.site.respond(&request(false));
+    assert!(
+        denied.extensions().get::<Streams>().is_none(),
+        "a 403 is never a stream"
+    );
+    assert_eq!(
+        ask(&f.site, "/api/v1/events/").status,
+        StatusCode::NOT_FOUND,
+        "only the one path"
+    );
+}
+
+#[test]
 fn only_get_and_head_pass() {
     let f = fixture();
     for method in [

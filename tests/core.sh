@@ -850,6 +850,28 @@ if start_caddy; then
   expect "api: portal.json" "$(want 404 200)" /api/v1/portal.json -H "$LOGIN"
   expect "api: a feature's own JSON" "$(want 404 200)" /api/v1/beta.json -H "$LOGIN"
   expect "api: behind auth" 403 /api/v1/portal.json
+  expect "api: the event stream, its headers" "$(want 404 200)" /api/v1/events -I -H "$LOGIN"
+  expect "api: the event stream is behind auth" 403 /api/v1/events
+  if [ "$T_HTTP_BACKEND" = rust ]; then
+    lg_curl_backend /api/v1/events -sN -H "$LOGIN" >"$T_TMP/events" 2>/dev/null &
+    events=$!
+    t_kill_later "$events"
+    if wait_until 5 grep -q '^event: hello' "$T_TMP/events"; then
+      ok "events: a stream starts with a hello"
+      check "events: the hello has every feature" grep -q '"feature":"gamma"' "$T_TMP/events"
+      lg_feature_build alpha --force 2>/dev/null
+      if wait_until 5 grep -q '^data: {"feature":"alpha","state":"ok"' "$T_TMP/events"; then
+        ok "events: a published build is an event"
+      else
+        fail "events: a published build is an event"
+      fi
+      check_fails "events: no count and no reason" grep -q 'count\|reason' "$T_TMP/events"
+    else
+      fail "events: a stream starts with a hello"
+    fi
+    kill "$events" 2>/dev/null
+    wait "$events" 2>/dev/null
+  fi
   expect "headers: GET /" 200 / -H "$LOGIN"
   is "$(header Content-Security-Policy)" "$LG_PORTAL_CSP" "portal pages have the strict policy"
   is "$(header X-Content-Type-Options)/$(header X-Frame-Options)/$(header Referrer-Policy)" \

@@ -71,8 +71,9 @@ extractors: the router takes one, and only an `Auth` makes one.
 - **HTTP/1.1 only.** `tailscale serve` speaks HTTP/1.1 to its backend. h2c is off, so there is no second parser to
   review.
 - **Limits:** headers read within 10 s; at most 16 KB and 100 fields of headers (431 beyond); at most 256 open
-  connections (new ones wait in the accept queue). hyper has no idle or write timeout of its own; until the
-  server wraps its connections in one, the header timeout is the only clock, and `tailscale serve` is the only
+  connections (new ones wait in the accept queue). hyper has no idle or write timeout of its own. The event
+  stream (design/live.md) has its own: at most 32 streams, a write that waits 10 s ends one, and none lives past an
+  hour. For every other response the header timeout is still the only clock, and `tailscale serve` is the only
   client that can hold a connection open.
 - **Bodies are never read.** A GET or HEAD may carry one; hyper discards up to 64 KB of it and closes the
   connection after a larger one.
