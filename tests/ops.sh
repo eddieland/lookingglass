@@ -870,7 +870,11 @@ scene running tcp
 doctor_tcp
 rc_is "all good on tcp" 0
 has "node at the pin" '^ok    node v[0-9.]* (pinned)$'
-has "caddy at the pin" '^ok    caddy v[0-9.]* (pinned)$'
+if [ "$T_HTTP_BACKEND" = caddy ]; then
+  has "caddy at the pin" '^ok    caddy v[0-9.]* (pinned)$'
+else
+  lacks "caddy is not checked when it does not serve" '^[a-zA-Z]* *caddy '
+fi
 has "lookingglass at the pin" '^ok    lookingglass build [0-9]* (pinned)$'
 has "tailscale login state" '^ok    tailscale is logged in and connected$'
 has "vault" '^ok    vault path .* is readable$'
@@ -983,11 +987,14 @@ doctor_tcp
 rc_is "service not installed" 1
 has "it FAILs" '^FAIL  service is not installed'
 
+# Caddy's own checks, run only while it is the server.
+conf HTTP_BACKEND=caddy
 scene running tcp
 REAL_CADDY=$LG_CADDY
 LG_CADDY="$FAKE_DIR/caddy-old"
 doctor_tcp
 LG_CADDY=$REAL_CADDY
+conf
 rc_is "caddy at the wrong version" 1
 has "it FAILs" "^FAIL  caddy at .* says 'v2.0.0', the pin is v"
 
@@ -999,6 +1006,7 @@ rc_is "no tailscale CLI" 1
 has "CLI FAILs" '^FAIL  tailscale CLI not found$'
 has "Funnel cannot be vouched for" '^FAIL  Funnel state unknown'
 
+conf HTTP_BACKEND=caddy
 scene running tcp
 sed 's/bind 127.0.0.1/bind 0.0.0.0/' "$LG_STATE/Caddyfile" >"$T_TMP/cf" && cp "$T_TMP/cf" "$LG_STATE/Caddyfile"
 doctor_tcp
