@@ -29,6 +29,8 @@
   var skew = 0; // browser clock minus server clock, so a wrong phone clock does not read as stale
   var busy = false;
   var timer = 0;
+  var live = false; // the event stream is open: it says when to fetch, and the timer is only a fallback
+  var LIVE_POLL = 300; // seconds between fetches while the stream is open
 
   function $(sel, root) {
     return (root || document).querySelector(sel);
@@ -383,7 +385,7 @@
 
   function schedule() {
     clearTimeout(timer);
-    var s = data ? Math.min(Math.max(data.interval, 5), 3600) : 60;
+    var s = live ? LIVE_POLL : data ? Math.min(Math.max(data.interval, 5), 3600) : 60;
     timer = setTimeout(function () {
       if (!document.hidden) load();
     }, s * 1000);
@@ -422,9 +424,35 @@
       });
   }
 
+  // The Rust server's event stream (design/live.md) says when a build has published, so the page fetches then
+  // instead of on a timer. Where there is none (Caddy answers 404, or 503 when too many are open) the browser
+  // gives up on it and the timer goes on as before.
+  function listen() {
+    if (typeof EventSource !== "function") return;
+    var events;
+    try {
+      events = new EventSource("/api/v1/events");
+    } catch (e) {
+      return; // a page opened from disk, as the gallery is
+    }
+    events.addEventListener("open", function () {
+      live = true;
+      schedule();
+    });
+    events.addEventListener("error", function () {
+      if (!live) return;
+      live = false;
+      schedule();
+    });
+    events.addEventListener("build", function () {
+      if (!document.hidden) load();
+    });
+  }
+
   function start() {
     render();
     load();
+    listen();
     setInterval(function () {
       if (!document.hidden) render();
     }, TICK);

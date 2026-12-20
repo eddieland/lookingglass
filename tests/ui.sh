@@ -199,9 +199,11 @@ css=$ROOT/site/assets/lg.css
 check "status.js sets text with textContent" has "$js" 'textContent'
 check_fails "status.js never builds markup from strings" \
   grep -Eq 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function' "$js"
-check_fails "status.js sends nothing but a GET of /status.json" \
+check_fails "status.js sends nothing but a GET of /status.json and of the event stream" \
   grep -Eq 'XMLHttpRequest|sendBeacon|WebSocket|method:' "$js"
 is "status.js fetches exactly one address" "$(grep -c 'fetch(' "$js")" 1
+is "status.js opens exactly one event stream" "$(grep -c 'new EventSource(' "$js")" 1
+check "status.js listens to /api/v1/events" has "$js" 'new EventSource("/api/v1/events")'
 check "status.js fetches /status.json uncached" has "$js" 'fetch("/status.json", { cache: "no-store"'
 check_fails "the prototype's hooks are gone" grep -Eq 'LG_FIXTURE|data-theme|hashchange' "$js" "$css"
 check "lg.css follows prefers-color-scheme" has "$css" '@media (prefers-color-scheme: dark)'

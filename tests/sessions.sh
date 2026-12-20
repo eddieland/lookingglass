@@ -755,6 +755,9 @@ check_fails "sessions.js never writes markup or evaluates text" grep -Eq "$MARKU
 check_fails "sessions.js fetches one same-origin document and nothing else" \
   sh -c 'grep -E "fetch\(|XMLHttpRequest|WebSocket|sendBeacon|https?://" "$1" | grep -qv "fetch(JSON_URL"' sh \
   "$FEATURE/page/sessions.js"
+check "sessions.js opens one event stream, the portal's" sh -c \
+  '[ "$(grep -c "new EventSource(" "$1")" -eq 1 ] && grep -q "new EventSource(\"/api/v1/events\")" "$1"' sh \
+  "$FEATURE/page/sessions.js"
 check_fails "sessions.css names no other host and imports nothing" grep -Eq 'url\(|@import|https?:' \
   "$FEATURE/page/sessions.css"
 
