@@ -27,7 +27,7 @@ const KEYS: &[(&str, &str)] = &[
     ("LISTEN", "auto"),
     ("SOCKET_PATH", "~/.local/state/lookingglass/caddy.sock"),
     ("PORT", "8484"),
-    ("HTTP_BACKEND", "caddy"),
+    ("HTTP_BACKEND", "rust"),
     ("TS_HTTPS_PORT", "443"),
     ("NOTES_INTERVAL", "900"),
     ("STATUS_INTERVAL", "60"),
@@ -635,7 +635,7 @@ mod tests {
         let config = checked.config.expect("a login is enough");
         for (key, want) in [
             ("PORT", "8484"),
-            ("HTTP_BACKEND", "caddy"),
+            ("HTTP_BACKEND", "rust"),
             ("SOCKET_PATH", "/home/portal/.local/state/lookingglass/caddy.sock"),
             ("TOFU_DROP_DIR", ""),
             ("TOFU_INTERVAL", "60"),

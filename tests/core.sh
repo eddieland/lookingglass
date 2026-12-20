@@ -1137,5 +1137,33 @@ else
   fail "serve: starts a third time; see the log below"
   cat "$T_TMP/serve.log"
 fi
+rm -rf "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
+plain_fp
+
+# HTTP_BACKEND=rust, the default, on a box without the binary: while Caddy is still here, serve uses it. Offline,
+# with a cache that holds Node but no release, so nothing can be fetched in its place.
+mkdir -p "$T_TMP/cache-nobin"
+ln -s "${LG_CACHE:-$T_ROOT/.cache}/node" "$T_TMP/cache-nobin/node"
+t_conf HTTP_BACKEND=rust
+lg_load_config
+: >"$T_TMP/serve.log"
+(
+  unset LG_HTTP_BIN LG_RELEASE_BIN LG_SITE_BIN
+  LG_OFFLINE=1 LG_CACHE=$T_TMP/cache-nobin exec "$LG" serve
+) >>"$T_TMP/serve.log" 2>&1 &
+serve=$!
+t_kill_later "$serve"
+if wait_until 30 answers; then
+  ok "serve: rust without a binary still serves"
+  check "serve: through Caddy, and says so" grep -q "serving with Caddy instead" "$T_TMP/serve.log"
+  # Written once serve's own readiness check passes, which can be just after the port first answers.
+  check "serve: the log names Caddy as the server" wait_until 15 grep -q "(Caddy pid" "$T_TMP/serve.log"
+  kill -s TERM "$serve"
+  wait_until 20 gone "$serve"
+  wait "$serve" 2>/dev/null
+else
+  fail "serve: rust without a binary still serves; see the log below"
+  cat "$T_TMP/serve.log"
+fi
 
 t_summary

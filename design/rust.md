@@ -296,7 +296,7 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | 7  | `doctor`. Route `status`, `logs` and `doctor`, once Eddie has run `config check` on the live file | The 78 doctor checks under both implementations, unedited         |
 | 8  | [`design/http.md`](http.md) and the auth review. No code                                                | Eddie's merge                                                         |
 | 9  | The Rust server behind `HTTP_BACKEND=caddy\|rust`, default `caddy`, started by the shell supervisor as its child in Caddy's place; `/api/v1` | Every route assertion against both backends on both transports, plus the new negative tests |
-| 10 | Flip the default to `rust`                                                                    | `doctor` on the box, run by Eddie                                     |
+| 10 | Flip the default to `rust`; without the binary, serve falls back to Caddy until PR 11           | `doctor` on the box; the forged-header check below, done on the box     |
 | 11 | Remove Caddy, its generator and its pins                                                      | The suite on Rust alone                                               |
 | 12 | `build`: the feature runner, publish, state files; the site render stays shell until design/live.md | The core-internal build checks through the binary (`make rust-build-parity`); the four feature suites through the Rust builder |
 | 13 | `serve`: the scheduler and the server in one process                                          | The 39 black-box serve checks; no orphans after SIGKILL; the backwards-clock guard |
