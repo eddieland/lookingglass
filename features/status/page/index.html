@@ -4,13 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>Status · @LG_SITE_TITLE@</title>
+    <title>Status · {{ site_title }}</title>
     <link rel="icon" href="/assets/icon.png" />
     <link rel="stylesheet" href="/assets/lg.css" />
     <script src="/assets/status.js"></script>
   </head>
   <body>
-    @LG_BAR@
+    {% include "bar.html" %}
     <main class="lg-wrap lg-page">
       <section class="lg-verdict" data-state="loading" aria-live="polite">
         <h1>Reading status…</h1>
@@ -24,7 +24,7 @@
       <p class="lg-notice" data-lg-stale hidden></p>
       <div class="lg-groups" id="lg-groups"></div>
       <p class="lg-meta">
-        <span class="lg-host"></span>updates every <span class="lg-interval">@LG_STATUS_INTERVAL@</span> s ·
+        <span class="lg-host"></span>updates every <span class="lg-interval">{{ status_interval }}</span> s ·
         <a href="/status.json">status.json</a>
       </p>
     </main>

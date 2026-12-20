@@ -4,12 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>503 · @LG_SITE_TITLE@</title>
+    <title>503 · {{ site_title }}</title>
     <link rel="icon" href="/assets/icon.png" />
     <link rel="stylesheet" href="/assets/lg.css" />
   </head>
   <body>
-    @LG_BAR@
+    {% include "bar.html" %}
     <main class="lg-wrap lg-page">
       <section class="lg-verdict" data-state="unknown">
         <h1>This page has not been built yet</h1>

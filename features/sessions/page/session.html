@@ -4,14 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>Session · @LG_SITE_TITLE@</title>
+    <title>Session · {{ site_title }}</title>
     <link rel="icon" href="/assets/icon.png" />
     <link rel="stylesheet" href="/assets/lg.css" />
     <link rel="stylesheet" href="/sessions/sessions.css" />
     <script src="/sessions/sessions.js"></script>
   </head>
   <body data-lgs-page="session">
-    @LG_BAR@
+    {% include "bar.html" %}
     <main class="lg-wrap lg-page">
       <p class="lgs-back"><a href="/sessions">All sessions</a></p>
       <section class="lg-verdict lgs-title" data-state="loading" aria-live="polite">
