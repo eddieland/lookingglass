@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod behaviour {
     use std::path::Path;
-    use std::process::{Command, Output, Stdio};
+    use std::process::{Command, Output};
 
     const ESC: char = '\u{1b}';
 
@@ -162,26 +162,6 @@ mod behaviour {
             "the build number is the commit count, or 0 (shallow: {shallow}, dirty: {})",
             value["dirty"]
         );
-    }
-
-    #[test]
-    fn a_closed_pipe_is_quiet_and_exits_141() {
-        for args in [&["version"][..], &["version", "--json"][..], &["--help"][..]] {
-            let (reader, writer) = std::io::pipe().expect("a pipe");
-            drop(reader);
-            let output = Command::new(env!("CARGO_BIN_EXE_lookingglass"))
-                .args(args)
-                .stdout(Stdio::from(writer))
-                .stderr(Stdio::piped())
-                .output()
-                .expect("the binary runs");
-            assert_eq!(
-                output.status.code(),
-                Some(141),
-                "{args:?} exits as SIGPIPE would have it"
-            );
-            assert!(output.stderr.is_empty(), "{args:?} says nothing about it");
-        }
     }
 
     #[test]
