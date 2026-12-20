@@ -2,7 +2,7 @@
 
 This is PR 8 of [design/rust.md](rust.md): the design of the server that replaces Caddy, and the review of its auth
 check, before any of its code. It ships no code. Eddie's merge accepts it; PR 9 builds it behind
-`HTTP_BACKEND=caddy|rust` (default `caddy`), PR 10 flips the default, PR 11 removes Caddy.
+`HTTP_BACKEND=caddy|rust`, default `rust` since PR 10; PR 11 removes Caddy.
 
 Every route is read-only and nothing is served before the auth check. Re-implementing that check is the worst
 mistake available in the migration (design/rust.md, "Risks"), so this note fixes the contract first, and the code
@@ -233,6 +233,13 @@ supervised-trial setup of design/rust.md, on its own port):
 2. `curl -H 'Tailscale-User-Login: someone-else@example.com' https://<host>:<port>/`: it loads as Eddie, because
    serve replaced the header. If it is 403, serve passed the forged copy on: stop, and keep Caddy.
 3. From a tagged device, if there is one: 403.
+
+**What was done instead (2026-12-20).** Eddie waived the check from a phone: no client reaches the box except over the
+tailnet. On the box, two requests to the portal's tailnet address (`https://<host>:8443/`) carried a forged
+`Tailscale-User-Login` with a made-up value, once in each case. Both got 403, and Caddy's access log shows the login
+it received as empty for both: `tailscale serve` removed the forged header rather than passing it on, and the box, a
+device with no user identity, got none set. So the server only ever sees the header serve writes, whichever server
+it is. Not checked: a request from a user's device, where serve sets the header to that user's login.
 
 ## What changes from Caddy
 

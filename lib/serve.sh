@@ -180,14 +180,18 @@ lg_cmd_serve() {
   # HTTP_BACKEND=rust: the binary's own server (design/http.md) takes Caddy's place, and its pid Caddy's file.
   # LG_HTTP_BIN names another binary: the tests' own build.
   _sv_server=Caddy
-  if [ "${HTTP_BACKEND:-caddy}" = rust ]; then
-    _sv_server='the HTTP server'
+  _sv_backend=${HTTP_BACKEND:-rust}
+  if [ "$_sv_backend" = rust ]; then
     _sv_http=${LG_HTTP_BIN:-${LG_RELEASE_BIN:-}}
-    if [ -z "$_sv_http" ] || [ ! -x "$_sv_http" ]; then
-      lg_log "HTTP_BACKEND=rust, but no lookingglass binary is installed, so there is nothing to serve"
-      exit 1
+    if [ -n "$_sv_http" ] && [ -x "$_sv_http" ]; then
+      _sv_server='the HTTP server'
+    else
+      # While Caddy is still here (until PR 11), a box without the binary keeps serving through it.
+      lg_log "HTTP_BACKEND=rust, but no lookingglass binary is installed: serving with Caddy instead"
+      _sv_backend=caddy
     fi
-  elif ! lg_caddyfile_write; then
+  fi
+  if [ "$_sv_backend" = caddy ] && ! lg_caddyfile_write; then
     lg_log "no usable Caddyfile, so there is nothing to serve"
     exit 1
   fi

@@ -47,7 +47,7 @@ lg_load_config() {
   LISTEN=auto
   SOCKET_PATH=$HOME/.local/state/lookingglass/caddy.sock
   PORT=8484
-  HTTP_BACKEND=caddy
+  HTTP_BACKEND=rust
   TS_HTTPS_PORT=443
   NOTES_INTERVAL=900
   STATUS_INTERVAL=60
