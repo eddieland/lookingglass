@@ -15,6 +15,7 @@ pub mod config;
 pub mod doctor;
 pub mod feature;
 pub mod process;
+pub mod render;
 pub mod service;
 // The build stamp's rules belong to `build.rs`, which includes the file by path. Here they are only tested.
 #[cfg(test)]
