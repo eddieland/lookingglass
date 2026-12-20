@@ -10,11 +10,12 @@
 //! 4. auth (403): nothing is served before it;
 //! 5. the method gate: GET and HEAD (405);
 //! 6. the path check (404);
-//! 7. the router: the features' root files, the features' routes, the portal, else 404.
+//! 7. the router: `/api/v1`, the features' root files, the features' routes, the portal, else 404.
 //!
 //! The request's form is checked before auth because it is the parser's business: a 400 says nothing about who may
 //! come in, and an `OPTIONS *` must never get an answer from outside the auth layer, as it does from Go's server.
 
+pub mod api;
 pub mod auth;
 pub mod files;
 pub mod path;
@@ -75,6 +76,7 @@ struct Mount {
 /// What the server serves, fixed at start.
 pub struct Site {
     state: PathBuf,
+    transport: &'static str,
     mounts: Vec<Mount>,
     auth: Box<dyn Auth>,
 }
@@ -117,13 +119,14 @@ impl Site {
     pub fn new(config: &Config, features: &[Feature]) -> Self {
         Self::with_auth(
             config.state(),
+            crate::status::listen_mode(config),
             features,
             Box::new(TailscaleHeader::new(config.allowed_logins())),
         )
     }
 
-    /// The site with another auth check.
-    pub fn with_auth(state: &Path, features: &[Feature], auth: Box<dyn Auth>) -> Self {
+    /// The site with another auth check. `transport` is what `/api/v1/portal.json` reports.
+    pub fn with_auth(state: &Path, transport: &'static str, features: &[Feature], auth: Box<dyn Auth>) -> Self {
         let mounts = features
             .iter()
             .filter(|f| f.enabled)
@@ -145,9 +148,23 @@ impl Site {
             .collect();
         Self {
             state: state.to_path_buf(),
+            transport,
             mounts,
             auth,
         }
+    }
+
+    /// Every path the router answers with something other than 404, a route's own subpaths aside: what the
+    /// router-walking test holds to the auth layer and the method gate.
+    pub fn routes(&self) -> Vec<String> {
+        let mut routes = vec!["/".to_owned(), "/assets/".to_owned(), "/api/v1/portal.json".to_owned()];
+        for mount in &self.mounts {
+            routes.push(format!("/api/v1/{}.json", mount.name));
+            routes.push(mount.route.clone());
+            routes.push(format!("{}/", mount.route));
+            routes.extend(mount.root_files.iter().map(|file| format!("/{file}")));
+        }
+        routes
     }
 
     /// Answers one request: every layer but the log. Blocking: it reads files.
@@ -181,6 +198,10 @@ impl Site {
 
     /// The router. Taking a [`Login`] is what keeps every route behind the auth layer.
     fn route(&self, _login: &Login, request: &Request<()>, path: &str) -> (Reply, Policy<'_>) {
+        // First, so that no feature's route can shadow it.
+        if let Some(name) = path.strip_prefix("/api/v1/") {
+            return self.api(request, name);
+        }
         for mount in &self.mounts {
             for file in &mount.root_files {
                 if path.strip_prefix('/') == Some(file.as_str()) {
@@ -212,6 +233,32 @@ impl Site {
             return self.portal(request, &format!("assets/{asset}"));
         }
         self.error(StatusCode::NOT_FOUND)
+    }
+
+    /// `/api/v1/portal.json`, or a feature's own `<name>.json`.
+    fn api(&self, request: &Request<()>, file: &str) -> (Reply, Policy<'_>) {
+        if file == "portal.json" {
+            let names: Vec<String> = self.mounts.iter().map(|m| m.name.clone()).collect();
+            let portal = api::portal(
+                &self.state,
+                self.transport,
+                &names,
+                &crate::version::BuildInfo::current(),
+            );
+            let mut reply = Reply::empty(StatusCode::OK);
+            reply
+                .headers
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            reply.body = Bytes::from(serde_json::to_vec(&portal).unwrap_or_default());
+            return (reply, Policy::page(PORTAL_CSP));
+        }
+        let own = file
+            .strip_suffix(".json")
+            .and_then(|name| self.mounts.iter().find(|m| m.name == name));
+        own.map_or_else(
+            || self.error(StatusCode::NOT_FOUND),
+            |mount| self.root_file(mount, request, file),
+        )
     }
 
     /// The real path of a feature's current build, or `None` when it has none (503).
