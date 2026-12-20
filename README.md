@@ -11,8 +11,9 @@ and these features:
   ([features/tofu/SCHEMA.md](features/tofu/SCHEMA.md)); backed by `/tofu.json`. It is off, with no link and no
   route, until `TOFU_DROP_DIR` is set.
 
-Caddy serves everything on a unix socket (or `127.0.0.1` as a fallback) and checks who is asking. `tailscale serve`
-puts it on the tailnet over HTTPS. Nothing listens on a public interface, and nothing is ever exposed with Funnel.
+The `lookingglass` binary serves everything on a unix socket (or `127.0.0.1` as a fallback) and checks who is asking.
+`tailscale serve` puts it on the tailnet over HTTPS. Nothing listens on a public interface, and nothing is ever exposed
+with Funnel.
 
 [SPEC.md](SPEC.md) is the v1 design, [design/plan.md](design/plan.md) the look, and [AGENTS.md](AGENTS.md) the rules.
 
@@ -27,8 +28,8 @@ cp lookingglass.conf.example lookingglass.conf   # set ALLOWED_LOGINS
 
 `install` needs no sudo and is safe to re-run. It needs `curl`, `tar`, `git` and a checksum tool, and it:
 
-1. fetches the pinned Caddy into `.bin/` and the pinned Node into `.cache/`, checking each against the checksum in
-   `lib/versions.sh` and the one the project publishes;
+1. fetches the pinned `lookingglass` release and the pinned Node into `.cache/`, checking each against the checksum
+   in `lib/versions.sh` and the one the project publishes;
 2. builds the portal pages and every feature (the first notes build clones the pinned Quartz and runs `npm ci`);
 3. installs and starts the service: a LaunchAgent on macOS, a systemd user unit on Linux;
 4. points `tailscale serve` at it;
@@ -52,7 +53,7 @@ Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, 
 | `VAULT_PATH` | `~/vault` | The Obsidian vault `/notes` is built from |
 | `EXCLUDE` | `digests/ .obsidian/ .trash/ templates/` | Vault paths never built into `/notes`: space-separated globs from the vault root, case ignored (a space is `?`) |
 | `LISTEN` | `auto` | `auto`, `unix` or `tcp`. `auto` uses the socket unless the installer had to fall back |
-| `SOCKET_PATH` | `~/.local/state/lookingglass/caddy.sock` | Unix socket Caddy listens on (mode 0600) |
+| `SOCKET_PATH` | `~/.local/state/lookingglass/caddy.sock` | Unix socket the server listens on (mode 0600) |
 | `PORT` | `8484` | The `127.0.0.1` port used in `tcp` mode |
 | `TS_HTTPS_PORT` | `443` | The tailnet HTTPS port `tailscale serve` uses. Pick 8443 or 10000 if 443 is taken |
 | `NOTES_INTERVAL` | `900` | Seconds between checks for vault changes |
@@ -77,11 +78,11 @@ the live file before a command is routed to Rust.
 
 ## Trust model
 
-Auth is the `Tailscale-User-Login` header that `tailscale serve` adds to each request from the tailnet. Caddy answers 403
-unless the header exactly matches one of `ALLOWED_LOGINS`. Anything that can reach Caddy directly can send that header
-itself, so the transport is the boundary: the unix socket is mode 0600, which leaves only the service's own user and
-root (tailscaled) able to connect. The `127.0.0.1` fallback is weaker: any local process could connect and claim any
-login. On a single-user box that is acceptable, and `doctor` says which transport is in use.
+Auth is the `Tailscale-User-Login` header that `tailscale serve` adds to each request from the tailnet. The server
+answers 403 unless the header exactly matches one of `ALLOWED_LOGINS`. Anything that can reach the server directly can
+send that header itself, so the transport is the boundary: the unix socket is mode 0600, which leaves only the service's
+own user and root (tailscaled) able to connect. The `127.0.0.1` fallback is weaker: any local process could connect and
+claim any login. On a single-user box that is acceptable, and `doctor` says which transport is in use.
 
 The built notes in `.run/` and the staged vault copy in `.cache/` are private to the service's user (the CLI runs with
 umask 077 and both directories are mode 0700), so another local account cannot read them from disk either.

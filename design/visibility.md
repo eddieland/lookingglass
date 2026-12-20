@@ -185,7 +185,7 @@ in the portal's private state directory.
 | AGENTS.md hard rule                    | Inside it? | Why                                                                              |
 | -------------------------------------- | ---------- | -------------------------------------------------------------------------------- |
 | Never commit secrets or vault content  | Yes        | Account names and paths stay in the gitignored config; fixtures are synthetic    |
-| No funnel; Caddy never public          | Yes        | No listener, host or route kind is added                                         |
+| No funnel; the server never public     | Yes        | No listener, host or route kind is added                                         |
 | Every route is read-only               | Yes        | Three GET routes of static files. No control, so no auth review is triggered     |
 | The status page shows only states, timestamps and counts | Yes, for `/status` | It gains one automatic row with a count. `/sessions` goes further: see below |
 | No mail, digest or notes content       | Yes        | The digest account is a process skeleton; its command line is never requested    |

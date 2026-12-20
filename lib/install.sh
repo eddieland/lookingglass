@@ -68,7 +68,7 @@ lg_cmd_install() {
 
   _lg_install_step "tools (pinned, checksums verified)"
   lg_tools_ensure
-  echo "lookingglass build $LG_RELEASE_BUILD at $LG_RELEASE_BIN"
+  echo "lookingglass build $LG_RELEASE_BUILD at ${LG_RELEASE_BIN:-?}"
   echo "node $LG_NODE_VERSION at $LG_NODE"
 
   _lg_install_step "first build"

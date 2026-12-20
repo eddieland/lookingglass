@@ -2,7 +2,7 @@
 # Runs the pinned cargo-deny with the arguments given: `make rust-deny` and CI's rust-deny job both come here.
 #
 # The first run downloads the release tarball for this machine into .bin/ (or $LG_BIN) and checks it against the
-# SHA-256 below AND against the checksum file the project publishes, as lib/tools.sh does for Node and the release. It is
+# SHA-256 below AND against the checksum file the project publishes, as lib/tools.sh does for Node. It is
 # never built with `cargo install`. Bump the version together with its checksums.
 set -eu
 

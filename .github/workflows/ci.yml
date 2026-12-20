@@ -99,7 +99,8 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.shell == 'true' }}
     runs-on: ubuntu-latest
-    # A cold run downloads Node, the pinned release and Quartz with its packages, then builds the fixture vault several times.
+    # A cold run downloads Node, the pinned release and Quartz with its packages, then builds the fixture vault
+    # several times.
     timeout-minutes: 25
     permissions:
       contents: read
@@ -280,9 +281,9 @@ jobs:
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make rust-ops
 
-  # tests/core.sh and tests/smoke.sh with the checkout's own binary serving in place of the pinned release: every HTTP
-  # assertion of both against this pull request's server, on both transports, and the supervisor starting and reaping it (design/http.md). Caches as
-  # rust-ops.
+  # tests/core.sh and tests/smoke.sh with the checkout's own binary serving in place of the pinned release: every
+  # HTTP assertion of both against this pull request's server, on both transports, and the supervisor starting and
+  # reaping it (design/http.md). Caches as rust-ops.
   rust-http:
     name: http server
     needs: changes
