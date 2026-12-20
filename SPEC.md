@@ -9,7 +9,8 @@ running. The repo is private and personal, so documentation stays lean; install 
 
 - **Caddy** (single Go binary) is the portal core. It serves a landing page, mounts features by path, and enforces
   auth. A pinned release is installed into the repo-local `./.bin/` (or `~/.local/bin`), verifying the published
-  checksum. No sudo and no Homebrew requirement.
+  checksum. No sudo and no Homebrew requirement. *Since then: the `lookingglass` binary's own server replaced Caddy
+  ([design/http.md](design/http.md)); every rule below that names Caddy now holds for it.*
 - **Quartz v4** (<https://github.com/jackyzha0/quartz>), pinned to a release tag or commit, builds the vault into
   static files for `/notes`. Node LTS pinned via `.nvmrc`, with a user-level Node (fnm or nvm) installed if needed.
 - **Status page**: static HTML plus a `status.json` regenerated on an interval by small collector scripts. No

@@ -3,7 +3,7 @@
 #
 # Nothing here touches the real machine. launchctl, systemctl, loginctl, journalctl and tailscale are fakes written
 # into the temp dir: they play back canned state and record what they were asked to do. The backend is a fake curl
-# that answers like Caddy would. Unit files are rendered into the temp dir and never loaded.
+# that answers like the server would. Unit files are rendered into the temp dir and never loaded.
 #
 # LG_OPS_BIN names a lookingglass binary to run `doctor` with in place of the shell (`make rust-ops`).
 set -u
@@ -214,7 +214,7 @@ printf '%s\n' "$1" >>"$FAKE_DIR/probe.log"
 cat "$FAKE_DIR/probe.code" 2>/dev/null || echo 403
 FAKE
 
-# The backend: a curl that answers like Caddy would for the backend's own address and runs the real curl for
+# The backend: a curl that answers like the server would for the backend's own address and runs the real curl for
 # anything else. FAKE_BACKEND: up, down, open (lets everyone in), nonotes (/notes/ is 503), writable (POST is not
 # refused). It is first on PATH for the driver, and so for the binary too.
 mkdir -p "$FAKE_DIR/bin"
@@ -265,12 +265,8 @@ fi
 exit 0
 FAKE
 
-cat >"$FAKE_DIR/caddy-old" <<'FAKE'
-#!/bin/sh
-echo "v2.0.0 h1:fake"
-FAKE
 chmod +x "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
-  "$FAKE_DIR/journalctl" "$FAKE_DIR/probe" "$FAKE_DIR/caddy-old"
+  "$FAKE_DIR/journalctl" "$FAKE_DIR/probe"
 
 # The stand-in for ./lookingglass: the real libraries under `set -eu`, as the dispatcher runs them, with the fake
 # backend's curl first on PATH.
@@ -405,7 +401,6 @@ scene() {
 conf() {
   t_conf LISTEN=auto PORT=18484 "SOCKET_PATH=$SOCK" "$@"
   mkdir -p "$LG_STATE"
-  printf 'http://:18484 {\n\tbind 127.0.0.1\n}\n' >"$LG_STATE/Caddyfile"
 }
 
 conf
@@ -415,12 +410,11 @@ TOOLS=$(LG_ROOT=$ROOT "$SH" -c '
   for l in util config versions tools; do . "$LG_ROOT/lib/$l.sh"; done
   lg_load_config
   lg_tools_ensure >&2
-  printf "%s\n%s\n" "$LG_NODE" "$LG_CADDY"')
+  printf "%s\n" "$LG_NODE"')
 LG_NODE=$(printf '%s\n' "$TOOLS" | sed -n 1p)
-LG_CADDY=$(printf '%s\n' "$TOOLS" | sed -n 2p)
-export LG_NODE LG_CADDY
-if [ -x "$LG_NODE" ] && [ -x "$LG_CADDY" ]; then ok "pinned node and caddy are available"; else
-  fail "pinned node and caddy are available"
+export LG_NODE
+if [ -x "$LG_NODE" ]; then ok "pinned node and the release are available"; else
+  fail "pinned node and the release are available"
   t_summary
   exit 1
 fi
@@ -870,11 +864,7 @@ scene running tcp
 doctor_tcp
 rc_is "all good on tcp" 0
 has "node at the pin" '^ok    node v[0-9.]* (pinned)$'
-if [ "$T_HTTP_BACKEND" = caddy ]; then
-  has "caddy at the pin" '^ok    caddy v[0-9.]* (pinned)$'
-else
-  lacks "caddy is not checked when it does not serve" '^[a-zA-Z]* *caddy '
-fi
+lacks "Caddy is gone, and doctor says nothing of it" '[Cc]addy'
 has "lookingglass at the pin" '^ok    lookingglass build [0-9]* (pinned)$'
 has "tailscale login state" '^ok    tailscale is logged in and connected$'
 has "vault" '^ok    vault path .* is readable$'
@@ -987,17 +977,6 @@ doctor_tcp
 rc_is "service not installed" 1
 has "it FAILs" '^FAIL  service is not installed'
 
-# Caddy's own checks, run only while it is the server.
-conf HTTP_BACKEND=caddy
-scene running tcp
-REAL_CADDY=$LG_CADDY
-LG_CADDY="$FAKE_DIR/caddy-old"
-doctor_tcp
-LG_CADDY=$REAL_CADDY
-conf
-rc_is "caddy at the wrong version" 1
-has "it FAILs" "^FAIL  caddy at .* says 'v2.0.0', the pin is v"
-
 scene running tcp
 LG_TAILSCALE="$T_TMP/no-such-cli"
 doctor_tcp
@@ -1005,28 +984,6 @@ LG_TAILSCALE="$FAKE_DIR/tailscale"
 rc_is "no tailscale CLI" 1
 has "CLI FAILs" '^FAIL  tailscale CLI not found$'
 has "Funnel cannot be vouched for" '^FAIL  Funnel state unknown'
-
-conf HTTP_BACKEND=caddy
-scene running tcp
-sed 's/bind 127.0.0.1/bind 0.0.0.0/' "$LG_STATE/Caddyfile" >"$T_TMP/cf" && cp "$T_TMP/cf" "$LG_STATE/Caddyfile"
-doctor_tcp
-rc_is "a Caddyfile that does not bind loopback" 1
-has "it FAILs" "^FAIL  transport tcp: .* has no 'bind 127.0.0.1' line"
-conf
-
-# HTTP_BACKEND=rust: Caddy is not the server, so neither its install nor its Caddyfile is checked.
-conf HTTP_BACKEND=rust
-rm -f "$LG_STATE/Caddyfile"
-scene running tcp
-REAL_CADDY=$LG_CADDY
-LG_CADDY="$T_TMP/no-such-caddy"
-doctor_tcp
-LG_CADDY=$REAL_CADDY
-rc_is "rust with no caddy and no Caddyfile" 0
-lacks "caddy is not checked" '^[a-zA-Z]* *caddy '
-lacks "nor the Caddyfile" 'Caddyfile\|Caddy binds'
-has "the tcp transport warning stays" '^warn  transport tcp 127.0.0.1:'
-conf
 
 mkdir -p "$LG_STATE/build"
 printf 'state=fail\nattempted_at=2026-12-18T14:05:00Z\nbuilt_at=2026-12-18T13:00:00Z\nreason=exit\n' \

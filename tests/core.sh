@@ -1,7 +1,8 @@
 #!/bin/sh
-# Tests for the core package: helpers, config, pinned tools, the feature builder, the generated Caddyfile and
-# the supervisor. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal site, so it does
-# not depend on the real features building. Runs Caddy on a free 127.0.0.1 port and on a socket in a temp dir.
+# Tests for the core package: helpers, config, pinned tools, the feature builder, the HTTP server and the
+# supervisor. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal site, so it does not
+# depend on the real features building. Runs the server (the pinned release's, or LG_HTTP_BIN) on a free
+# 127.0.0.1 port and on a socket in a temp dir.
 # LG_BUILD_BIN names a lookingglass binary to build with in place of the shell (`make rust-build`): the same
 # checks read either.
 # shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
@@ -12,12 +13,17 @@ set -u
 t_tmpdir
 LG_ROOT=$T_ROOT
 export LG_ROOT
-for lib in util config versions tools features caddyfile serve; do
+for lib in util config versions tools features serve; do
   # shellcheck source=/dev/null
   . "$T_ROOT/lib/$lib.sh"
 done
 
 LG="$T_ROOT/lookingglass"
+# The two policies the server sends (src/web): portal pages and features without their own, and the 403 page, whose
+# styles are inline because a denied visitor gets 403 for the stylesheet too.
+LG_PORTAL_CSP="default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+LG_DENIED_CSP="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; \
+frame-ancestors 'none'"
 # build_cli ARGS…: `lookingglass build`, by the shell or by LG_BUILD_BIN under the shim's umask. It execs, so a
 # signal to its pid reaches the builder itself.
 build_cli() {
@@ -192,14 +198,6 @@ header() {
     tolower($1) == h { sub(/^[^:]*: */, ""); print; exit }'
 }
 
-# want CADDY RUST: the answer this run must see, where design/http.md changes Caddy's on purpose.
-want() {
-  case $T_HTTP_BACKEND in
-    rust) printf '%s\n' "$2" ;;
-    *) printf '%s\n' "$1" ;;
-  esac
-}
-
 # is VALUE WANT DESC
 is() {
   if [ "$1" = "$2" ]; then ok "$3"; else fail "$3 (wanted '$2', got '$1')"; fi
@@ -241,9 +239,9 @@ no_build_litter() {
 # beta_building: beta's slow build has started writing its output.
 beta_building() { ls "$LG_STATE"/www/beta/tmp.*/partial.html; }
 state_is() { [ "$(lg_feature_state "$1" state)" = "$2" ]; }
-# One read of the file: serve removes it just before it stops the old Caddy, and an empty read is not a new pid.
-new_caddy() {
-  _nc=$(cat "$LG_STATE/caddy.pid" 2>/dev/null) || return 1
+# One read of the file: serve removes it just before it stops the old server, and an empty read is not a new pid.
+new_server() {
+  _nc=$(cat "$LG_STATE/http.pid" 2>/dev/null) || return 1
   [ -n "$_nc" ] && [ "$_nc" != "$1" ] && answers
 }
 current_changed() { [ "$(readlink "$LG_STATE/www/$1/current")" != "$2" ]; }
@@ -398,15 +396,12 @@ check_fails "verify: a file missing from the published list is refused" \
   _lg_tools_verify "$T_TMP/abc" 256 "$sum" "$T_TMP/sums" abc.tar.gz
 check_fails "LG_OFFLINE=1 forbids the download of a missing tool" \
   env LG_OFFLINE=1 LG_BIN="$T_TMP/nobin" LG_CACHE="$T_TMP/nocache" LG_FEATURES_DIR="$T_TMP/none" "$LG" build
-check_fails "LG_OFFLINE=1 downloaded nothing" test -e "$T_TMP/nobin/caddy"
+check_fails "LG_OFFLINE=1 downloaded nothing" test -e "$T_TMP/nocache/release"
 
 t_conf
 lg_load_config
 lg_tools_ensure
-case $("$LG_CADDY" version 2>/dev/null) in
-  "v$LG_CADDY_VERSION "*) ok "lg_tools_ensure: Caddy is the pinned version" ;;
-  *) fail "lg_tools_ensure: Caddy is the pinned version" ;;
-esac
+check "lg_tools_ensure: the release is the pinned build" _lg_release_is_pinned "$LG_RELEASE_BIN"
 is "$(node -v 2>/dev/null)" "v$LG_NODE_VERSION" "lg_tools_ensure: the pinned Node is first on PATH"
 is "$(cat "$T_ROOT/.nvmrc")" "$LG_NODE_VERSION" ".nvmrc carries the pinned Node version"
 
@@ -725,40 +720,24 @@ out=$(build_cli alpha 2>/dev/null)
 is "$?/$out" "0/ok    alpha  3 pages" "lookingglass build <feature> builds one feature"
 check_fails "lookingglass build of an unknown feature fails" "${LG_BUILD_BIN:-$LG}" build nope
 
-# ---- Caddyfile and routes --------------------------------------------------------------------------------------
+# ---- the HTTP server and its routes ------------------------------------------------------------------------------
 
 make_site
-# start_caddy: the server under test, which with HTTP_BACKEND=rust is the binary's (it reads the config itself).
-start_caddy() {
-  if [ "$T_HTTP_BACKEND" = rust ]; then
-    "$LG_HTTP_BIN" http >"$T_TMP/caddy.log" 2>&1 &
-  else
-    XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
-      "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile >"$T_TMP/caddy.log" 2>&1 &
-  fi
-  caddy=$!
-  t_kill_later "$caddy"
+# start_server: the server under test, LG_HTTP_BIN's or the pinned release's (it reads the config itself).
+start_server() {
+  "${LG_HTTP_BIN:-$LG_RELEASE_BIN}" http >"$T_TMP/server.log" 2>&1 &
+  server=$!
+  t_kill_later "$server"
   wait_until 15 answers
 }
-stop_caddy() {
-  kill "$caddy" 2>/dev/null
-  wait "$caddy" 2>/dev/null
+stop_server() {
+  kill "$server" 2>/dev/null
+  wait "$server" 2>/dev/null
 }
 
 t_conf 'ALLOWED_LOGINS=someone@example.com,other.one+tag@sub-domain.example.org'
 lg_load_config
-check "the Caddyfile is generated and validates (tcp)" lg_caddyfile_write
-check "the Caddyfile is already in caddy fmt form" "$LG_CADDY" fmt --diff "$LG_STATE/Caddyfile"
-check "tcp mode binds 127.0.0.1 only" grep -q '^	bind 127.0.0.1$' "$LG_STATE/Caddyfile"
-check_fails "tcp mode puts no host in the site address" grep -q "^http://[^:]" "$LG_STATE/Caddyfile"
-check "the portal root is the generated site" grep -q "root \\* \"$LG_STATE/site\"" "$LG_STATE/Caddyfile"
-bad_caddyfile() (
-  LG_STATE="$T_TMP/state {x}"
-  ! lg_caddyfile_print >/dev/null 2>&1
-)
-check "a brace in a path stops the generator" bad_caddyfile
-
-if start_caddy; then
+if start_server; then
   # Auth: exact match of one header value, nothing else.
   expect "auth: an allowed login gets 200" 200 / -H "$LOGIN"
   is "$(cat "$T_TMP/body")" '<!doctype html><title>stub portal</title>' "/ is the landing page"
@@ -847,31 +826,29 @@ if start_caddy; then
 
   # Headers.
   # /api/v1 is the Rust server's alone.
-  expect "api: portal.json" "$(want 404 200)" /api/v1/portal.json -H "$LOGIN"
-  expect "api: a feature's own JSON" "$(want 404 200)" /api/v1/beta.json -H "$LOGIN"
+  expect "api: portal.json" 200 /api/v1/portal.json -H "$LOGIN"
+  expect "api: a feature's own JSON" 200 /api/v1/beta.json -H "$LOGIN"
   expect "api: behind auth" 403 /api/v1/portal.json
-  expect "api: the event stream, its headers" "$(want 404 200)" /api/v1/events -I -H "$LOGIN"
+  expect "api: the event stream, its headers" 200 /api/v1/events -I -H "$LOGIN"
   expect "api: the event stream is behind auth" 403 /api/v1/events
-  if [ "$T_HTTP_BACKEND" = rust ]; then
-    lg_curl_backend /api/v1/events -sN -H "$LOGIN" >"$T_TMP/events" 2>/dev/null &
-    events=$!
-    t_kill_later "$events"
-    if wait_until 5 grep -q '^event: hello' "$T_TMP/events"; then
-      ok "events: a stream starts with a hello"
-      check "events: the hello has every feature" grep -q '"feature":"gamma"' "$T_TMP/events"
-      lg_feature_build alpha --force 2>/dev/null
-      if wait_until 5 grep -q '^data: {"feature":"alpha","state":"ok"' "$T_TMP/events"; then
-        ok "events: a published build is an event"
-      else
-        fail "events: a published build is an event"
-      fi
-      check_fails "events: no count and no reason" grep -q 'count\|reason' "$T_TMP/events"
+  lg_curl_backend /api/v1/events -sN -H "$LOGIN" >"$T_TMP/events" 2>/dev/null &
+  events=$!
+  t_kill_later "$events"
+  if wait_until 5 grep -q '^event: hello' "$T_TMP/events"; then
+    ok "events: a stream starts with a hello"
+    check "events: the hello has every feature" grep -q '"feature":"gamma"' "$T_TMP/events"
+    lg_feature_build alpha --force 2>/dev/null
+    if wait_until 5 grep -q '^data: {"feature":"alpha","state":"ok"' "$T_TMP/events"; then
+      ok "events: a published build is an event"
     else
-      fail "events: a stream starts with a hello"
+      fail "events: a published build is an event"
     fi
-    kill "$events" 2>/dev/null
-    wait "$events" 2>/dev/null
+    check_fails "events: no count and no reason" grep -q 'count\|reason' "$T_TMP/events"
+  else
+    fail "events: a stream starts with a hello"
   fi
+  kill "$events" 2>/dev/null
+  wait "$events" 2>/dev/null
   expect "headers: GET /" 200 / -H "$LOGIN"
   is "$(header Content-Security-Policy)" "$LG_PORTAL_CSP" "portal pages have the strict policy"
   is "$(header X-Content-Type-Options)/$(header X-Frame-Options)/$(header Referrer-Policy)" \
@@ -890,12 +867,12 @@ if start_caddy; then
   curl -q -s -o /dev/null --max-time 3 "http://[::1]:$PORT/"
   is "$?" 7 "tcp: nothing listens on ::1"
   check "the access log has the login and the status" \
-    grep -q '"status":403,"login":"mallory@example.com"' "$T_TMP/caddy.log"
-  check_fails "the access log has no request headers" grep -q '"headers"' "$T_TMP/caddy.log"
+    grep -q '"status":403,"login":"mallory@example.com"' "$T_TMP/server.log"
+  check_fails "the access log has no request headers" grep -q '"headers"' "$T_TMP/server.log"
 
   # ---- the negative tests of design/http.md ----------------------------------------------------------------------
-  # Written before the Rust server, against Caddy. Where the design changes Caddy's answer on purpose, `want` names
-  # both, and HTTP_BACKEND (caddy, the default, or rust) picks the one this run must see.
+  # Written before the Rust server, against Caddy; where design/http.md changed Caddy's answer on purpose, the Rust
+  # server's is the one checked, and the comment says what Caddy did.
   build=$(cd -P "$LG_STATE/www/alpha/current" && pwd)
   printf 'hidden\n' >"$build/.secret"
   printf 'outside the build\n' >"$T_TMP/outside.txt"
@@ -906,22 +883,22 @@ if start_caddy; then
 
   # Paths.
   expect "paths: encoded traversal is 404" 404 /alpha/%2e%2e/%2e%2e/etc/passwd -H "$LOGIN" --path-as-is
-  expect "paths: a . segment" "$(want 200 404)" /alpha/./page -H "$LOGIN" --path-as-is
-  expect "paths: a .. segment inside the route" "$(want 200 404)" /alpha/sub/../page -H "$LOGIN" --path-as-is
-  expect "paths: an empty segment" "$(want 200 404)" /alpha//page -H "$LOGIN" --path-as-is
-  expect "paths: an encoded slash" "$(want 200 404)" /alpha/sub%2Findex.html -H "$LOGIN" --path-as-is
-  expect "paths: a dotfile in a build" "$(want 200 404)" /alpha/.secret -H "$LOGIN"
-  expect "paths: a symlink that leads out of a build" "$(want 200 404)" /alpha/escape.txt -H "$LOGIN"
+  expect "paths: a . segment" 404 /alpha/./page -H "$LOGIN" --path-as-is
+  expect "paths: a .. segment inside the route" 404 /alpha/sub/../page -H "$LOGIN" --path-as-is
+  expect "paths: an empty segment" 404 /alpha//page -H "$LOGIN" --path-as-is
+  expect "paths: an encoded slash" 404 /alpha/sub%2Findex.html -H "$LOGIN" --path-as-is
+  expect "paths: a dotfile in a build" 404 /alpha/.secret -H "$LOGIN"
+  expect "paths: a symlink that leads out of a build" 404 /alpha/escape.txt -H "$LOGIN"
 
   # Types: for an extension it cannot name, Caddy sends no type at all; the Rust server says octet-stream.
   expect "types: an unknown extension" 200 /alpha/blob.lgunknown -H "$LOGIN"
-  is "$(header Content-Type)" "$(want '' application/octet-stream)" \
+  is "$(header Content-Type)" "application/octet-stream" \
     "types: an unknown extension's type"
 
   # Ranges and validators.
   expect "range: one range" 206 /alpha/page.html -H "$LOGIN" -H 'Range: bytes=0-3'
   is "$(cat "$T_TMP/body")" '<!do' "range: the bytes asked for"
-  expect "range: several ranges" "$(want 206 200)" /alpha/page.html -H "$LOGIN" -H 'Range: bytes=0-1,3-4'
+  expect "range: several ranges" 200 /alpha/page.html -H "$LOGIN" -H 'Range: bytes=0-1,3-4'
   expect "range: an unsatisfiable range" 416 /alpha/page.html -H "$LOGIN" -H 'Range: bytes=9999-'
   expect "validators: the 403 page" 403 /
   denied_etag=$(header Etag)
@@ -931,7 +908,7 @@ if start_caddy; then
   expect "gzip: a large text page" 200 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: gzip'
   is "$(header Content-Encoding)" gzip "gzip: it is compressed"
   expect "zstd: asked for alone" 200 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: zstd'
-  is "$(header Content-Encoding)" "$(want zstd '')" "zstd: compressed only by Caddy"
+  is "$(header Content-Encoding)" '' "zstd: not offered (Caddy compressed it)"
   expect "gzip: never with a range" 206 /alpha/big.html -H "$LOGIN" -H 'Accept-Encoding: gzip' -H 'Range: bytes=0-9'
   is "$(header Content-Encoding)" "" "gzip: a range is sent as it is"
 
@@ -946,7 +923,7 @@ if start_caddy; then
     i=$((i + 1))
   done
   # shellcheck disable=SC2086  # one argument per header
-  expect "headers: 150 small fields" "$(want 200 431)" / -H "$LOGIN" $many
+  expect "headers: 150 small fields" 431 / -H "$LOGIN" $many
 
   # Raw requests, which curl will not send.
   # raw FORMAT [HOLD]: the request is a printf format, so its escapes (\r\n, \000) become the bytes sent.
@@ -956,7 +933,7 @@ if start_caddy; then
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" 200 "raw: a plain request"
   # Go joins a folded header and lets the login through; hyper refuses the fold.
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login:\r\n someone@example.com\r\n\r\n")" \
-    "$(want 200 400)" "raw: a folded login header"
+    400 "raw: a folded login header"
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: someone@example.com\000\r\n\r\n")" 400 \
     "raw: a NUL in the login"
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\nTailscale-User-Login: someone@example.com\351\r\n\r\n")" 403 \
@@ -966,26 +943,24 @@ if start_caddy; then
   both='Content-Length: 4\r\nTransfer-Encoding: chunked\r\n'
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n${ok_login}${both}\r\n0\r\n\r\n")" \
     200 "raw: Content-Length with Transfer-Encoding"
-  is "$(raw "GET http://evil.example/ HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" "$(want 200 400)" \
+  is "$(raw "GET http://evil.example/ HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" 400 \
     "raw: an absolute-form target"
   # Go's server answers OPTIONS * itself, before any handler: Caddy's auth never sees it. An empty 200 that serves
   # nothing; the Rust server refuses the target.
-  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" "$(want 200 400)" "raw: OPTIONS *"
-  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")" "$(want 200 400)" "raw: OPTIONS * without a login"
+  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n${ok_login}\r\n")" 400 "raw: OPTIONS *"
+  is "$(raw "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n")" 400 "raw: OPTIONS * without a login"
   is "$(raw "GET / HTTP/1.1\r\nHost: x\r\n" 12)" closed "raw: a header block not finished in 10 s is dropped"
 
   rm -f "$build/.secret" "$build/escape.txt" "$build/blob.lgunknown" "$build/big.html"
-  stop_caddy
+  stop_server
 else
-  fail "Caddy starts with the generated Caddyfile (tcp); see $T_TMP/caddy.log"
-  cat "$T_TMP/caddy.log"
+  fail "the server starts (tcp); see $T_TMP/server.log"
+  cat "$T_TMP/server.log"
 fi
 
 t_conf LISTEN=unix
 lg_load_config
-check "the Caddyfile is generated and validates (unix)" lg_caddyfile_write
-check "the Caddyfile is already in caddy fmt form (unix)" "$LG_CADDY" fmt --diff "$LG_STATE/Caddyfile"
-if start_caddy; then
+if start_server; then
   case $(ls -l "$SOCKET_PATH") in
     srw-------*) ok "unix: the socket is mode 0600" ;;
     *) fail "unix: the socket is mode 0600" ;;
@@ -995,11 +970,11 @@ if start_caddy; then
   expect "unix: a feature is served" 200 /alpha/page -H "$LOGIN"
   curl -q -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/"
   is "$?" 7 "unix: no TCP listener"
-  stop_caddy
+  stop_server
   check_fails "unix: the socket is removed on stop" test -e "$SOCKET_PATH"
 else
-  fail "Caddy starts with the generated Caddyfile (unix); see $T_TMP/caddy.log"
-  cat "$T_TMP/caddy.log"
+  fail "the server starts (unix); see $T_TMP/server.log"
+  cat "$T_TMP/server.log"
 fi
 
 # ---- serve -----------------------------------------------------------------------------------------------------
@@ -1022,7 +997,7 @@ rm -rf "$LG_STATE/www" "$LG_STATE/build"
 make_site
 echo ok >"$LG_T/beta.mode"
 if start_serve; then
-  ok "serve: Caddy answers"
+  ok "serve: the server answers"
   is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: serve.pid holds the supervisor's pid"
   case $(cat "$LG_STATE/serve.started") in
     '' | *[!0-9]*) fail "serve: serve.started holds epoch seconds" ;;
@@ -1070,18 +1045,18 @@ if start_serve; then
   check "serve: the slow build still holds its lock" test -d "$LG_STATE/build/beta.lock"
 
   # TERM in the middle of a long build: everything stops, nothing is left.
-  caddy=$(cat "$LG_STATE/caddy.pid")
+  server=$(cat "$LG_STATE/http.pid")
   kill -s TERM "$serve"
   wait_until 20 gone "$serve"
   wait "$serve" 2>/dev/null
   is "$?" 0 "serve: TERM is a clean stop (exit 0)"
-  check "serve: Caddy is gone after TERM" gone "$caddy"
+  check "serve: the server is gone after TERM" gone "$server"
   is "$(leftovers)" "" "serve: no process is left after TERM"
   check_fails "serve: serve.pid is removed" test -e "$LG_STATE/serve.pid"
   check_fails "serve: nothing answers any more" answers
   check "serve: the stopped build's lock, meta file and tmp dir are removed" no_build_litter
 else
-  fail "serve: Caddy answers; see the log below"
+  fail "serve: the server answers; see the log below"
   cat "$T_TMP/serve.log"
 fi
 
@@ -1092,27 +1067,27 @@ if start_serve; then
   ok "serve: a stale serve.pid is replaced"
   is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: the lock names the new supervisor"
   check "serve: the feature whose build was stopped builds again" wait_until 10 state_is beta ok
-  caddy=$(cat "$LG_STATE/caddy.pid")
-  kill -s KILL "$caddy"
+  server=$(cat "$LG_STATE/http.pid")
+  kill -s KILL "$server"
   wait_until 10 gone "$serve"
   wait "$serve" 2>/dev/null
-  is "$?" 1 "serve: exits 1 when Caddy dies"
-  is "$(leftovers)" "" "serve: no process is left after Caddy died"
-  check_fails "serve: serve.pid is removed after Caddy died" test -e "$LG_STATE/serve.pid"
+  is "$?" 1 "serve: exits 1 when the server dies"
+  is "$(leftovers)" "" "serve: no process is left after the server died"
+  check_fails "serve: serve.pid is removed after the server died" test -e "$LG_STATE/serve.pid"
 else
   fail "serve: a stale serve.pid is replaced; see the log below"
   cat "$T_TMP/serve.log"
 fi
 
-# SIGKILL of the supervisor orphans Caddy; the next start must stop it before it binds.
+# SIGKILL of the supervisor orphans the server; the next start must stop it before it binds.
 if start_serve; then
-  orphan=$(cat "$LG_STATE/caddy.pid")
+  orphan=$(cat "$LG_STATE/http.pid")
   kill -s KILL "$serve"
   wait "$serve" 2>/dev/null
   t_kill_later "$orphan"
   sleep 3 # let a build that was running finish
-  if start_serve && wait_until 15 new_caddy "$orphan"; then
-    check "serve: a Caddy orphaned by SIGKILL is stopped by the next start" gone "$orphan"
+  if start_serve && wait_until 15 new_server "$orphan"; then
+    check "serve: a server orphaned by SIGKILL is stopped by the next start" gone "$orphan"
     # A scheduled job that is still in its fingerprint command holds no lock. A lock on its feature then belongs
     # to another build (a hand-run one), and the stop must leave it and its tmp dir alone.
     slow_fp 3117
@@ -1140,30 +1115,20 @@ fi
 rm -rf "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
 plain_fp
 
-# HTTP_BACKEND=rust, the default, on a box without the binary: while Caddy is still here, serve uses it. Offline,
-# with a cache that holds Node but no release, so nothing can be fetched in its place.
+# A box without the release, offline so that nothing can be fetched in its place: serve says so and exits 1.
 mkdir -p "$T_TMP/cache-nobin"
 ln -s "${LG_CACHE:-$T_ROOT/.cache}/node" "$T_TMP/cache-nobin/node"
-t_conf HTTP_BACKEND=rust
+t_conf
 lg_load_config
 : >"$T_TMP/serve.log"
 (
   unset LG_HTTP_BIN LG_RELEASE_BIN LG_SITE_BIN
   LG_OFFLINE=1 LG_CACHE=$T_TMP/cache-nobin exec "$LG" serve
-) >>"$T_TMP/serve.log" 2>&1 &
-serve=$!
-t_kill_later "$serve"
-if wait_until 30 answers; then
-  ok "serve: rust without a binary still serves"
-  check "serve: through Caddy, and says so" grep -q "serving with Caddy instead" "$T_TMP/serve.log"
-  # Written once serve's own readiness check passes, which can be just after the port first answers.
-  check "serve: the log names Caddy as the server" wait_until 15 grep -q "(Caddy pid" "$T_TMP/serve.log"
-  kill -s TERM "$serve"
-  wait_until 20 gone "$serve"
-  wait "$serve" 2>/dev/null
-else
-  fail "serve: rust without a binary still serves; see the log below"
-  cat "$T_TMP/serve.log"
-fi
+) >>"$T_TMP/serve.log" 2>&1
+is "$?" 1 "serve: without the release, exits 1"
+check "serve: and says which build it needs" grep -q "lookingglass build $LG_RELEASE_BUILD .* is not installed" \
+  "$T_TMP/serve.log"
+check_fails "serve: nothing answers" answers
+check_fails "serve: and serve.pid is gone" test -e "$LG_STATE/serve.pid"
 
 t_summary

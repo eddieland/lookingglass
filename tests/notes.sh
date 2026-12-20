@@ -73,10 +73,10 @@ case $csp in
   "default-src 'none'; "*"; base-uri 'none'; form-action 'none'") ok "manifest CSP starts from default-src 'none'" ;;
   *) fail "manifest CSP starts from default-src 'none'" ;;
 esac
-# The CSP goes into a quoted Caddyfile token and must name no host.
+# The CSP goes into a header as it is and must name no host.
 case $csp in
-  *\"* | *\`* | *\{* | *\}* | *\\* | *http* | *\** | *//*) fail "manifest CSP is Caddyfile-safe and names no host" ;;
-  *) ok "manifest CSP is Caddyfile-safe and names no host" ;;
+  *\"* | *\`* | *\{* | *\}* | *\\* | *http* | *\** | *//*) fail "manifest CSP is plain and names no host" ;;
+  *) ok "manifest CSP is plain and names no host" ;;
 esac
 check "build.sh is executable" test -x "$feature/build.sh"
 check "fingerprint.sh is executable" test -x "$feature/fingerprint.sh"

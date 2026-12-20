@@ -349,12 +349,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = e2e ]; then
   echo "# end to end: tcp"
   start_portal tcp
   common_checks
-  # The Rust server's address type holds 127.0.0.1 only (src/web), and core.sh checks nothing listens on ::1.
-  if [ "$T_HTTP_BACKEND" = caddy ]; then
-    check "tcp: the Caddyfile binds 127.0.0.1 and nothing else" \
-      sh -c '[ "$(grep -Ec "^[[:space:]]*bind " "$1")" = 1 ] && grep -Eq "^[[:space:]]*bind 127\.0\.0\.1$" "$1"' \
-      sh "$LG_STATE/Caddyfile"
-  fi
+  # The server's address type holds 127.0.0.1 only (src/web), and core.sh checks nothing listens on ::1.
   check_fails "tcp: no socket is created" test -e "$SOCKET_PATH"
 
   # A failing build: the last good one keeps serving, and the status page says so.
@@ -396,8 +391,6 @@ if [ "$ONLY" = all ] || [ "$ONLY" = e2e ]; then
   esac
   curl -q -s -o /dev/null --max-time 3 "http://127.0.0.1:$PORT/"
   is "$?" 7 "unix: nothing listens on the TCP port"
-  check_fails "unix: the Caddyfile has no TCP listener" grep -Eq '^[[:space:]]*bind 127\.|^http://:[0-9]' \
-    "$LG_STATE/Caddyfile"
   stop_portal
   check_fails "unix: the socket is removed after the stop" test -e "$SOCKET_PATH"
 fi

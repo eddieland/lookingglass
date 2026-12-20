@@ -1,5 +1,6 @@
 #!/bin/sh
-# The pinned tools: Caddy into $LG_BIN, Node into $LG_CACHE/node. No sudo, no package manager.
+# The pinned tools: Node into $LG_CACHE/node and the lookingglass release into $LG_CACHE/release. No sudo, no
+# package manager.
 # Each tarball is checked twice before anything is unpacked: against the value in lib/versions.sh and against the
 # checksum file the project publishes. A download lands in a temp dir next to its target and is moved into place,
 # so an interrupted run never leaves a half-installed tool.
@@ -50,7 +51,7 @@ _lg_tools_platform() {
     arm64 | aarch64) _LG_ARCH=arm64 ;;
     x86_64 | amd64) _LG_ARCH=x64 ;;
     *)
-      lg_log "unsupported CPU $(uname -m): there is a pinned Caddy and Node for arm64 and x86_64 only"
+      lg_log "unsupported CPU $(uname -m): there is a pinned Node for arm64 and x86_64 only"
       return 1
       ;;
   esac
@@ -66,49 +67,6 @@ _lg_tools_offline() {
 # _lg_tools_sweep DIR PATTERN: drop download dirs an interrupted run left behind an hour or more ago.
 _lg_tools_sweep() {
   find "$1" -maxdepth 1 -name "$2" -mmin +60 -exec rm -rf {} + 2>/dev/null || :
-}
-
-# _lg_caddy_ensure: make $LG_BIN/caddy the pinned version. Sets LG_CADDY.
-_lg_caddy_ensure() {
-  LG_CADDY=$LG_BIN/caddy
-  if [ -x "$LG_CADDY" ] && "$LG_CADDY" version 2>/dev/null | grep -q "^v$LG_CADDY_VERSION "; then
-    return 0
-  fi
-  _lg_tools_offline "Caddy $LG_CADDY_VERSION ($LG_CADDY)" || return 1
-
-  # Caddy names its tarballs mac/linux and arm64/amd64.
-  case $_LG_OS in
-    darwin) _ce_os=mac ;;
-    *) _ce_os=$_LG_OS ;;
-  esac
-  case $_LG_ARCH in
-    x64) _ce_arch=amd64 ;;
-    *) _ce_arch=$_LG_ARCH ;;
-  esac
-  _ce_tar=caddy_${LG_CADDY_VERSION}_${_ce_os}_${_ce_arch}.tar.gz
-  _ce_base=https://github.com/caddyserver/caddy/releases/download/v$LG_CADDY_VERSION
-  eval "_ce_want=\${LG_CADDY_SHA512_${_ce_os}_${_ce_arch}:-}"
-
-  mkdir -p "$LG_BIN" || return 1
-  _lg_tools_sweep "$LG_BIN" '.caddy-dl.*'
-  _ce_tmp=$(mktemp -d "$LG_BIN/.caddy-dl.XXXXXX") || return 1
-  lg_log "fetching Caddy $LG_CADDY_VERSION ($_ce_tar)"
-  # shellcheck disable=SC2154  # _ce_want is set by the eval above
-  if _lg_tools_fetch "$_ce_base/$_ce_tar" "$_ce_tmp/$_ce_tar" &&
-    _lg_tools_fetch "$_ce_base/caddy_${LG_CADDY_VERSION}_checksums.txt" "$_ce_tmp/checksums.txt" &&
-    _lg_tools_verify "$_ce_tmp/$_ce_tar" 512 "$_ce_want" "$_ce_tmp/checksums.txt" "$_ce_tar" &&
-    # The tarball holds caddy, LICENSE and README.md: take the binary only.
-    tar -xzf "$_ce_tmp/$_ce_tar" -C "$_ce_tmp" caddy &&
-    chmod 755 "$_ce_tmp/caddy" &&
-    "$_ce_tmp/caddy" version 2>/dev/null | grep -q "^v$LG_CADDY_VERSION " &&
-    mv -f "$_ce_tmp/caddy" "$LG_CADDY"; then
-    rm -rf "$_ce_tmp"
-    lg_log "installed Caddy $LG_CADDY_VERSION into $LG_BIN"
-    return 0
-  fi
-  rm -rf "$_ce_tmp"
-  lg_log "could not install Caddy $LG_CADDY_VERSION from $_ce_base/$_ce_tar"
-  return 1
 }
 
 # _lg_node_ensure: make $LG_CACHE/node/node-v<version>-<os>-<arch>/ the pinned Node. Sets LG_NODE.
@@ -237,10 +195,9 @@ _lg_release_ensure() {
   return 1
 }
 
-# lg_tools_ensure: check the prerequisites, download and verify Caddy, Node and the pinned lookingglass release if
-# they are missing, then set and export LG_CADDY, LG_NODE and LG_RELEASE_BIN and put Node's bin dir first on PATH.
-# Idempotent; dies with the reason when Caddy or Node cannot be had. The release is not needed by any command yet,
-# so failing to get it is logged, LG_RELEASE_BIN is left empty and doctor reports it.
+# lg_tools_ensure: check the prerequisites, download and verify Node and the pinned lookingglass release if they
+# are missing, then set and export LG_NODE and LG_RELEASE_BIN and put Node's bin dir first on PATH.
+# Idempotent; dies with the reason when either cannot be had: the release serves the portal and renders its pages.
 # LG_OFFLINE=1 forbids downloads: a missing tool is then an error.
 lg_tools_ensure() {
   for _te in curl tar git; do
@@ -253,16 +210,14 @@ lg_tools_ensure() {
   LG_CACHE=${LG_CACHE:-$LG_ROOT/.cache}
 
   _lg_tools_platform || exit 1
-  _lg_caddy_ensure || exit 1
   _lg_node_ensure || exit 1
-  if ! _lg_release_ensure; then
-    lg_log "carrying on without lookingglass build $LG_RELEASE_BUILD: every command still runs as shell"
-    LG_RELEASE_BIN=''
-  fi
+  _lg_release_ensure || exit 1
+  [ -n "$LG_RELEASE_BIN" ] ||
+    lg_die "no lookingglass release is built for $(uname -s) $(uname -m), and the portal needs one to serve"
 
   case :$PATH: in
     *":${LG_NODE%/*}:"*) ;;
     *) PATH=${LG_NODE%/*}:$PATH ;;
   esac
-  export LG_BIN LG_CACHE LG_CADDY LG_NODE LG_RELEASE_BIN PATH
+  export LG_BIN LG_CACHE LG_NODE LG_RELEASE_BIN PATH
 }

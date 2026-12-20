@@ -81,7 +81,7 @@ pub enum Command {
     /// For tests and feature scripts.
     #[command(subcommand, hide = true)]
     Debug(DebugCommand),
-    /// Serve the portal over HTTP until stopped: run by the supervisor in Caddy's place while `HTTP_BACKEND=rust`.
+    /// Serve the portal over HTTP until stopped: run by the supervisor (design/http.md).
     #[command(hide = true)]
     Http,
     /// Render one page template into a file (design/live.md): what a feature's build runs for its pages.
@@ -323,7 +323,7 @@ fn build_env(places: &Places, config: &config::Config) -> Vec<(OsString, OsStrin
         env.push(("LG_RELEASE_BIN".into(), me.into()));
     }
     let versions = crate::doctor::Versions::read(&root);
-    for key in ["LG_CADDY_VERSION", "LG_NODE_VERSION", "LG_QUARTZ_TAG", "LG_QUARTZ_SHA"] {
+    for key in ["LG_NODE_VERSION", "LG_QUARTZ_TAG", "LG_QUARTZ_SHA"] {
         if let Some(value) = versions.get(key) {
             env.push((key.into(), value.into()));
         }

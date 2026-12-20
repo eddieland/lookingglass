@@ -27,7 +27,7 @@ done
 
 # Shell only.
 for path in install.sh .nvmrc features/tofu/build.sh features/notes/theme/x.scss \
-  service/README.md auth/tailscale.caddy tests/tofu.sh; do
+  service/README.md auth/x tests/tofu.sh; do
   expect false true "$path"
 done
 

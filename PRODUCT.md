@@ -28,10 +28,10 @@ that needs no application server. Features are directories, so the core is not e
 
 ## Operating Context
 
-Caddy serves static files on a unix socket and `tailscale serve` puts them on the tailnet over HTTPS. The status page is
-static HTML plus a `status.json` regenerated on an interval by collector scripts. Notes are built by Quartz v4. Glue is
-plain POSIX shell, with no Docker and no sudo. A failing feature build keeps the last good output and shows the failure
-on `/status`.
+The `lookingglass` binary serves static files on a unix socket and `tailscale serve` puts them on the tailnet over
+HTTPS. The status page is static HTML plus a `status.json` regenerated on an interval by collector scripts. Notes are
+built by Quartz v4. Glue is plain POSIX shell, with no Docker and no sudo. A failing feature build keeps the last good
+output and shows the failure on `/status`.
 
 ## Capabilities and Constraints
 

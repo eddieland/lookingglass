@@ -1,7 +1,7 @@
-//! The HTTP server that replaces Caddy: design/http.md.
+//! The portal's HTTP server, which replaced Caddy: design/http.md.
 //!
-//! `lookingglass http` serves the portal on the unix socket or `127.0.0.1:PORT`, behind `tailscale serve`. It runs
-//! while `HTTP_BACKEND=rust`, started and reaped by the supervisor exactly as Caddy is. Every request goes through
+//! `lookingglass http` serves the portal on the unix socket or `127.0.0.1:PORT`, behind `tailscale serve`, started
+//! and reaped by the supervisor. Every request goes through
 //! the same layers, in this order:
 //!
 //! 1. the access log line, written when the response is done;

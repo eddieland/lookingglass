@@ -1,8 +1,9 @@
 # The Rust HTTP server, and the auth review
 
 This is PR 8 of [design/rust.md](rust.md): the design of the server that replaces Caddy, and the review of its auth
-check, before any of its code. It ships no code. Eddie's merge accepts it; PR 9 builds it behind
-`HTTP_BACKEND=caddy|rust`, default `rust` since PR 10; PR 11 removes Caddy.
+check, before any of its code. It ships no code. Eddie's merge accepts it; PR 9 built it behind
+`HTTP_BACKEND=caddy|rust`, PR 10 made `rust` the default, and PR 11 removed Caddy and the key: the binary's server is
+the only one. The comparisons with Caddy below are kept as the record of what changed.
 
 Every route is read-only and nothing is served before the auth check. Re-implementing that check is the worst
 mistake available in the migration (design/rust.md, "Risks"), so this note fixes the contract first, and the code

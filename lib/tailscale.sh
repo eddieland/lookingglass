@@ -193,7 +193,7 @@ lg_ts_url() {
 }
 
 # lg_ts_probe URL: prints the HTTP status the tailnet URL answers with from this box, "000" when it cannot be
-# reached. 200 or 403 means serve reached Caddy; 502 means serve is up and the backend is unreachable.
+# reached. 200 or 403 means serve reached the server; 502 means serve is up and the backend is unreachable.
 lg_ts_probe() {
   if [ -n "${LG_TS_PROBE:-}" ]; then
     "$LG_TS_PROBE" "$1" || :

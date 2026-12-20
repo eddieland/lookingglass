@@ -5,7 +5,7 @@ rotating it. [rust.md](rust.md) holds the reasons ("Distribution and trust"); th
 `.github/workflows/release.yml` and `scripts/release-*.sh` do.
 
 The box runs the build `lib/versions.sh` pins: `lookingglass install` (and `serve`, on its way up) downloads it and
-checks it against the pin and against `SHA256SUMS`, as for Caddy and Node, and `doctor` fails if it is missing or
+checks it against the pin and against `SHA256SUMS`, as for Node, and `doctor` fails if it is missing or
 another build. Each release is followed by a pull request that moves the pin ("The pin", below). The updater that
 compiles the public key in and checks the signature on the box comes later (rust.md, PR 15).
 

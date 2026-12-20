@@ -19,8 +19,8 @@ t_tmpdir
 t_conf
 lg_load_config
 
-# The collector needs the pinned Node and the routes need Caddy. Reuse what the caller resolved, else resolve
-# them the way the CLI does.
+# The collector needs the pinned Node and the routes need the release's server. Reuse what the caller resolved,
+# else resolve them the way the CLI does.
 LG_CACHE=${LG_CACHE:-$ROOT/.cache}
 LG_BIN=${LG_BIN:-$ROOT/.bin}
 export LG_STATE LG_CACHE LG_BIN
@@ -694,9 +694,9 @@ export LG_FEATURES_DIR
 check "lookingglass build without TOFU_DROP_DIR exits 0" "$ROOT/lookingglass" build
 check_fails "the landing page has no OpenTofu card or link" grep -qi 'tofu' "$LG_STATE/site/index.html"
 check_fails "nothing was built for it" test -e "$LG_STATE/www/tofu"
-check_fails "and the Caddyfile has no route for it" sh -c '
-  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"; . "$LG_ROOT/lib/caddyfile.sh"
-  lg_load_config && lg_caddyfile_print | grep -q "feature: tofu"'
+check_fails "and it is not a feature, so the server has no route for it" sh -c '
+  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"
+  lg_load_config && lg_features | grep -qx tofu'
 t_conf "TOFU_DROP_DIR=$FIX/drop" OPTIONAL_COLLECTORS=tofu STATUS_INTERVAL=2
 lg_load_config
 LOGIN='Tailscale-User-Login: someone@example.com'
@@ -709,9 +709,9 @@ head_has() { tr -d '\r' <"$T_TMP/head" | grep -qi -e "$1"; }
 check "lookingglass build with the tofu feature exits 0" "$ROOT/lookingglass" build
 check "the landing page has the card" grep -q 'data-feature="tofu" href="/tofu"' "$LG_STATE/site/index.html"
 check "with its line" grep -q 'State, plans and drift' "$LG_STATE/site/index.html"
-check "the Caddyfile has its route" sh -c '
-  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"; . "$LG_ROOT/lib/caddyfile.sh"
-  lg_load_config && lg_caddyfile_print | grep -q "feature: tofu"'
+check "it is a feature, so the server routes it" sh -c '
+  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"
+  lg_load_config && lg_features | grep -qx tofu'
 check "a second build" "$ROOT/lookingglass" build tofu
 is "links every run file from the first instead of writing it again" \
   "$(find "$LG_STATE/www/tofu/versions" -name '*-*-*.json' -links 1 | grep -c .)" 0

@@ -20,7 +20,7 @@ pins, so the only things to install are make and [uv](https://docs.astral.sh/uv/
 The Rust package ([design/rust.md](design/rust.md)) has its own targets, which need rustup: `make rust-check` (fmt,
 clippy, doc, test and the build-stamp check, every warning an error), `make rust-deny`, `make rust-ops` (`tests/ops.sh`
 with the binary's `doctor`, each run compared with the shell's), `make rust-http` (`tests/core.sh` and
-`tests/smoke.sh` against the binary's HTTP server in place of Caddy) and `make rust-build-parity` (`tests/core.sh`
+`tests/smoke.sh` against the checkout's HTTP server in place of the pinned release's) and `make rust-build-parity` (`tests/core.sh`
 with the binary building the features). Run all five when you change anything Rust;
 `make check` does not run them yet. `make test-changes` checks CI's path classifier, and `make test-release` the release
 scripts ([design/release.md](design/release.md)).
@@ -32,7 +32,7 @@ phone).
 
 - Never commit secrets (tokens, OAuth client secrets, login links) or vault content. `lookingglass.conf`, env files and
   build output are gitignored; keep it that way.
-- Never enable `tailscale funnel`. Caddy never listens on `0.0.0.0` or a public interface.
+- Never enable `tailscale funnel`. The HTTP server never listens on `0.0.0.0` or a public interface.
 - Every route is read-only. No endpoint may change state or trigger an action. A future action endpoint needs a design
   note in this repo and an auth review before any code.
 - The status page never shows content from mail, news digests or notes: only states, timestamps and counts.

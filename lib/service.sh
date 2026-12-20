@@ -157,7 +157,7 @@ _lg_launchd_bootstrap() {
 _lg_launchd_bootout() {
   _lg_launchd_loaded || return 0
   _lg_launchctl bootout "$(_lg_launchd_target)" >/dev/null 2>&1 || :
-  # ExitTimeOut is 20 s: the supervisor may take that long to stop Caddy and a running build.
+  # ExitTimeOut is 20 s: the supervisor may take that long to stop the server and a running build.
   if _lg_launchd_wait unloaded 25; then return 0; fi
   lg_log "launchd still has $(lg_service_label) loaded after 25 s"
   return 1

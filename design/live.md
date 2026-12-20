@@ -19,8 +19,8 @@ cheaper collector, not of this note.
 
 ## The stream
 
-`GET /api/v1/events`, served by the Rust server (design/http.md) and nothing else: under `HTTP_BACKEND=caddy` it is
-404 and the pages keep polling.
+`GET /api/v1/events`, served by the Rust server (design/http.md). While Caddy was still an option it answered 404,
+and the pages kept polling.
 
 - **Behind every layer.** Auth first, as for any route: a visitor without a login gets the 403 page, never a
   stream. GET and HEAD only; HEAD gets the headers and no stream.
