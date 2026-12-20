@@ -26,17 +26,19 @@ while IFS= read -r path; do
     tests/*/*) rust=true shell=true ;;
     tests/*.rs) rust=true ;;
     # `make rust-ops` runs tests/ops.sh, which sources tests/lib.sh, against the binary's doctor; `make rust-http`
-    # runs tests/core.sh, the raw requests it sends, and tests/smoke.sh against the binary's HTTP server.
+    # runs tests/core.sh, the raw requests it sends, and tests/smoke.sh against the binary's HTTP server, and
+    # `make rust-build-parity` tests/core.sh against its feature builder.
     tests/ops.sh | tests/lib.sh | tests/core.sh | tests/http-raw.mjs | tests/smoke.sh) rust=true shell=true ;;
     tests/*.sh) shell=true ;;
     # Both: what the shell core and the Rust loaders each read (src/config.rs, src/feature.rs, tests/features.rs).
     # These arms must stay above the shell-only ones.
     lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
     # tests/status.rs runs the shell CLI beside the binary and compares them, so the CLI and its core are both's.
-    lookingglass | lib/*) rust=true shell=true ;;
+    # The binary's `build` renders the portal's pages with lib/site.sh until design/live.md replaces it.
+    lookingglass | lib/* | site/*) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
     install.sh | .nvmrc) shell=true ;;
-    features/* | service/* | site/* | auth/*) shell=true ;;
+    features/* | service/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
     README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;
     .github/dependabot.yml | .rumdl.toml | .editorconfig | .editorconfig-checker.json) ;;
