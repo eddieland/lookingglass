@@ -316,6 +316,12 @@ fn build_env(places: &Places, config: &config::Config) -> Vec<(OsString, OsStrin
         ("LG_BIN".into(), bin.into()),
     ];
     env.extend(config.iter().map(|(key, value)| (key.into(), value.into())));
+    // The builds render their pages with this binary (lib/site.sh), unless the shell's caller named one.
+    if std::env::var_os("LG_RELEASE_BIN").is_none_or(|v| v.is_empty())
+        && let Ok(me) = std::env::current_exe()
+    {
+        env.push(("LG_RELEASE_BIN".into(), me.into()));
+    }
     let versions = crate::doctor::Versions::read(&root);
     for key in ["LG_CADDY_VERSION", "LG_NODE_VERSION", "LG_QUARTZ_TAG", "LG_QUARTZ_SHA"] {
         if let Some(value) = versions.get(key) {
@@ -396,16 +402,13 @@ fn build(places: &Places, names: &[String], out: &mut dyn Write, err: &mut dyn W
                 return Ok(EXIT_FAILURE);
             }
         };
-        // The pages are still the shell's to render (design/live.md replaces them), so it renders them here.
-        let site = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(
-                r#"for l in util config features site; do . "$LG_ROOT/lib/$l.sh"; done; lg_load_config; lg_site_build"#,
-            )
-            .envs(build_env(places, &config))
-            .stdin(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let site = match crate::render::site(&places.root(), config.state(), &config, &features) {
+            Ok(()) => true,
+            Err(error) => {
+                crate::build::log(&format!("could not generate the portal pages: {error}"));
+                false
+            }
+        };
         writeln!(out, "{:<5} site", if site { "ok" } else { "FAIL" })?;
         failed |= !site;
         names = features.iter().map(|f| f.name.clone()).collect();

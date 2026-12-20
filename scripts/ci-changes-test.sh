@@ -43,7 +43,8 @@ for path in Makefile .github/workflows/ci.yml .github/workflows/release.yml scri
   scripts/ci-changes-test.sh tests/fixtures/rust/sample.json tests/fixtures/fake.sh tests/common/mod.rs \
   tests/fixture-vault/a.md share/x.js new-file .gitignore '::error::x' 'a b.rs' scripts/new.sh \
   lookingglass.conf.example features/tofu/manifest features/notes/feature.toml lookingglass lib/serve.sh \
-  site/index.html tests/ops.sh tests/lib.sh tests/core.sh tests/http-raw.mjs tests/smoke.sh; do
+  site/index.html features/tofu/page/run.html \
+  tests/ops.sh tests/lib.sh tests/core.sh tests/http-raw.mjs tests/smoke.sh; do
   expect true true "$path"
 done
 

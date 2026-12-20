@@ -4,12 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>403 · @LG_SITE_TITLE@</title>
-    @LG_INLINE_STYLE@
+    <title>403 · {{ site_title }}</title>
+    {% include "style.html" %}
   </head>
   <body>
     <header class="lg-bar">
-      <div class="lg-wrap"><span class="lg-title">@LG_SITE_TITLE@</span></div>
+      <div class="lg-wrap"><span class="lg-title">{{ site_title }}</span></div>
     </header>
     <main class="lg-wrap lg-page">
       <section class="lg-verdict" data-state="unknown">

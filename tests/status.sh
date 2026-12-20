@@ -81,6 +81,9 @@ for n in aaa bbb ccc; do
   chmod +x "$FAKE/features/$n/build.sh"
   printf 'NAME=%s\nROUTE=/%s\nBUILD=./build.sh\nINTERVAL=60\nTITLE="Feature %s"\nSUMMARY="A fixture"\n' \
     "$n" "$n" "$n" >"$FAKE/features/$n/manifest"
+  # The same for the binary, which renders the page (lib/site.sh) and reads feature.toml.
+  printf 'name = "%s"\nroute = "/%s"\nbuild = "./build.sh"\ninterval = 60\n' "$n" "$n" >"$FAKE/features/$n/feature.toml"
+  printf 'title = "Feature %s"\nsummary = "A fixture"\n' "$n" >>"$FAKE/features/$n/feature.toml"
 done
 mkdir -p "$LG_STATE/build"
 # The core's build/<name>.state: state, attempted_at, built_at, count, count_unit, reason.

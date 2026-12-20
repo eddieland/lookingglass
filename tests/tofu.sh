@@ -604,9 +604,19 @@ build() {
   shift 2
   rm -rf "$_out"
   : >"$T_TMP/meta"
+  # The binary that renders the pages reads the config file, so the keys go there too, as a real build has them.
+  {
+    grep -v -e '^TOFU_DROP_DIR=' -e '^TOFU_INTERVAL=' -e '^SITE_TITLE=' "$LG_CONF"
+    printf "SITE_TITLE='T <&> title'\n"
+    for _kv in "$@"; do
+      case $_kv in
+        TOFU_DROP_DIR=* | TOFU_INTERVAL=*) printf "%s='%s'\n" "${_kv%%=*}" "${_kv#*=}" ;;
+      esac
+    done
+  } >"$T_TMP/build.conf"
   env -u TOFU_DROP_DIR -u TOFU_INTERVAL "$@" \
     LG_ROOT="$FAKE" LG_FEATURES_DIR="$FAKE/features" LG_FEATURE_NAME=tofu LG_FEATURE_META="$T_TMP/meta" \
-    LG_TOFU_NOW="$NOW" SITE_TITLE='T <&> title' \
+    LG_TOFU_NOW="$NOW" SITE_TITLE='T <&> title' LG_CONF="$T_TMP/build.conf" \
     "$_sh" "$FAKE/features/tofu/build.sh" "$_out" >"$T_TMP/build.log" 2>&1
 }
 B=$T_TMP/b1

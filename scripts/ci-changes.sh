@@ -34,8 +34,10 @@ while IFS= read -r path; do
     # These arms must stay above the shell-only ones.
     lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
     # tests/status.rs runs the shell CLI beside the binary and compares them, so the CLI and its core are both's.
-    # The binary's `build` renders the portal's pages with lib/site.sh until design/live.md replaces it.
+    # The binary renders the portal's pages (src/render.rs).
     lookingglass | lib/* | site/*) rust=true shell=true ;;
+    # The binary renders the feature pages, and tests/render.rs reads them.
+    features/*/page/*) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
     install.sh | .nvmrc) shell=true ;;
     features/* | service/* | auth/*) shell=true ;;

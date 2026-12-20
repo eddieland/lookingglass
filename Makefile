@@ -98,8 +98,8 @@ RUST_DEBUG_BIN = $(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/look
 .PHONY: rust-http
 rust-http: ## Run tests/core.sh and tests/smoke.sh with the binary's HTTP server (HTTP_BACKEND=rust) for Caddy
 	cargo build --locked $(CARGO_TARGET)
-	HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
-	HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/smoke.sh
+	LG_SITE_BIN="$(RUST_DEBUG_BIN)" HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
+	LG_SITE_BIN="$(RUST_DEBUG_BIN)" HTTP_BACKEND=rust LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/smoke.sh
 
 .PHONY: rust-ops
 rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, each run compared whole with the shell's
@@ -109,7 +109,7 @@ rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, 
 .PHONY: rust-build-parity
 rust-build-parity: ## Run tests/core.sh with the binary building the features in place of the shell's builder
 	cargo build --locked $(CARGO_TARGET)
-	LG_BUILD_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
+	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_BUILD_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
 
 .PHONY: rust-deny
 rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)

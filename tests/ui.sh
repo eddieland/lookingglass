@@ -44,6 +44,10 @@ export LG_ROOT
 t_tmpdir
 
 # has FILE TEXT / lacks FILE TEXT: fixed-string checks. count FILE TEXT prints the number of lines holding TEXT.
+# esc TEXT: TEXT as the pages escape it, for building what a check expects.
+esc() {
+  printf '%s\n' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"
+}
 has() { grep -qF -- "$2" "$1"; }
 lacks() { ! grep -qF -- "$2" "$1"; }
 count() { grep -cF -- "$2" "$1"; }
@@ -51,51 +55,62 @@ is() {
   if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 (got '$2', want '$3')"; fi
 }
 
-# --- lg_html_escape and the token replacement -------------------------------------------------------------
+# --- rendering through the binary ------------------------------------------------------------------------------
 
-is "lg_html_escape escapes & < > \" '" "$(lg_html_escape "a&b<c>d\"e'f")" 'a&amp;b&lt;c&gt;d&quot;e&#39;f'
-is "lg_html_escape leaves | \\ / alone" "$(lg_html_escape 'a|b\c/d\n&')" 'a|b\c/d\n&amp;'
+# lib/site.sh renders with the lookingglass binary (src/render.rs): LG_SITE_BIN when the caller names one (`make
+# rust-http`), else the pinned release.
+if [ -z "${LG_SITE_BIN:-}" ]; then
+  . "$ROOT/lib/versions.sh"
+  . "$ROOT/lib/tools.sh"
+  lg_tools_ensure >/dev/null
+fi
 
 # Three stub features, so nothing here depends on what the real ones are. The middle one is the "third feature
 # appears with no other change" case, and its texts need escaping.
 STUBS=$T_TMP/features
+# stub NAME ROUTE TITLE SUMMARY [both]: a manifest for the shell, a feature.toml for the binary.
 stub() {
   mkdir -p "$STUBS/$1"
-  shift
-  printf '%s\n' "$@" >"$STUBS/${1#NAME=}/manifest"
+  printf 'NAME=%s\nROUTE=%s\nBUILD=./build.sh\nINTERVAL=60\n' "$1" "$2" >"$STUBS/$1/manifest"
+  {
+    printf 'name = "%s"\nroute = "%s"\nbuild = "./build.sh"\ninterval = 60\n' "$1" "$2"
+    printf "title = '%s'\nsummary = '%s'\n" "$3" "$4"
+    [ "${5:-}" != both ] || printf 'slash = "both"\n'
+  } >"$STUBS/$1/feature.toml"
 }
-stub notes NAME=notes ROUTE=/notes BUILD=./build.sh INTERVAL=900 TITLE=Notes 'SUMMARY="The vault, built by Quartz"'
-stub gadgets NAME=gadgets ROUTE=/gadgets BUILD=./build.sh INTERVAL=60 "TITLE='Gadgets & <more>'" \
-  "SUMMARY='A \"third\" feature'"
-stub status NAME=status ROUTE=/status BUILD=./build.sh INTERVAL=60 TITLE=Status 'SUMMARY="Checks on this box"' \
-  SLASH=both
+stub notes /notes Notes 'The vault, built by Quartz'
+stub gadgets /gadgets 'Gadgets & <more>' 'A "third" feature'
+stub status /status Status 'Checks on this box' both
 
 # The title is user text: this one would break the page if it were printed unescaped.
 # (Assembled with printf so shellcheck does not take the quote for a quoting mistake, SC2089.)
 TITLE=$(printf '<b>&%sx' '"')
+t_conf "SITE_TITLE=$TITLE" STATUS_INTERVAL=45 >/dev/null
 LG_FEATURES_DIR=$STUBS
 LG_STATE=$T_TMP/state
-SITE_TITLE=$TITLE
-STATUS_INTERVAL=45
-export LG_FEATURES_DIR LG_STATE SITE_TITLE STATUS_INTERVAL
+export LG_FEATURES_DIR LG_STATE
 SITE=$LG_STATE/site
 
-# Every character sed, awk and the shell treat specially, plus the name of a token: all must arrive as text.
-printf 'T=[@LG_SITE_TITLE@] I=[@LG_STATUS_INTERVAL@] again=[@LG_SITE_TITLE@]\n' >"$T_TMP/tokens.tmpl"
+# Every character sed, awk and the shell treat specially, template syntax and a token's old name: all text.
+printf 'T=[{{ site_title }}] I=[{{ status_interval }}] again=[{{ site_title }}]\n' >"$T_TMP/tokens.tmpl"
+cp "$LG_CONF" "$T_TMP/ui.conf"
 # shellcheck disable=SC2016  # the $1 and `x` are literal text on purpose
-SITE_TITLE='a&b|c\d/e\n$1 `x` @LG_CARDS@ &amp; é' lg_site_render "$T_TMP/tokens.tmpl" "$T_TMP/tokens.out"
+t_conf 'SITE_TITLE=a&b|c\d/e\n$1 `x` @LG_CARDS@ {{ site_title }} {% if %} &amp; é' STATUS_INTERVAL=45 >/dev/null
+check "a page renders" lg_site_render "$T_TMP/tokens.tmpl" "$T_TMP/tokens.out"
 # shellcheck disable=SC2016
-want='a&amp;b|c\d/e\n$1 `x` @LG_CARDS@ &amp;amp; é'
-is "a title with & | \\ / \$ and a token name is replaced literally" "$(cat "$T_TMP/tokens.out")" \
+want='a&amp;b|c\d/e\n$1 `x` @LG_CARDS@ {{ site_title }} {% if %} &amp;amp; é'
+is "a title with & | \\ / \$, a token name and template syntax arrives as text" "$(cat "$T_TMP/tokens.out")" \
   "T=[$want] I=[45] again=[$want]"
-SITE_TITLE=$TITLE
-export SITE_TITLE
-
-STATUS_INTERVAL=nonsense lg_site_render "$T_TMP/tokens.tmpl" "$T_TMP/tokens.out"
-STATUS_INTERVAL=45
-export STATUS_INTERVAL
-check "a STATUS_INTERVAL that is not a number falls back to 60" has "$T_TMP/tokens.out" 'I=[60]'
+# The config is checked before anything renders, as by every command.
+t_conf "SITE_TITLE=$TITLE" STATUS_INTERVAL=nonsense >/dev/null
+check_fails "a STATUS_INTERVAL that is not a number stops the render" \
+  lg_site_render "$T_TMP/tokens.tmpl" "$T_TMP/tokens.out"
+cp "$T_TMP/ui.conf" "$LG_CONF"
 check_fails "a missing template is an error" lg_site_render "$T_TMP/no-such.tmpl" "$T_TMP/none.out"
+printf '{{ nope }}\n' >"$T_TMP/unknown.tmpl"
+check_fails "an unknown value is an error, not an empty string" lg_site_render "$T_TMP/unknown.tmpl" "$T_TMP/none.out"
+printf '{%% include "../lib/site.sh" %%}\n' >"$T_TMP/escape.tmpl"
+check_fails "an include names a partial and nothing else" lg_site_render "$T_TMP/escape.tmpl" "$T_TMP/none.out"
 
 # --- lg_site_build with the stub features -----------------------------------------------------------------
 
@@ -223,7 +238,7 @@ real=$(
   lg_site_build || exit 1
   for name in $(lg_features); do
     grep -qF "data-feature=\"$name\"" "$LG_STATE/site/index.html" || exit 1
-    grep -qF ">$(lg_html_escape "$(lg_feature_get "$name" TITLE)")</a>" "$LG_STATE/site/index.html" || exit 1
+    grep -qF ">$(esc "$(lg_feature_get "$name" TITLE)")</a>" "$LG_STATE/site/index.html" || exit 1
   done
   grep -cF 'class="lg-card"' "$LG_STATE/site/index.html"
 ) 2>"$T_TMP/real.err" || real=failed
