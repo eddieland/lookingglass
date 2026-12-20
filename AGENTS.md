@@ -19,8 +19,9 @@ pins, so the only things to install are make and [uv](https://docs.astral.sh/uv/
 
 The Rust package ([design/rust.md](design/rust.md)) has its own targets, which need rustup: `make rust-check` (fmt,
 clippy, doc, test and the build-stamp check, every warning an error), `make rust-deny`, `make rust-ops` (`tests/ops.sh`
-with the binary's `doctor`, each run compared with the shell's) and `make rust-http` (`tests/core.sh` and
-`tests/smoke.sh` against the binary's HTTP server in place of Caddy). Run all four when you change anything Rust;
+with the binary's `doctor`, each run compared with the shell's), `make rust-http` (`tests/core.sh` and
+`tests/smoke.sh` against the binary's HTTP server in place of Caddy) and `make rust-build-parity` (`tests/core.sh`
+with the binary building the features). Run all five when you change anything Rust;
 `make check` does not run them yet. `make test-changes` checks CI's path classifier, and `make test-release` the release
 scripts ([design/release.md](design/release.md)).
 
