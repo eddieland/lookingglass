@@ -298,7 +298,7 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 | 9  | The Rust server behind `HTTP_BACKEND=caddy\|rust`, default `caddy`, started by the shell supervisor as its child in Caddy's place; `/api/v1` | Every route assertion against both backends on both transports, plus the new negative tests |
 | 10 | Flip the default to `rust`                                                                    | `doctor` on the box, run by Eddie                                     |
 | 11 | Remove Caddy, its generator and its pins                                                      | The suite on Rust alone                                               |
-| 12 | `build`: the feature runner, publish, state files, site render                                | The core-internal and `ui` checks through the CLI; the four feature suites through the Rust builder |
+| 12 | `build`: the feature runner, publish, state files; the site render stays shell until design/live.md | The core-internal build checks through the binary (`make rust-build-parity`); the four feature suites through the Rust builder |
 | 13 | `serve`: the scheduler and the server in one process                                          | The 39 black-box serve checks; no orphans after SIGKILL; the backwards-clock guard |
 | 14 | The handover: SIGHUP, `selfcheck`, `reload`, the post-exec probe                              | The hammer as a CI test on Linux and macOS; then Eddie's supervised trial |
 | 15 | The release layout, `share/`, `current`, the shim's guard; `update check\|apply\|rollback` by hand, signature required | A loopback release server: bad signature, bad checksum, replayed old release, failed selfcheck, hang, crash before and after the flip, rollback |

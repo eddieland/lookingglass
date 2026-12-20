@@ -55,7 +55,7 @@ pub struct Cli {
 }
 
 /// The commands. The rest of the shell CLI's arrive as they are ported (design/rust.md).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Print the version, the build number and the commit this was built from.
     Version,
@@ -63,6 +63,12 @@ pub enum Command {
     Status,
     /// Check the whole install, one line per check. Exit 1 on any FAIL.
     Doctor,
+    /// Build the portal's pages and every feature, or only the features named: one line each. Exit 1 if any
+    /// failed. Always a real build: an unchanged fingerprint does not skip it.
+    Build {
+        /// The features to build.
+        features: Vec<String>,
+    },
     /// Show the service's last 100 log lines.
     Logs {
         /// Then keep printing what comes next.
@@ -89,13 +95,21 @@ pub enum ConfigCommand {
 }
 
 /// `lookingglass debug …`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DebugCommand {
     /// Print each feature as its feature.toml resolves against the config, in the shell manifest's terms.
     Features {
         /// Also the features this box has not set up.
         #[arg(long)]
         all: bool,
+    },
+    /// Build one feature as the scheduler does and print the result word; exit as `lg_feature_build` returns.
+    BuildFeature {
+        /// The feature.
+        name: String,
+        /// Build even when the fingerprint is unchanged.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -153,6 +167,10 @@ where
         Some(Command::Debug(DebugCommand::Features { all })) => {
             return coded(debug_features(places, all, cli.json, out, err), err);
         }
+        Some(Command::Debug(DebugCommand::BuildFeature { name, force })) => {
+            return coded(build_feature(places, &name, force, out, err), err);
+        }
+        Some(Command::Build { features }) => return coded(build(places, &features, out, err), err),
         None if cli.json => {
             let error = Cli::command().error(ErrorKind::MissingSubcommand, "--json needs a command that supports it");
             return report(&error, cli.color, environment, out, err);
@@ -258,6 +276,149 @@ fn loaded(places: &Places) -> Result<(config::Config, Vec<feature::Feature>), St
     let config = config::load(places).map_err(|error| error.to_string())?;
     let features = feature::discover(&places.features_path(), &config, false).map_err(|error| error.to_string())?;
     Ok((config, features))
+}
+
+/// What the builds see beyond this process's environment: the paths, the config's keys and the pins, and the
+/// pinned Node first on `PATH`, as `lg_load_config` and `lg_tools_ensure` export them for the shell's builds.
+fn build_env(places: &Places, config: &config::Config) -> Vec<(OsString, OsString)> {
+    let root = places.root();
+    let cache = std::env::var_os("LG_CACHE")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| root.join(".cache"), std::path::PathBuf::from);
+    let bin = std::env::var_os("LG_BIN")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| root.join(".bin"), std::path::PathBuf::from);
+    let mut env: Vec<(OsString, OsString)> = vec![
+        ("LG_ROOT".into(), root.clone().into()),
+        ("LG_CONF".into(), places.conf_path().into()),
+        ("LG_STATE".into(), config.state().into()),
+        ("LG_CACHE".into(), cache.clone().into()),
+        ("LG_BIN".into(), bin.into()),
+    ];
+    env.extend(config.iter().map(|(key, value)| (key.into(), value.into())));
+    let versions = crate::doctor::Versions::read(&root);
+    for key in ["LG_CADDY_VERSION", "LG_NODE_VERSION", "LG_QUARTZ_TAG", "LG_QUARTZ_SHA"] {
+        if let Some(value) = versions.get(key) {
+            env.push((key.into(), value.into()));
+        }
+    }
+    let node = crate::doctor::pinned_node(&cache, versions.get("LG_NODE_VERSION").unwrap_or_default());
+    if let Some(node) = node {
+        if let Some(dir) = node.parent() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut joined = OsString::from(dir);
+            joined.push(":");
+            joined.push(path);
+            env.push(("PATH".into(), joined));
+        }
+        env.push(("LG_NODE".into(), node.into()));
+    }
+    env
+}
+
+/// The feature called `name`, on or not, or `None` with the reason on standard error.
+fn feature_named(places: &Places, config: &config::Config, name: &str) -> Option<feature::Feature> {
+    let path = places.features_path().join(name).join("feature.toml");
+    let valid = !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !valid {
+        crate::build::log(&format!(
+            "'{name}' is not a feature name (lower-case letters, digits and '-', starting with a letter)"
+        ));
+        return None;
+    }
+    match feature::load(&path, name, config) {
+        Ok(feature) => Some(feature),
+        Err(error) => {
+            crate::build::log(&error.to_string());
+            None
+        }
+    }
+}
+
+/// `lookingglass debug build-feature NAME [--force]`.
+fn build_feature(places: &Places, name: &str, force: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let config = match config::load(places) {
+        Ok(config) => config,
+        Err(error) => {
+            writeln!(err, "lookingglass: {error}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    crate::build::abort_on_signals();
+    let builder = crate::build::Builder::new(&config, &places.features_path(), build_env(places, &config));
+    let outcome = feature_named(places, &config, name)
+        .map_or(crate::build::Outcome::Invalid, |feature| builder.build(&feature, force));
+    writeln!(out, "{}", outcome.word())?;
+    Ok(outcome.code())
+}
+
+/// `lookingglass build [FEATURE…]`: the shell's lines, one per feature, and the portal's pages first when no
+/// feature is named.
+fn build(places: &Places, names: &[String], out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let config = match config::load(places) {
+        Ok(config) => config,
+        Err(error) => {
+            writeln!(err, "lookingglass: {error}")?;
+            return Ok(EXIT_FAILURE);
+        }
+    };
+    let mut failed = false;
+    let mut names = names.to_vec();
+    if names.is_empty() {
+        let features = match feature::discover(&places.features_path(), &config, false) {
+            Ok(features) => features,
+            Err(error) => {
+                writeln!(err, "lookingglass: {error}")?;
+                return Ok(EXIT_FAILURE);
+            }
+        };
+        // The pages are still the shell's to render (design/live.md replaces them), so it renders them here.
+        let site = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(
+                r#"for l in util config features site; do . "$LG_ROOT/lib/$l.sh"; done; lg_load_config; lg_site_build"#,
+            )
+            .envs(build_env(places, &config))
+            .stdin(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        writeln!(out, "{:<5} site", if site { "ok" } else { "FAIL" })?;
+        failed |= !site;
+        names = features.iter().map(|f| f.name.clone()).collect();
+    }
+    crate::build::abort_on_signals();
+    let builder = crate::build::Builder::new(&config, &places.features_path(), build_env(places, &config));
+    for name in &names {
+        let feature = feature_named(places, &config, name);
+        let outcome = feature
+            .as_ref()
+            .map_or(crate::build::Outcome::Invalid, |feature| builder.build(feature, true));
+        let state = crate::status::build_of(config.state(), name);
+        match outcome {
+            crate::build::Outcome::Built | crate::build::Outcome::Skipped => {
+                let unit = state.count_unit.as_deref().unwrap_or("items");
+                let counted = state
+                    .count
+                    .map_or_else(String::new, |count| format!("  {count} {unit}"));
+                writeln!(out, "{:<5} {name}{counted}", "ok")?;
+            }
+            crate::build::Outcome::Failed => writeln!(
+                out,
+                "{:<5} {name}  {} (log: {})",
+                "FAIL",
+                state.reason.as_deref().unwrap_or_default(),
+                config.state().join("build").join(format!("{name}.log")).display()
+            )?,
+            crate::build::Outcome::Busy => writeln!(out, "{:<5} {name}  another build is running", "FAIL")?,
+            crate::build::Outcome::Invalid => writeln!(out, "{:<5} {name}  invalid or missing manifest", "FAIL")?,
+        }
+        failed |= outcome.code() != 0;
+    }
+    Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
 }
 
 /// `lookingglass http`: serve until a stop signal. Exit 1 when the config, the features or the listener fail.

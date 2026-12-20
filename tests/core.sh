@@ -2,6 +2,8 @@
 # Tests for the core package: helpers, config, pinned tools, the feature builder, the generated Caddyfile and
 # the supervisor. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal site, so it does
 # not depend on the real features building. Runs Caddy on a free 127.0.0.1 port and on a socket in a temp dir.
+# LG_BUILD_BIN names a lookingglass binary to build with in place of the shell (`make rust-build`): the same
+# checks read either.
 # shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
 set -u
 
@@ -16,6 +18,36 @@ for lib in util config versions tools features caddyfile serve; do
 done
 
 LG="$T_ROOT/lookingglass"
+# build_cli ARGS…: `lookingglass build`, by the shell or by LG_BUILD_BIN under the shim's umask. It execs, so a
+# signal to its pid reaches the builder itself.
+build_cli() {
+  if [ -n "${LG_BUILD_BIN:-}" ]; then
+    beta_timeout_toml
+    umask 077
+    exec "$LG_BUILD_BIN" build "$@"
+  fi
+  exec "$LG" build "$@"
+}
+# Beta's timeout is a switch the shell's manifest reads from a file; the binary reads feature.toml, so it is
+# written there as well.
+beta_timeout_toml() {
+  _bt=$LG_FEATURES_DIR/beta/feature.toml
+  [ -f "$_bt" ] || return 0
+  sed '/^timeout = /d' "$_bt" >"$_bt.new"
+  printf 'timeout = %s\n' "$(cat "$LG_T/beta.timeout" 2>/dev/null || echo 900)" >>"$_bt.new"
+  mv -f "$_bt.new" "$_bt"
+}
+if [ -n "${LG_BUILD_BIN:-}" ]; then
+  lg_feature_build() {
+    beta_timeout_toml
+    LG_BUILD_RESULT=$("$LG_BUILD_BIN" debug build-feature "$@")
+  }
+  # Only ever called with no feature: the whole build.
+  lg_cmd_build() {
+    beta_timeout_toml
+    "$LG_BUILD_BIN" build
+  }
+fi
 LOGIN='Tailscale-User-Login: someone@example.com'
 # The stub builds find their switches here.
 LG_T=$T_TMP
@@ -614,7 +646,11 @@ t_kill_later "$slow"
 if wait_until 5 test -f "$LG_STATE/build/beta.lock/pid"; then
   lg_feature_build beta 2>>"$T_TMP/err"
   is "$?/$LG_BUILD_RESULT" 2/busy "a second build of the same feature is refused while one runs"
-  is "$(cat "$LG_STATE/build/beta.lock/pid")" "$slow" "the lock names the builder's own pid"
+  # The builder is the subshell itself, or (LG_BUILD_BIN) a process under it.
+  case " $(lg_descendants "$slow" | tr '\n' ' ')" in
+    *" $(cat "$LG_STATE/build/beta.lock/pid") "*) ok "the lock names the builder's own pid" ;;
+    *) fail "the lock names the builder's own pid" ;;
+  esac
 else
   fail "the slow build took the lock"
 fi
@@ -636,7 +672,7 @@ check_fails "its output is not recorded as a token" test -e "$LG_STATE/build/alp
 
 # An interrupted `build` cleans up after itself, and only after itself.
 echo slow >"$LG_T/beta.mode"
-"$LG" build beta >/dev/null 2>&1 &
+build_cli beta >/dev/null 2>&1 &
 cli=$!
 t_kill_later "$cli"
 if wait_until 10 beta_building; then
@@ -654,7 +690,7 @@ echo ok >"$LG_T/beta.mode"
 slow_fp 3
 mkdir -p "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
 echo "$$" >"$LG_STATE/build/alpha.lock/pid"
-"$LG" build alpha >/dev/null 2>&1 &
+build_cli alpha >/dev/null 2>&1 &
 cli=$!
 t_kill_later "$cli"
 if wait_until 10 test -e "$LG_T/fp.started"; then
@@ -672,7 +708,9 @@ plain_fp
 # State is private to the user, whatever umask the caller has. Symlinks are left out: Linux gives every one mode 0777.
 (
   umask 022
-  LG_STATE=$T_TMP/private "$LG" build alpha >/dev/null 2>&1
+  LG_STATE=$T_TMP/private
+  export LG_STATE
+  build_cli alpha >/dev/null 2>&1
 )
 is "$(find "$T_TMP/private" ! -type l \( -perm -040 -o -perm -004 \) | wc -l | tr -d ' ')" 0 \
   "nothing under LG_STATE is readable by group or others"
@@ -680,11 +718,12 @@ is "$(find "$LG_STATE" -maxdepth 0 \( -perm -040 -o -perm -004 \))" "" "an exist
 
 out=$(lg_cmd_build 2>/dev/null)
 is "$?" 1 "build returns 1 when a feature fails"
-is "$(printf '%s\n' "$out" | awk '{ print $1 "-" $2 }' | tr '\n' ' ')" "ok-alpha ok-beta FAIL-gamma " \
-  "build prints one line per feature"
-out=$("$LG" build alpha 2>/dev/null)
+# The shim sources lib/site.sh, so `lookingglass build` renders the portal first; the binary always does.
+lines=$(printf '%s\n' "$out" | awk '{ print $1 "-" $2 }' | tr '\n' ' ')
+is "$lines" "${LG_BUILD_BIN:+ok-site }ok-alpha ok-beta FAIL-gamma " "build prints one line per feature"
+out=$(build_cli alpha 2>/dev/null)
 is "$?/$out" "0/ok    alpha  3 pages" "lookingglass build <feature> builds one feature"
-check_fails "lookingglass build of an unknown feature fails" "$LG" build nope
+check_fails "lookingglass build of an unknown feature fails" "${LG_BUILD_BIN:-$LG}" build nope
 
 # ---- Caddyfile and routes --------------------------------------------------------------------------------------
 
