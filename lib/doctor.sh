@@ -39,15 +39,18 @@ _lg_doctor_tools() {
     fi
   fi
 
-  _dt_caddy=${LG_CADDY:-${LG_BIN:-$LG_ROOT/.bin}/caddy}
-  if [ ! -x "$_dt_caddy" ]; then
-    _lg_doc_fail "caddy ${LG_CADDY_VERSION:-?} is not installed: run ./lookingglass install"
-  else
-    _dt_v=$("$_dt_caddy" version 2>/dev/null | sed -n '1s/[[:space:]].*//p') || _dt_v=''
-    if [ "$_dt_v" = "v${LG_CADDY_VERSION:-}" ]; then
-      _lg_doc_ok "caddy $_dt_v (pinned)"
+  # Caddy only matters while it is the server: with HTTP_BACKEND=rust, the default, it is not checked.
+  if [ "${HTTP_BACKEND:-rust}" = caddy ]; then
+    _dt_caddy=${LG_CADDY:-${LG_BIN:-$LG_ROOT/.bin}/caddy}
+    if [ ! -x "$_dt_caddy" ]; then
+      _lg_doc_fail "caddy ${LG_CADDY_VERSION:-?} is not installed: run ./lookingglass install"
     else
-      _lg_doc_fail "caddy at $_dt_caddy says '${_dt_v:-nothing}', the pin is v${LG_CADDY_VERSION:-?}"
+      _dt_v=$("$_dt_caddy" version 2>/dev/null | sed -n '1s/[[:space:]].*//p') || _dt_v=''
+      if [ "$_dt_v" = "v${LG_CADDY_VERSION:-}" ]; then
+        _lg_doc_ok "caddy $_dt_v (pinned)"
+      else
+        _lg_doc_fail "caddy at $_dt_caddy says '${_dt_v:-nothing}', the pin is v${LG_CADDY_VERSION:-?}"
+      fi
     fi
   fi
 
@@ -142,6 +145,8 @@ _lg_doctor_transport() {
   fi
   _lg_doc_warn "transport tcp 127.0.0.1:$PORT: weaker than the unix socket, because any process on this box can" \
     "connect and set the identity header itself"
+  # The Rust server binds 127.0.0.1 in its code; only Caddy's generated file can say otherwise.
+  [ "${HTTP_BACKEND:-rust}" = caddy ] || return 0
   if grep -Eq '^[[:space:]]*bind[[:space:]]+127\.0\.0\.1[[:space:]]*$' "$LG_STATE/Caddyfile" 2>/dev/null; then
     _lg_doc_ok "transport tcp: Caddy binds 127.0.0.1 only"
   else

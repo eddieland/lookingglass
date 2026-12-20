@@ -1006,6 +1006,20 @@ rc_is "a Caddyfile that does not bind loopback" 1
 has "it FAILs" "^FAIL  transport tcp: .* has no 'bind 127.0.0.1' line"
 conf
 
+# HTTP_BACKEND=rust: Caddy is not the server, so neither its install nor its Caddyfile is checked.
+conf HTTP_BACKEND=rust
+rm -f "$LG_STATE/Caddyfile"
+scene running tcp
+REAL_CADDY=$LG_CADDY
+LG_CADDY="$T_TMP/no-such-caddy"
+doctor_tcp
+LG_CADDY=$REAL_CADDY
+rc_is "rust with no caddy and no Caddyfile" 0
+lacks "caddy is not checked" '^[a-zA-Z]* *caddy '
+lacks "nor the Caddyfile" 'Caddyfile\|Caddy binds'
+has "the tcp transport warning stays" '^warn  transport tcp 127.0.0.1:'
+conf
+
 mkdir -p "$LG_STATE/build"
 printf 'state=fail\nattempted_at=2026-12-18T14:05:00Z\nbuilt_at=2026-12-18T13:00:00Z\nreason=exit\n' \
   >"$LG_STATE/build/notes.state"

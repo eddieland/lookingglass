@@ -173,7 +173,7 @@ pub fn run(config: &Config, features: &[Feature], service: &ServiceEnv, env: &Do
         ..Report::default()
     };
     let versions = Versions::read(&env.root);
-    tools(&mut report, env, &versions);
+    tools(&mut report, env, &versions, get(config, "HTTP_BACKEND") == "caddy");
     let node = tailscale_node(&mut report, env);
     vault(&mut report, config);
     transport(&mut report, config);
@@ -246,7 +246,7 @@ pub(crate) fn pinned_node(cache: &Path, version: &str) -> Option<PathBuf> {
         .find(|f| executable(f))
 }
 
-fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
+fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions, caddy_serves: bool) {
     let node_version = versions.get("LG_NODE_VERSION").unwrap_or_default();
     let node = env
         .node
@@ -273,6 +273,15 @@ fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
         }
     }
 
+    // Caddy only matters while it is the server: with `HTTP_BACKEND=rust`, the default, it is not checked.
+    if caddy_serves {
+        caddy(report, env, versions);
+    }
+    release(report, env, versions);
+}
+
+/// The pinned Caddy, checked while it is the server.
+fn caddy(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
     let caddy_version = versions.get("LG_CADDY_VERSION").unwrap_or_default();
     let caddy = env
         .caddy
@@ -299,8 +308,6 @@ fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
             versions.or_unknown("LG_CADDY_VERSION")
         ));
     }
-
-    release(report, env, versions);
 }
 
 /// The pinned lookingglass release, where one is built for this machine.
@@ -479,6 +486,10 @@ fn transport(report: &mut Report, config: &Config) {
         ),
         get(config, "PORT")
     ));
+    // The Rust server binds 127.0.0.1 in its code; only Caddy's generated file can say otherwise.
+    if get(config, "HTTP_BACKEND") != "caddy" {
+        return;
+    }
     let caddyfile = config.state().join("Caddyfile");
     // grep -E '^[[:space:]]*bind[[:space:]]+127\.0\.0\.1[[:space:]]*$'
     let space = |c: char| c.is_ascii_whitespace() || c == '\u{b}';
