@@ -97,6 +97,8 @@ pub enum DebugCommand {
         #[arg(long)]
         all: bool,
     },
+    /// Render the portal's own pages into the state directory, as `build` does first.
+    Site,
 }
 
 /// What the process was started with, beyond its arguments. `main` reads it once, and tests make it up.
@@ -153,6 +155,7 @@ where
         Some(Command::Debug(DebugCommand::Features { all })) => {
             return coded(debug_features(places, all, cli.json, out, err), err);
         }
+        Some(Command::Debug(DebugCommand::Site)) => return debug_site(places, err),
         None if cli.json => {
             let error = Cli::command().error(ErrorKind::MissingSubcommand, "--json needs a command that supports it");
             return report(&error, cli.color, environment, out, err);
@@ -258,6 +261,24 @@ fn loaded(places: &Places) -> Result<(config::Config, Vec<feature::Feature>), St
     let config = config::load(places).map_err(|error| error.to_string())?;
     let features = feature::discover(&places.features_path(), &config, false).map_err(|error| error.to_string())?;
     Ok((config, features))
+}
+
+/// `lookingglass debug site`: render the portal's pages. Exit 1 when that fails.
+fn debug_site(places: &Places, err: &mut dyn Write) -> u8 {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => return fail(err, &message),
+    };
+    match crate::site::build(&places.root(), config.state(), &config, &features) {
+        Ok(()) => EXIT_OK,
+        Err(error) => fail(
+            err,
+            &format!(
+                "could not generate the portal pages in {}: {error}",
+                config.state().join("site").display()
+            ),
+        ),
+    }
 }
 
 /// `lookingglass http`: serve until a stop signal. Exit 1 when the config, the features or the listener fail.
