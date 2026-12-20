@@ -110,8 +110,9 @@ impl Hub {
         let names = self.names.clone();
         let sender = self.sender.clone();
         let stop = self.stop.subscribe();
+        // Taken here, before the thread runs: a build that publishes after `watch` returns is always a change.
+        let mut seen: Vec<_> = names.iter().map(|name| signature(&state, name)).collect();
         thread::spawn(move || {
-            let mut seen: Vec<_> = names.iter().map(|name| signature(&state, name)).collect();
             while !*stop.borrow() {
                 thread::sleep(POLL);
                 for (name, before) in names.iter().zip(seen.iter_mut()) {
