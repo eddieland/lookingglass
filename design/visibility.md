@@ -502,6 +502,16 @@ agent gateway write a registry file (if not, they show a tree and no tag); what 
 is not the `lstart` text, sessions there show no tag); what a session's `status` reads while it waits for an
 answer; and the size of the scheduler's log at one line per 15 s build.
 
+## `/api/v1` and the access log
+
+What the Rust server (design/http.md) adds, behind the same auth as every page:
+
+| Route or record                  | What it may hold                                                                 |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `/api/v1/portal.json`            | The version (package, build, commit), `unix` or `tcp`, `update: off`, and per feature its name, state, the times of its last good build and last attempt, a count with its unit, and a failure reason as one of `timeout`, `exit`, `no_output`, `publish` or `unknown`. Never a path, a URL or error text: a unit that is not a short lowercase word is dropped |
+| `/api/v1/<name>.json`            | Feature `<name>`'s own `<name>.json` from its build, unchanged (`status`, `tofu`, `sessions`), under that feature's rules above |
+| The access log's `login`         | The `Tailscale-User-Login` header as received, allowed or not, JSON-escaped and bounded by the 16 KB header limit: what tells a wrong allow list from an attack. No other header is logged |
+
 ## Not in this round
 
 - **Actions (stop, kill).** A state-changing route needs its own design note and an auth review first.

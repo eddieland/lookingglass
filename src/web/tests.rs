@@ -76,7 +76,8 @@ fn fixture() -> Fixture {
         ),
         feature("gamma", "/gamma", Slash::Redirect, "", &[]),
     ];
-    let site = Site::with_auth(&state, &features, Box::new(TailscaleHeader::new([LOGIN])));
+    write(&version.join("alpha.json"), "{\"alpha\":1}");
+    let site = Site::with_auth(&state, "unix", &features, Box::new(TailscaleHeader::new([LOGIN])));
     Fixture { _dir: dir, site }
 }
 
@@ -145,6 +146,76 @@ fn nothing_is_served_before_auth() {
             assert!(answer.header("etag").is_empty(), "no validator on an error");
         }
     }
+}
+
+/// design/http.md, "What cannot change state": every route is behind auth, answers only GET and HEAD, and none is
+/// named like an action.
+#[test]
+fn the_router_walk() {
+    let f = fixture();
+    let routes = f.site.routes();
+    assert!(routes.len() > 10, "the walk sees every kind of route: {routes:?}");
+    for route in &routes {
+        for word in ["update", "reload", "admin", "restart", "login", "logout"] {
+            assert!(!route.contains(word), "{route} is named like an action");
+        }
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::PATCH,
+        ] {
+            let denied = ask_with(&f.site, &method, route, &[]);
+            assert_eq!(denied.status, StatusCode::FORBIDDEN, "{method} {route} without a login");
+            let answer = ask_with(&f.site, &method, route, &[(auth::LOGIN_HEADER, LOGIN)]);
+            if method == Method::GET || method == Method::HEAD {
+                assert_ne!(answer.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {route}");
+            } else {
+                assert_eq!(
+                    answer.status,
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "{method} {route} with a login"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_api() {
+    let f = fixture();
+    let portal = ask(&f.site, "/api/v1/portal.json");
+    assert_eq!(portal.status, StatusCode::OK, "portal.json");
+    assert_eq!(portal.header("content-type"), "application/json", "its type");
+    let json: serde_json::Value = serde_json::from_str(&portal.body).expect("JSON");
+    assert_eq!(json["transport"], "unix", "the transport");
+    assert_eq!(json["features"][0]["name"], "alpha", "the features, in order");
+    assert_eq!(json["features"][0]["state"], "not-built", "no state file yet");
+    assert!(!portal.body.contains(f.site.state.to_str().unwrap_or("/")), "no path");
+    let alpha = ask(&f.site, "/api/v1/alpha.json");
+    assert_eq!(
+        (alpha.status, alpha.body.as_str()),
+        (StatusCode::OK, "{\"alpha\":1}"),
+        "a feature's own JSON"
+    );
+    assert_eq!(
+        ask(&f.site, "/api/v1/beta.json").status,
+        StatusCode::NOT_FOUND,
+        "a feature without one"
+    );
+    assert_eq!(
+        ask(&f.site, "/api/v1/gamma.json").status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "not built"
+    );
+    assert_eq!(
+        ask(&f.site, "/api/v1/nope.json").status,
+        StatusCode::NOT_FOUND,
+        "no such feature"
+    );
+    assert_eq!(ask(&f.site, "/api/v1/").status, StatusCode::NOT_FOUND, "no index");
 }
 
 #[test]

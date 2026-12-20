@@ -264,7 +264,9 @@ layers, the error pages, the log line's fields and their order.
 2. The server, behind `HTTP_BACKEND`, started by the supervisor in Caddy's place.
 3. Every HTTP assertion of `tests/core.sh` and `tests/smoke.sh`, run against both backends on both transports
    (`make rust-http`, CI's `http server` job), the smoke test with the real features and the supervisor.
-4. `/api/v1`, its visibility entries, and the router-walking test.
+4. `/api/v1`, its visibility entries (design/visibility.md, "`/api/v1` and the access log"), and the
+   router-walking test (`src/web/tests.rs`, `the_router_walk`). `/api/v1` is routed first, so no feature's route
+   can shadow it.
 
 ## Not in this round
 

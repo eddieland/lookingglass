@@ -807,6 +807,10 @@ if start_caddy; then
   expect "unbuilt: back to 200 once current is there" 200 /beta -H "$LOGIN"
 
   # Headers.
+  # /api/v1 is the Rust server's alone.
+  expect "api: portal.json" "$(want 404 200)" /api/v1/portal.json -H "$LOGIN"
+  expect "api: a feature's own JSON" "$(want 404 200)" /api/v1/beta.json -H "$LOGIN"
+  expect "api: behind auth" 403 /api/v1/portal.json
   expect "headers: GET /" 200 / -H "$LOGIN"
   is "$(header Content-Security-Policy)" "$LG_PORTAL_CSP" "portal pages have the strict policy"
   is "$(header X-Content-Type-Options)/$(header X-Frame-Options)/$(header Referrer-Policy)" \
