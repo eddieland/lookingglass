@@ -1517,9 +1517,44 @@
     });
   }
 
+  var FEATURE = "tofu";
+  var live = false; // the event stream is open: it says when to fetch, and the timer is only a fallback
+  var LIVE_POLL = 300; // seconds between fetches while the stream is open
+
+  // The Rust server's event stream (design/live.md) says when this feature's build has published, so the page
+  // fetches then instead of on a timer. Where there is none (Caddy answers 404, or 503 when too many are open) the
+  // browser gives up on it and the timer goes on as before.
+  function listen() {
+    if (typeof EventSource !== "function") return;
+    var events;
+    try {
+      events = new EventSource("/api/v1/events");
+    } catch (e) {
+      return;
+    }
+    events.addEventListener("open", function () {
+      live = true;
+      schedule();
+    });
+    events.addEventListener("error", function () {
+      if (!live) return;
+      live = false;
+      schedule();
+    });
+    events.addEventListener("build", function (e) {
+      var line = null;
+      try {
+        line = JSON.parse(e.data);
+      } catch (err) {
+        return;
+      }
+      if (line && line.feature === FEATURE && !document.hidden) load();
+    });
+  }
+
   function schedule() {
     clearTimeout(timer);
-    var s = data ? Math.min(Math.max(data.interval, 5), 3600) : 60;
+    var s = live ? LIVE_POLL : data ? Math.min(Math.max(data.interval, 5), 3600) : 60;
     timer = setTimeout(function () {
       if (!document.hidden) load();
     }, s * 1000);
@@ -1595,6 +1630,7 @@
     if (page !== "list") return;
     drawList();
     load();
+    listen();
     setInterval(function () {
       if (!document.hidden && (data || failed)) drawList();
     }, TICK);

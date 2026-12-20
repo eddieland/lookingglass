@@ -673,6 +673,9 @@ check_fails "the script never writes markup" \
 check "the script is valid JavaScript" "$LG_NODE" --check "$PG/tofu.js"
 check "the only requests it makes are to /tofu.json and /tofu/runs/" sh -c \
   '[ "$(grep -c "get(\"/tofu" "$1")" -eq 3 ] && [ "$(grep -c "fetch(" "$1")" -eq 1 ]' sh "$PG/tofu.js"
+check "it opens one event stream, the portal's" sh -c \
+  '[ "$(grep -c "new EventSource(" "$1")" -eq 1 ] && grep -q "new EventSource(\"/api/v1/events\")" "$1"' sh \
+  "$PG/tofu.js"
 
 # ---- the routes ----
 LG_FEATURES_DIR=$FAKE/features
