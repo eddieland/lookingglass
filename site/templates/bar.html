@@ -1,0 +1,10 @@
+<header class="lg-bar">
+      <div class="lg-wrap">
+        <a class="lg-title" href="/">{{ site_title }}</a>
+        <nav aria-label="Features">
+{%- for f in features %}
+          <a href="{{ f.href }}"{% if f.current %} aria-current="page"{% endif %}>{{ f.title }}</a>
+{%- endfor %}
+        </nav>
+      </div>
+    </header>

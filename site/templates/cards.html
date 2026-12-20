@@ -1,0 +1,8 @@
+{% for f in features -%}
+<a class="lg-card" data-feature="{{ f.name }}" href="{{ f.href }}">
+{{- "" }}<span class="n">{{ f.title }}</span>
+{{- "" }}<span class="s">{{ f.summary }}</span>
+{{- "" }}<span class="f"></span></a>
+{%- if not loop.last %}
+{% endif %}
+{%- endfor %}
