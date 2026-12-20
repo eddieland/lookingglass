@@ -84,6 +84,20 @@ pub enum Command {
     /// Serve the portal over HTTP until stopped: run by the supervisor in Caddy's place while `HTTP_BACKEND=rust`.
     #[command(hide = true)]
     Http,
+    /// Render one page template into a file (design/live.md): what a feature's build runs for its pages.
+    #[command(hide = true)]
+    Render {
+        /// The template.
+        template: std::path::PathBuf,
+        /// The page to write.
+        out: std::path::PathBuf,
+        /// The route of the page, whose bar link is marked as the current one.
+        #[arg(long, default_value = "")]
+        route: String,
+    },
+    /// Regenerate the portal's own pages and assets in the state directory.
+    #[command(hide = true)]
+    Site,
 }
 
 /// `lookingglass config …`.
@@ -151,6 +165,12 @@ where
         Some(Command::Status) => return coded(status(places, cli.json, color, out, err), err),
         Some(Command::Doctor) => return coded(doctor(places, cli.json, color, out, err), err),
         Some(Command::Http) => return http(places, err),
+        Some(Command::Render {
+            template,
+            out: page,
+            route,
+        }) => return render(places, &template, &page, &route, err),
+        Some(Command::Site) => return site(places, err),
         Some(Command::Logs { .. }) if cli.json => {
             let error = Cli::command().error(ErrorKind::ArgumentConflict, "logs has no --json");
             return report(&error, cli.color, environment, out, err);
@@ -438,6 +458,32 @@ fn http(places: &Places, err: &mut dyn Write) -> u8 {
     match crate::web::run(crate::web::Site::new(&config, &features), &listen) {
         Ok(()) => EXIT_OK,
         Err(error) => fail(err, &error.to_string()),
+    }
+}
+
+/// `lookingglass render TEMPLATE OUT [--route ROUTE]`: the partials are the portal's, in `site/templates`.
+fn render(places: &Places, template: &std::path::Path, page: &std::path::Path, route: &str, err: &mut dyn Write) -> u8 {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => return fail(err, &message),
+    };
+    let values = crate::render::Values::new(&config, &features, route);
+    let partials = places.root().join("site/templates");
+    match crate::render::render_to(template, &partials, &values, page) {
+        Ok(()) => EXIT_OK,
+        Err(error) => fail(err, &error.to_string()),
+    }
+}
+
+/// `lookingglass site`: `<state>/site` from `site/`.
+fn site(places: &Places, err: &mut dyn Write) -> u8 {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => return fail(err, &message),
+    };
+    match crate::render::site(&places.root(), config.state(), &config, &features) {
+        Ok(()) => EXIT_OK,
+        Err(error) => fail(err, &format!("could not generate the portal pages: {error}")),
     }
 }
 

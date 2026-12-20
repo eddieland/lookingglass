@@ -130,6 +130,7 @@ http-body-util = "0.1.5"
 httpdate = "1.0.4"
 hyper = { version = "1.13.1", features = ["server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "multi_template", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2.0.21"
