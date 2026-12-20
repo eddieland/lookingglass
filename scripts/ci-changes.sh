@@ -34,9 +34,11 @@ while IFS= read -r path; do
     lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
     # tests/status.rs runs the shell CLI beside the binary and compares them, so the CLI and its core are both's.
     lookingglass | lib/*) rust=true shell=true ;;
+    # src/site.rs renders the portal's pages from site/, and tests/site.rs compares them with lib/site.sh's.
+    site/*) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
     install.sh | .nvmrc) shell=true ;;
-    features/* | service/* | site/* | auth/*) shell=true ;;
+    features/* | service/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
     README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;
     .github/dependabot.yml | .rumdl.toml | .editorconfig | .editorconfig-checker.json) ;;
