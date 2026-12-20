@@ -1,6 +1,6 @@
 # Rendered by lib/service.sh into ~/.config/systemd/user/lookingglass.service.
 [Unit]
-Description=lookingglass tailnet portal (Caddy and the build scheduler)
+Description=lookingglass tailnet portal (the HTTP server and the build scheduler)
 After=network.target
 # Never give up restarting: the portal should come back whenever its cause of death goes away.
 StartLimitIntervalSec=0

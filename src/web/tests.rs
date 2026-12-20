@@ -1,5 +1,4 @@
-//! The layers, asked directly: no socket. The end-to-end assertions are tests/core.sh's, run with
-//! `HTTP_BACKEND=rust`.
+//! The layers, asked directly: no socket. The end-to-end assertions are tests/core.sh's.
 
 use std::fs;
 use std::os::unix::fs::symlink;

@@ -36,8 +36,6 @@ pub struct DoctorEnv {
     pub bin: Option<PathBuf>,
     /// `LG_NODE`: the node the shell found, if any.
     pub node: Option<PathBuf>,
-    /// `LG_CADDY`: the caddy to check, `<bin>/caddy` when unset.
-    pub caddy: Option<PathBuf>,
     /// `LG_TAILSCALE`: the tailscale CLI, outright.
     pub tailscale: Option<PathBuf>,
     /// `LG_TS_TIMEOUT`: seconds a tailscale call may take; 20 when unset.
@@ -61,7 +59,6 @@ impl DoctorEnv {
             cache: var("LG_CACHE").map(PathBuf::from),
             bin: var("LG_BIN").map(PathBuf::from),
             node: var("LG_NODE").map(PathBuf::from),
-            caddy: var("LG_CADDY").map(PathBuf::from),
             tailscale: var("LG_TAILSCALE").map(PathBuf::from),
             ts_timeout: var("LG_TS_TIMEOUT").and_then(|v| v.into_string().ok()),
             ts_probe: var("LG_TS_PROBE"),
@@ -173,7 +170,7 @@ pub fn run(config: &Config, features: &[Feature], service: &ServiceEnv, env: &Do
         ..Report::default()
     };
     let versions = Versions::read(&env.root);
-    tools(&mut report, env, &versions, get(config, "HTTP_BACKEND") == "caddy");
+    tools(&mut report, env, &versions);
     let node = tailscale_node(&mut report, env);
     vault(&mut report, config);
     transport(&mut report, config);
@@ -246,7 +243,7 @@ pub(crate) fn pinned_node(cache: &Path, version: &str) -> Option<PathBuf> {
         .find(|f| executable(f))
 }
 
-fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions, caddy_serves: bool) {
+fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
     let node_version = versions.get("LG_NODE_VERSION").unwrap_or_default();
     let node = env
         .node
@@ -273,49 +270,15 @@ fn tools(report: &mut Report, env: &DoctorEnv, versions: &Versions, caddy_serves
         }
     }
 
-    // Caddy only matters while it is the server: with `HTTP_BACKEND=rust`, the default, it is not checked.
-    if caddy_serves {
-        caddy(report, env, versions);
-    }
     release(report, env, versions);
-}
-
-/// The pinned Caddy, checked while it is the server.
-fn caddy(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
-    let caddy_version = versions.get("LG_CADDY_VERSION").unwrap_or_default();
-    let caddy = env
-        .caddy
-        .clone()
-        .unwrap_or_else(|| env.bin.clone().unwrap_or_else(|| env.root.join(".bin")).join("caddy"));
-    if executable(&caddy) {
-        // `caddy version | sed -n '1s/[[:space:]].*//p'`: the first line up to its first blank, if it has one.
-        let first = process::run(&caddy, &["version"])
-            .map_or_default(|ran| ran.stdout.lines().next().unwrap_or_default().to_owned());
-        let said = first.split_once(char::is_whitespace).map_or("", |(word, _)| word);
-        if said == format!("v{caddy_version}") {
-            report.ok(format!("caddy {said} (pinned)"));
-        } else {
-            report.fail(format!(
-                "caddy at {} says '{}', the pin is v{}",
-                caddy.display(),
-                nothing(said),
-                versions.or_unknown("LG_CADDY_VERSION")
-            ));
-        }
-    } else {
-        report.fail(format!(
-            "caddy {} is not installed: run ./lookingglass install",
-            versions.or_unknown("LG_CADDY_VERSION")
-        ));
-    }
 }
 
 /// The pinned lookingglass release, where one is built for this machine.
 fn release(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
     let build = versions.or_unknown("LG_RELEASE_BUILD");
     let Some(target) = release_target() else {
-        report.warn(format!(
-            "no lookingglass release is built for {} {}: every command runs as shell here",
+        report.fail(format!(
+            "no lookingglass release is built for {} {}: nothing can serve the portal here",
             process::uname("-s"),
             process::uname("-m")
         ));
@@ -486,28 +449,6 @@ fn transport(report: &mut Report, config: &Config) {
         ),
         get(config, "PORT")
     ));
-    // The Rust server binds 127.0.0.1 in its code; only Caddy's generated file can say otherwise.
-    if get(config, "HTTP_BACKEND") != "caddy" {
-        return;
-    }
-    let caddyfile = config.state().join("Caddyfile");
-    // grep -E '^[[:space:]]*bind[[:space:]]+127\.0\.0\.1[[:space:]]*$'
-    let space = |c: char| c.is_ascii_whitespace() || c == '\u{b}';
-    let binds = fs::read_to_string(&caddyfile).is_ok_and(|text| {
-        text.lines().any(|line| {
-            line.trim_start_matches(space)
-                .strip_prefix("bind")
-                .is_some_and(|rest| rest.starts_with(space) && rest.trim_matches(space) == "127.0.0.1")
-        })
-    });
-    if binds {
-        report.ok("transport tcp: Caddy binds 127.0.0.1 only");
-    } else {
-        report.fail(format!(
-            "transport tcp: {} has no 'bind 127.0.0.1' line",
-            caddyfile.display()
-        ));
-    }
 }
 
 fn service_checks(report: &mut Report, service: &ServiceEnv, env: &DoctorEnv) {
@@ -913,7 +854,7 @@ fn serve(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
     }
 }
 
-/// From the box itself: enough to tell "serve reaches Caddy" from "serve cannot open the backend".
+/// From the box itself: enough to tell "serve reaches the server" from "serve cannot open the backend".
 fn probe(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
     let Some(host) = node.host.as_deref().filter(|_| node.connected) else {
         return;

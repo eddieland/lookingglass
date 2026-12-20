@@ -11,7 +11,7 @@ LG_CACHE=${LG_CACHE:-$LG_ROOT/.cache}
 LG_BIN=${LG_BIN:-$LG_ROOT/.bin}
 export LG_ROOT LG_STATE LG_CACHE LG_BIN
 
-for lg_lib in util config versions tools features site caddyfile serve service tailscale doctor install; do
+for lg_lib in util config versions tools features site serve service tailscale doctor install; do
   if [ -f "$LG_ROOT/lib/$lg_lib.sh" ]; then
     # shellcheck source=/dev/null
     . "$LG_ROOT/lib/$lg_lib.sh"
@@ -25,7 +25,7 @@ usage: lookingglass <command>
 
   install            fetch pinned tools, build, install the service, configure tailscale serve
   build [feature]    build every feature, or one
-  serve              run Caddy and the rebuild scheduler in the foreground
+  serve              run the HTTP server and the rebuild scheduler in the foreground
   start|stop|restart control the service
   status             show the service state
   logs               show the service logs

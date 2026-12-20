@@ -14,7 +14,7 @@ VAULT_PATH=~/vault
 # projects/digests/ (write */digests for that). Write a space in a folder name as ?, as in Daily?Notes/.
 EXCLUDE="digests/ .obsidian/ .trash/ templates/"
 
-# How Caddy listens: auto, unix or tcp.
+# How the server listens: auto, unix or tcp.
 #   unix  the socket at SOCKET_PATH, mode 0600. Preferred: only this user and root can connect.
 #   tcp   127.0.0.1:PORT. Weaker: any process on the box can connect and claim any login.
 #   auto  the socket, unless the installer found that tailscale serve cannot use it and fell back to tcp
@@ -22,11 +22,6 @@ EXCLUDE="digests/ .obsidian/ .trash/ templates/"
 LISTEN=auto
 SOCKET_PATH=~/.local/state/lookingglass/caddy.sock
 PORT=8484
-
-# What serves HTTP on that socket or port: rust, the binary's own server (design/http.md), or caddy, the way back
-# until Caddy is removed. Same routes, same auth; rust refuses a few ambiguous requests Caddy accepts, and only it
-# serves /api/v1 and the live updates. Restart after changing it.
-HTTP_BACKEND=rust
 
 # The tailnet HTTPS port tailscale serve publishes the portal on. The installer never replaces a handler it did not
 # create: if 443 already serves something else on this node, use 8443 or 10000.

@@ -86,7 +86,7 @@ _lg_manifest_load() {
       return 1
       ;;
   esac
-  # The policy is printed into a quoted Caddyfile token.
+  # The policy goes into a header as it is: the same characters as a path are refused.
   case $CSP in
     *\"* | *\`* | *\{* | *\}* | *\\* | *"$_ml_nl"*)
       lg_log "$_ml: CSP contains a quote, backtick, brace, backslash or newline"

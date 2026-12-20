@@ -99,7 +99,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.shell == 'true' }}
     runs-on: ubuntu-latest
-    # A cold run downloads Caddy, Node and Quartz with its packages, then builds the fixture vault several times.
+    # A cold run downloads Node, the pinned release and Quartz with its packages, then builds the fixture vault several times.
     timeout-minutes: 25
     permissions:
       contents: read
@@ -113,17 +113,13 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: tools
         with:
-          path: |
-            .bin
-            .cache
+          path: .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make test
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true' }}
         with:
-          path: |
-            .bin
-            .cache
+          path: .cache
           key: ${{ steps.tools.outputs.cache-primary-key }}
 
   # The scripts release.yml runs on main (design/release.md), checked here on both release platforms so that a
@@ -258,7 +254,7 @@ jobs:
       - run: make rust-stamp
 
   # tests/ops.sh with the binary's doctor in place of the shell's (design/rust.md, PR 7): every doctor check there
-  # reads the binary's output, and each run is compared whole with the shell's. It needs the pinned Node and Caddy
+  # reads the binary's output, and each run is compared whole with the shell's. It needs the pinned Node and release
   # that the smoke test caches; this job restores that cache and never saves it, and fetches them on a miss.
   rust-ops:
     name: doctor parity
@@ -280,14 +276,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .bin
-            .cache
+          path: .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make rust-ops
 
-  # tests/core.sh and tests/smoke.sh with HTTP_BACKEND=rust: every HTTP assertion of both against the binary's server
-  # in place of Caddy, on both transports, and the supervisor starting and reaping it (design/http.md). Caches as
+  # tests/core.sh and tests/smoke.sh with the checkout's own binary serving in place of the pinned release: every HTTP
+  # assertion of both against this pull request's server, on both transports, and the supervisor starting and reaping it (design/http.md). Caches as
   # rust-ops.
   rust-http:
     name: http server
@@ -309,9 +303,7 @@ jobs:
           save-if: false
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .bin
-            .cache
+          path: .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make rust-http
 
@@ -337,9 +329,7 @@ jobs:
           save-if: false
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .bin
-            .cache
+          path: .cache
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/versions.sh') }}
       - run: make rust-build-parity
 

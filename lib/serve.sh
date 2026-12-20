@@ -1,12 +1,13 @@
 #!/bin/sh
-# `lookingglass serve`: the one supervised process tree. Caddy is a direct background child; the scheduler is this
+# `lookingglass serve`: the one supervised process tree. The HTTP server (`lookingglass http`, design/http.md) is a
+# direct background child; the scheduler is this
 # shell's main loop, and each due build is one background child. Every feature has its own job slot: a feature
 # never overlaps itself, but a slow or hung build of one does not hold up the others (status stays fresh while
 # notes builds). A scheduler in a subshell of its own would orphan its sleep when killed, and a ps walk cannot
 # find an orphan.
 #
-# Exit 1 as soon as Caddy dies on its own (launchd or systemd starts us again).
-# Exit 0 on TERM, INT or HUP, after stopping the running builds and Caddy. No orphans either way.
+# Exit 1 as soon as the server dies on its own (launchd or systemd starts us again).
+# Exit 0 on TERM, INT or HUP, after stopping the running builds and the server. No orphans either way.
 
 # _lg_serve_is_serve PID: true when PID is a running `lookingglass serve` other than this one.
 # The command line is checked because a pid file survives a reboot and the number gets reused, most likely by
@@ -22,8 +23,8 @@ _lg_serve_is_serve() {
 }
 
 # _lg_serve_lock: take $LG_STATE/serve.pid or return 1 with the holder's pid in _LG_SV_HOLDER.
-# Caddy itself never refuses a second instance (in socket mode the second one steals the path), so this is
-# the only thing between a hand-run `serve` and the service.
+# The server replaces a socket it finds at its path, so this is the only thing between a hand-run `serve` and the
+# service.
 _lg_serve_lock() {
   _sl=$LG_STATE/serve.pid
   _sl_try=0
@@ -56,23 +57,25 @@ _lg_serve_lock() {
   return 1
 }
 
-# _lg_serve_reap_caddy: stop a Caddy that outlived a supervisor which was killed with SIGKILL. In TCP mode it
-# would keep sharing the port and answer with its old config.
-_lg_serve_reap_caddy() {
-  _rc_pid=$(cat "$LG_STATE/caddy.pid" 2>/dev/null) || _rc_pid=
-  rm -f "$LG_STATE/caddy.pid"
-  lg_pid_alive "$_rc_pid" || return 0
-  _rc_args=$(ps -p "$_rc_pid" -o args= 2>/dev/null) || return 0
-  case $_rc_args in
-    *caddy*"$LG_STATE/Caddyfile"* | */lookingglass\ http)
-      lg_log "stopping a server left over from an earlier run (pid $_rc_pid)"
-      lg_stop_tree "$_rc_pid" 5
-      ;;
-  esac
+# _lg_serve_reap: stop a server that outlived a supervisor which was killed with SIGKILL: in TCP mode it would keep
+# the port. caddy.pid is where a supervisor from before Caddy's removal wrote it.
+_lg_serve_reap() {
+  for _rc_file in "$LG_STATE/http.pid" "$LG_STATE/caddy.pid"; do
+    _rc_pid=$(cat "$_rc_file" 2>/dev/null) || _rc_pid=
+    rm -f "$_rc_file"
+    lg_pid_alive "$_rc_pid" || continue
+    _rc_args=$(ps -p "$_rc_pid" -o args= 2>/dev/null) || continue
+    case $_rc_args in
+      *caddy*"$LG_STATE/Caddyfile"* | */lookingglass\ http)
+        lg_log "stopping a server left over from an earlier run (pid $_rc_pid)"
+        lg_stop_tree "$_rc_pid" 5
+        ;;
+    esac
+  done
   return 0
 }
 
-# _lg_serve_stop: stop the nap, the running builds and Caddy, in that order. Safe to call twice.
+# _lg_serve_stop: stop the nap, the running builds and the server, in that order. Safe to call twice.
 # A stopped build never reaches its own cleanup, so its lock, meta file and half-built directory are removed
 # here, but only when the lock names the job: after a `busy` answer the lock belongs to a hand-run build.
 _lg_serve_stop() {
@@ -93,11 +96,11 @@ _lg_serve_stop() {
       rm -rf "${LG_STATE:?}/www/$_ss_name"/tmp.* "$LG_STATE/build/$_ss_name.lock" "$LG_STATE/build/$_ss_name.meta"
     fi
   done
-  if [ -n "$_LG_SV_CADDY" ]; then
-    lg_stop_tree "$_LG_SV_CADDY" 10
-    rm -f "$LG_STATE/caddy.pid"
+  if [ -n "$_LG_SV_HTTP" ]; then
+    lg_stop_tree "$_LG_SV_HTTP" 10
+    rm -f "$LG_STATE/http.pid"
   fi
-  _LG_SV_CADDY=
+  _LG_SV_HTTP=
 }
 
 # _lg_serve_exit: the EXIT trap. Whatever ended the supervisor, its children go with it and the lock is freed.
@@ -156,12 +159,12 @@ _lg_serve_job() {
   lg_feature_build "$1"
 }
 
-# lg_cmd_serve: run Caddy and the rebuild scheduler in the foreground until told to stop.
+# lg_cmd_serve: run the HTTP server and the rebuild scheduler in the foreground until told to stop.
 lg_cmd_serve() {
   set +e # every failure below is handled where it happens
   LG_LOG_TS=1
   export LG_LOG_TS
-  _LG_SV_CADDY='' _LG_SV_COUNT=0 _LG_SV_NAP='' _LG_SV_STOP='' _LG_SV_HOLDER=''
+  _LG_SV_HTTP='' _LG_SV_COUNT=0 _LG_SV_NAP='' _LG_SV_STOP='' _LG_SV_HOLDER=''
 
   mkdir -p "$LG_STATE" || lg_die "cannot create the state directory $LG_STATE"
   chmod 700 "$LG_STATE" 2>/dev/null || : # tightens a directory made before the umask was set
@@ -177,41 +180,24 @@ lg_cmd_serve() {
   if command -v lg_site_build >/dev/null 2>&1; then
     lg_site_build || lg_log "the portal site could not be built; serving what is already there"
   fi
-  # HTTP_BACKEND=rust: the binary's own server (design/http.md) takes Caddy's place, and its pid Caddy's file.
-  # LG_HTTP_BIN names another binary: the tests' own build.
-  _sv_server=Caddy
-  _sv_backend=${HTTP_BACKEND:-rust}
-  if [ "$_sv_backend" = rust ]; then
-    _sv_http=${LG_HTTP_BIN:-${LG_RELEASE_BIN:-}}
-    if [ -n "$_sv_http" ] && [ -x "$_sv_http" ]; then
-      _sv_server='the HTTP server'
-    else
-      # While Caddy is still here (until PR 11), a box without the binary keeps serving through it.
-      lg_log "HTTP_BACKEND=rust, but no lookingglass binary is installed: serving with Caddy instead"
-      _sv_backend=caddy
-    fi
-  fi
-  if [ "$_sv_backend" = caddy ] && ! lg_caddyfile_write; then
-    lg_log "no usable Caddyfile, so there is nothing to serve"
+  # The pinned binary serves; LG_HTTP_BIN names another one: the tests' own build.
+  _sv_http=${LG_HTTP_BIN:-${LG_RELEASE_BIN:-}}
+  if [ -z "$_sv_http" ] || [ ! -x "$_sv_http" ]; then
+    lg_log "no lookingglass binary is installed, so there is nothing to serve: run ./lookingglass install"
     exit 1
   fi
-  _lg_serve_reap_caddy
+  _lg_serve_reap
   _sv_mode=$(lg_listen_mode)
   if [ "$_sv_mode" = unix ]; then
-    # Caddy does not create the socket's directory. Private, like the socket.
+    # The socket's directory, private like the socket.
     [ -d "${SOCKET_PATH%/*}" ] || (umask 077 && mkdir -p "${SOCKET_PATH%/*}") ||
       lg_die "cannot create the socket directory ${SOCKET_PATH%/*}"
   fi
   [ -z "$_LG_SV_STOP" ] || exit 0
 
-  if [ "$_sv_server" = Caddy ]; then
-    XDG_DATA_HOME="$LG_STATE/caddy" XDG_CONFIG_HOME="$LG_STATE/caddy" \
-      "$LG_CADDY" run --config "$LG_STATE/Caddyfile" --adapter caddyfile &
-  else
-    "$_sv_http" http &
-  fi
-  _LG_SV_CADDY=$!
-  printf '%s\n' "$_LG_SV_CADDY" >"$LG_STATE/caddy.pid"
+  "$_sv_http" http &
+  _LG_SV_HTTP=$!
+  printf '%s\n' "$_LG_SV_HTTP" >"$LG_STATE/http.pid"
 
   # Ready means it answers: a socket file proves nothing. Any HTTP status will do (403 without a login).
   _sv_end=$(($(lg_now) + 30))
@@ -220,21 +206,21 @@ lg_cmd_serve() {
       lg_log "got SIG$_LG_SV_STOP while starting, stopping"
       exit 0
     fi
-    if ! kill -s 0 "$_LG_SV_CADDY" 2>/dev/null; then
-      lg_log "$_sv_server exited while starting"
-      _LG_SV_CADDY=
+    if ! kill -s 0 "$_LG_SV_HTTP" 2>/dev/null; then
+      lg_log "the HTTP server exited while starting"
+      _LG_SV_HTTP=
       exit 1
     fi
     if [ "$(lg_now)" -ge "$_sv_end" ]; then
-      lg_log "$_sv_server did not answer within 30 s"
+      lg_log "the HTTP server did not answer within 30 s"
       exit 1
     fi
     sleep 0.2 2>/dev/null || sleep 1
   done
   if [ "$_sv_mode" = unix ]; then
-    lg_log "serving on unix socket $SOCKET_PATH ($_sv_server pid $_LG_SV_CADDY)"
+    lg_log "serving on unix socket $SOCKET_PATH (the HTTP server pid $_LG_SV_HTTP)"
   else
-    lg_log "serving on 127.0.0.1:$PORT ($_sv_server pid $_LG_SV_CADDY)"
+    lg_log "serving on 127.0.0.1:$PORT (the HTTP server pid $_LG_SV_HTTP)"
   fi
 
   _lg_serve_schedule
@@ -244,10 +230,10 @@ lg_cmd_serve() {
       lg_log "got SIG$_LG_SV_STOP, stopping"
       break
     fi
-    if ! kill -s 0 "$_LG_SV_CADDY" 2>/dev/null; then
-      wait "$_LG_SV_CADDY" 2>/dev/null
-      lg_log "$_sv_server exited on its own (status $?)"
-      _LG_SV_CADDY=
+    if ! kill -s 0 "$_LG_SV_HTTP" 2>/dev/null; then
+      wait "$_LG_SV_HTTP" 2>/dev/null
+      lg_log "the HTTP server exited on its own (status $?)"
+      _LG_SV_HTTP=
       _sv_rc=1
       break
     fi

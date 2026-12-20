@@ -2,7 +2,7 @@
 //!
 //! This is the start of the Rust command line and service that `design/rust.md` plans. It has `version`, `config
 //! check`, `status`, `logs`, `doctor`, the loaders for the config and the features, and the HTTP server
-//! (`web`) that replaces Caddy while `HTTP_BACKEND=rust`; the rest is still the shell code beside this crate.
+//! (`web`), which replaced Caddy; the rest is still the shell code beside this crate.
 //!
 //! The library holds the logic and the binary in `main.rs` only gathers what the process was given (arguments,
 //! whether the streams are terminals, `NO_COLOR`), so tests call the library directly.

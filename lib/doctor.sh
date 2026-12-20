@@ -39,24 +39,9 @@ _lg_doctor_tools() {
     fi
   fi
 
-  # Caddy only matters while it is the server: with HTTP_BACKEND=rust, the default, it is not checked.
-  if [ "${HTTP_BACKEND:-rust}" = caddy ]; then
-    _dt_caddy=${LG_CADDY:-${LG_BIN:-$LG_ROOT/.bin}/caddy}
-    if [ ! -x "$_dt_caddy" ]; then
-      _lg_doc_fail "caddy ${LG_CADDY_VERSION:-?} is not installed: run ./lookingglass install"
-    else
-      _dt_v=$("$_dt_caddy" version 2>/dev/null | sed -n '1s/[[:space:]].*//p') || _dt_v=''
-      if [ "$_dt_v" = "v${LG_CADDY_VERSION:-}" ]; then
-        _lg_doc_ok "caddy $_dt_v (pinned)"
-      else
-        _lg_doc_fail "caddy at $_dt_caddy says '${_dt_v:-nothing}', the pin is v${LG_CADDY_VERSION:-?}"
-      fi
-    fi
-  fi
-
   _dt_rel=$(lg_release_bin)
   if [ -z "$_dt_rel" ]; then
-    _lg_doc_warn "no lookingglass release is built for $(uname -s) $(uname -m): every command runs as shell here"
+    _lg_doc_fail "no lookingglass release is built for $(uname -s) $(uname -m): nothing can serve the portal here"
   elif [ ! -x "$_dt_rel" ]; then
     _lg_doc_fail "lookingglass build ${LG_RELEASE_BUILD:-?} is not installed: run ./lookingglass install"
   elif _lg_release_is_pinned "$_dt_rel"; then
@@ -145,13 +130,6 @@ _lg_doctor_transport() {
   fi
   _lg_doc_warn "transport tcp 127.0.0.1:$PORT: weaker than the unix socket, because any process on this box can" \
     "connect and set the identity header itself"
-  # The Rust server binds 127.0.0.1 in its code; only Caddy's generated file can say otherwise.
-  [ "${HTTP_BACKEND:-rust}" = caddy ] || return 0
-  if grep -Eq '^[[:space:]]*bind[[:space:]]+127\.0\.0\.1[[:space:]]*$' "$LG_STATE/Caddyfile" 2>/dev/null; then
-    _lg_doc_ok "transport tcp: Caddy binds 127.0.0.1 only"
-  else
-    _lg_doc_fail "transport tcp: $LG_STATE/Caddyfile has no 'bind 127.0.0.1' line"
-  fi
 }
 
 _lg_doctor_service() {
@@ -328,7 +306,7 @@ _lg_doctor_serve() {
     *) _lg_doc_fail "tailscale serve state unknown: cannot parse the serve config" ;;
   esac
 
-  # From the box itself: enough to tell "serve reaches Caddy" from "serve cannot open the backend".
+  # From the box itself: enough to tell "serve reaches the server" from "serve cannot open the backend".
   if [ "$_dn_matched" = yes ] && [ "$_LG_DOC_TS" = yes ] && [ "$_LG_DOC_HOST" != - ]; then
     _dn_code=$(lg_ts_probe "$(lg_ts_url "$_LG_DOC_HOST")")
     case $_dn_code in

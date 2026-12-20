@@ -3,17 +3,6 @@
 # value here AND with the checksum file the project publishes, and refuses on either mismatch.
 # shellcheck disable=SC2034  # the checksums are looked up by name in lib/tools.sh
 
-# Caddy: https://github.com/caddyserver/caddy/releases. SHA-512, from caddy_<version>_checksums.txt.
-LG_CADDY_VERSION=2.11.9
-LG_CADDY_SHA512_mac_arm64="166a8fdd183dc597ebe3a12d71e2e8eb313ab673ae8d3e286cb92bb0078d0423\
-3c23347543f7d7e8285b44136416e6718b0d106afe973de8ede4d81b6809c6bb"
-LG_CADDY_SHA512_mac_amd64="c36155058098d916a2f3049be3ade6ccb0a1cb0cf3cb50ee8806ea67d5249e56\
-7cf053024a5a4d2d50df5ec338c84c52aae1dfb147dfc62cabe1574a36d39282"
-LG_CADDY_SHA512_linux_arm64="9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282\
-e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0"
-LG_CADDY_SHA512_linux_amd64="0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73\
-e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75"
-
 # Node: https://nodejs.org/dist/. SHA-256, from SHASUMS256.txt. .nvmrc carries the same version.
 LG_NODE_VERSION=24.24.0
 LG_NODE_SHA256_darwin_arm64=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
@@ -35,4 +24,4 @@ LG_RELEASE_SHA256_aarch64_apple_darwin=41d6ce27295beb0d22b2d4da3bd72f602762cd6d8
 LG_RELEASE_SHA256_x86_64_unknown_linux_musl=9c1171f809da69dad296bffb1569a5ad38d2e9078481314de992b15cc598fcea
 
 # The feature builds are separate processes and read the pins from the environment.
-export LG_CADDY_VERSION LG_NODE_VERSION LG_QUARTZ_TAG LG_QUARTZ_SHA
+export LG_NODE_VERSION LG_QUARTZ_TAG LG_QUARTZ_SHA
