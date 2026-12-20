@@ -17,6 +17,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod events;
 pub mod files;
 pub mod path;
 
@@ -79,6 +80,7 @@ pub struct Site {
     transport: &'static str,
     mounts: Vec<Mount>,
     auth: Box<dyn Auth>,
+    events: events::Hub,
 }
 
 impl std::fmt::Debug for Site {
@@ -96,6 +98,8 @@ struct Policy<'a> {
     csp: &'a str,
     frame_same_origin: bool,
     error: bool,
+    /// The event stream: `no-store`, and a body the connection fills (design/live.md).
+    stream: bool,
 }
 
 impl<'a> Policy<'a> {
@@ -104,6 +108,7 @@ impl<'a> Policy<'a> {
             csp,
             frame_same_origin: false,
             error: false,
+            stream: false,
         }
     }
 }
@@ -112,6 +117,7 @@ const ERROR: Policy<'static> = Policy {
     csp: PORTAL_CSP,
     frame_same_origin: false,
     error: true,
+    stream: false,
 };
 
 impl Site {
@@ -146,18 +152,25 @@ impl Site {
                 }
             })
             .collect();
+        let names = features.iter().filter(|f| f.enabled).map(|f| f.name.clone()).collect();
         Self {
             state: state.to_path_buf(),
             transport,
             mounts,
             auth,
+            events: events::Hub::new(state, names),
         }
     }
 
     /// Every path the router answers with something other than 404, a route's own subpaths aside: what the
     /// router-walking test holds to the auth layer and the method gate.
     pub fn routes(&self) -> Vec<String> {
-        let mut routes = vec!["/".to_owned(), "/assets/".to_owned(), "/api/v1/portal.json".to_owned()];
+        let mut routes = vec![
+            "/".to_owned(),
+            "/assets/".to_owned(),
+            "/api/v1/portal.json".to_owned(),
+            "/api/v1/events".to_owned(),
+        ];
         for mount in &self.mounts {
             routes.push(format!("/api/v1/{}.json", mount.name));
             routes.push(mount.route.clone());
@@ -235,8 +248,20 @@ impl Site {
         self.error(StatusCode::NOT_FOUND)
     }
 
-    /// `/api/v1/portal.json`, or a feature's own `<name>.json`.
+    /// `/api/v1/portal.json`, `/api/v1/events`, or a feature's own `<name>.json`.
     fn api(&self, request: &Request<()>, file: &str) -> (Reply, Policy<'_>) {
+        if file == "events" {
+            // The headers only: `handle` gives a GET its stream.
+            let mut reply = Reply::empty(StatusCode::OK);
+            reply
+                .headers
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            let policy = Policy {
+                stream: true,
+                ..Policy::page(PORTAL_CSP)
+            };
+            return (reply, policy);
+        }
         if file == "portal.json" {
             let names: Vec<String> = self.mounts.iter().map(|m| m.name.clone()).collect();
             let portal = api::portal(
@@ -360,6 +385,7 @@ fn policy_of(mount: &Mount) -> Policy<'_> {
         csp: &mount.csp,
         frame_same_origin: mount.frame_same_origin,
         error: false,
+        stream: false,
     }
 }
 
@@ -383,6 +409,10 @@ fn plain(status: StatusCode) -> Reply {
     ));
     reply
 }
+
+/// Marks the response that becomes an event stream.
+#[derive(Debug, Clone, Copy)]
+struct Streams;
 
 /// The common headers, on every response.
 fn finish(reply: Reply, policy: Policy<'_>) -> Response<Full<Bytes>> {
@@ -411,8 +441,15 @@ fn finish(reply: Reply, policy: Policy<'_>) -> Response<Full<Bytes>> {
     set(
         headers,
         header::CACHE_CONTROL,
-        if policy.error { "no-store" } else { "no-cache" },
+        if policy.error || policy.stream {
+            "no-store"
+        } else {
+            "no-cache"
+        },
     );
+    if policy.stream {
+        response.extensions_mut().insert(Streams);
+    }
     response
 }
 
@@ -495,6 +532,7 @@ async fn serve(site: Arc<Site>, listen: &Listen) -> Result<(), StartError> {
                 .map_err(|e| StartError::Io(format!("cannot listen on 127.0.0.1:{port}"), e))?,
         ),
     };
+    site.events.watch();
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     let mut connections = tokio::task::JoinSet::new();
     let stop = stop_signal();
@@ -527,6 +565,8 @@ async fn serve(site: Arc<Site>, listen: &Listen) -> Result<(), StartError> {
     if let Listener::Unix(_, socket) = &listener {
         let _ignored = fs::remove_file(socket);
     }
+    // Every stream ends now, so the grace period is not spent waiting on them.
+    site.events.close();
     let _ignored = tokio::time::timeout(GRACE, async { while connections.join_next().await.is_some() {} }).await;
     Ok(())
 }
@@ -569,13 +609,14 @@ async fn handle(
     site: Arc<Site>,
     request: Request<Incoming>,
     remote: String,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<Response<events::Body>, Infallible> {
     let started = Instant::now();
     // The body is never read: no route takes one.
     let (parts, _body) = request.into_parts();
     let request = Request::from_parts(parts, ());
+    let asked = Arc::clone(&site);
     let (request, answered) = tokio::task::spawn_blocking(move || {
-        let answered = site.respond(&request);
+        let answered = asked.respond(&request);
         (request, answered)
     })
     .await
@@ -585,12 +626,23 @@ async fn handle(
         (request, answered)
     });
     let (response, login) = answered;
+    let streams = response.extensions().get::<Streams>().is_some() && request.method() == Method::GET;
+    let (parts, full) = response.into_parts();
+    let response = if !streams {
+        Response::from_parts(parts, events::Body::Full(full))
+    } else if let Some(stream) = site.events.open() {
+        Response::from_parts(parts, stream)
+    } else {
+        // STREAMS are open: the page polls instead.
+        let (parts, full) = finish(plain(StatusCode::SERVICE_UNAVAILABLE), ERROR).into_parts();
+        Response::from_parts(parts, events::Body::Full(full))
+    };
     log(&request, &remote, &response, &login, started.elapsed());
     Ok(response)
 }
 
 /// The access log line, the shape Caddy wrote, on standard output.
-fn log(request: &Request<()>, remote: &str, response: &Response<Full<Bytes>>, login: &str, took: Duration) {
+fn log(request: &Request<()>, remote: &str, response: &Response<events::Body>, login: &str, took: Duration) {
     use hyper::body::Body as _;
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
