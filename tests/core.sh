@@ -985,15 +985,16 @@ leftovers() {
   # shellcheck disable=SC2009  # pgrep cannot print the full command line portably
   ps -A -o pid,args | grep -e "$T_TMP" -e 'sleep 3117' | grep -v -e grep -e "tests/core.sh" || :
 }
-# serve_cli: `lookingglass serve`, by the shell or by LG_SERVE_BIN under the shim's umask. It execs, so the pid
-# is the supervisor's.
+# serve_cli: `lookingglass serve`, by LG_SERVE_BIN under the shim's umask, or else by the shell: the shim routes
+# serve to the pinned binary, which smoke.sh runs end to end, so LG_IMPL=sh keeps the fallback tested. It execs, so
+# the pid is the supervisor's.
 serve_cli() {
   if [ -n "${LG_SERVE_BIN:-}" ]; then
     beta_timeout_toml
     umask 077
     exec "$LG_SERVE_BIN" serve
   fi
-  exec "$LG" serve
+  exec env LG_IMPL=sh "$LG" serve
 }
 # server_pid: the process that answers HTTP: the shell supervisor's child, or the Rust serve itself.
 server_pid() {
