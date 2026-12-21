@@ -9,9 +9,10 @@ LG_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 LG_STATE=${LG_STATE:-$LG_ROOT/.run}
 LG_CACHE=${LG_CACHE:-$LG_ROOT/.cache}
 LG_BIN=${LG_BIN:-$LG_ROOT/.bin}
-export LG_ROOT LG_STATE LG_CACHE LG_BIN
+LG_RELEASES=${LG_RELEASES:-$LG_ROOT/releases}
+export LG_ROOT LG_STATE LG_CACHE LG_BIN LG_RELEASES
 
-for lg_lib in util config versions tools features site serve service tailscale doctor install; do
+for lg_lib in util config versions tools release features site serve service tailscale doctor install; do
   if [ -f "$LG_ROOT/lib/$lg_lib.sh" ]; then
     # shellcheck source=/dev/null
     . "$LG_ROOT/lib/$lg_lib.sh"
@@ -42,7 +43,13 @@ cmd=${1:-help}
 # the ones it does not know; unset, LG_PORTED decides. Where the binary is missing, a ported command falls back to
 # the shell, while LG_IMPL=rust stops. A command is ported once a release with it is pinned and the box's config has
 # passed `config check` (design/rust.md, "The migration"); LG_IMPL=sh is the way back.
+#
+# An applied release newer than the pin (`update apply`, lib/release.sh) stands in for the pinned one. It also takes
+# `build` and `update`: the shell's build would use this checkout's features and not the release's own.
 LG_PORTED='status logs doctor serve reload selfcheck'
+[ "$cmd" != serve ] || [ "${LG_IMPL:-}" = sh ] || lg_release_guard
+lg_applied=$(lg_release_current)
+[ -z "$lg_applied" ] || LG_PORTED="$LG_PORTED build update"
 case ${LG_IMPL:-} in
   '')
     case " $LG_PORTED " in
@@ -53,6 +60,14 @@ case ${LG_IMPL:-} in
   sh | rust) lg_impl=$LG_IMPL ;;
   *) lg_die "LG_IMPL is '$LG_IMPL', and it may only be sh, rust or unset" ;;
 esac
+if [ "$lg_impl" = rust ] && [ -n "$lg_applied" ]; then
+  if [ "$cmd" = serve ]; then
+    lg_release_node "$lg_applied"
+  fi
+  # Its builds render with it, not with a binary the caller's environment names.
+  unset LG_RELEASE_BIN
+  exec "$LG_RELEASES/$lg_applied/lookingglass" "$@"
+fi
 if [ "$lg_impl" = rust ]; then
   lg_rust=$(lg_release_bin)
   if [ -n "$lg_rust" ] && [ -x "$lg_rust" ]; then
@@ -69,7 +84,7 @@ if [ "$lg_impl" = rust ]; then
       "run ./lookingglass install"
   lg_log "lookingglass build $LG_RELEASE_BUILD is not installed, so '$cmd' runs as shell"
 fi
-unset lg_impl lg_rust
+unset lg_impl lg_rust lg_applied
 
 case $cmd in
   help | -h | --help)

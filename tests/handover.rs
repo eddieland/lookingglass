@@ -460,4 +460,149 @@ mod hammer {
             .collect();
         assert!(left.is_empty(), "its private socket is removed");
     }
+
+    /// A box whose applied releases become current after `settle` seconds.
+    fn serve_settling(lg: &Box_, settle: &str) -> Child {
+        let log = fs::File::create(lg.root().join("serve.log")).expect("the log");
+        lg.command(&["serve"])
+            .env("LG_SETTLE", settle)
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("serve starts")
+    }
+
+    /// Makes this binary the applied release `build` of the box, as `update apply` leaves one.
+    fn release(lg: &Box_, build: u64) -> PathBuf {
+        let home = lg.root().join("releases").join(build.to_string());
+        fs::create_dir_all(home.join("share")).expect("the release");
+        let binary = home.join("lookingglass");
+        fs::copy(env!("CARGO_BIN_EXE_lookingglass"), &binary).expect("the binary");
+        let version = lg.command(&["version"]).output().expect("version runs");
+        fs::write(home.join("share/VERSION"), version.stdout).expect("VERSION");
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("site"))
+            .arg(home.join("share/site"))
+            .status()
+            .expect("cp runs");
+        assert!(copied.success());
+        binary
+    }
+
+    fn name_candidate(lg: &Box_, binary: &Path) {
+        fs::write(lg.state().join("reload.candidate"), format!("{}\n", binary.display())).expect("named");
+    }
+
+    fn current(lg: &Box_) -> Option<PathBuf> {
+        fs::read_link(lg.root().join("releases/current")).ok()
+    }
+
+    fn wait_for_current(lg: &Box_, build: &str) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while current(lg) != Some(PathBuf::from(build)) {
+            assert!(
+                Instant::now() < deadline,
+                "{build} becomes current; the log:\n{}",
+                lg.log()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The pinned release's build, from lib/versions.sh, and where the box has its binary.
+    fn pinned(lg: &Box_) -> (String, PathBuf) {
+        let versions = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("lib/versions.sh"));
+        let versions = versions.expect("versions.sh");
+        let build = versions
+            .lines()
+            .find_map(|line| line.strip_prefix("LG_RELEASE_BUILD="))
+            .expect("the pin");
+        let name = format!("lookingglass-{build}-{}", lookingglass::update::TARGET);
+        (
+            build.to_owned(),
+            lg.root().join("cache/release").join(name).join("lookingglass"),
+        )
+    }
+
+    // The builds are far above any pin, which these tests read from the checkout.
+    #[test]
+    fn an_applied_release_becomes_current_and_can_be_rolled_back_to_the_pin() {
+        let lg = Box_::unix();
+        let target = Target::Unix(lg.socket());
+        let serve = serve_settling(&lg, "1");
+        let pid = serve.id();
+        wait_for_answers(&target, &lg);
+
+        for build in ["900001", "900002"] {
+            let binary = release(&lg, build.parse().expect("a number"));
+            name_candidate(&lg, &binary);
+            let outcome = lg.hup(pid);
+            assert!(outcome.starts_with("ok "), "{outcome}; the log:\n{}", lg.log());
+            wait_for_current(&lg, build);
+            assert!(!lg.root().join(format!("releases/{build}.tried")).exists());
+        }
+
+        let rollback = || {
+            let output = lg.command(&["update", "rollback"]).output().expect("it runs");
+            let said = [output.stdout, output.stderr].concat();
+            (output.status.success(), String::from_utf8_lossy(&said).into_owned())
+        };
+        let (done, said) = rollback();
+        assert!(done, "{said}; the log:\n{}", lg.log());
+        assert!(
+            said.contains("build 900002 is rejected; going back to build 900001"),
+            "{said}"
+        );
+        assert_eq!(current(&lg), Some(PathBuf::from("900001")));
+        assert!(lg.root().join("releases/900002.rejected").exists());
+        wait_for_answers(&target, &lg);
+
+        let (done, said) = rollback();
+        assert!(!done && said.contains("the pinned one, is not installed"), "{said}");
+        assert_eq!(current(&lg), Some(PathBuf::from("900001")), "nothing changed");
+
+        let (pin, binary) = pinned(&lg);
+        fs::create_dir_all(binary.parent().expect("its directory")).expect("the cache");
+        fs::copy(env!("CARGO_BIN_EXE_lookingglass"), &binary).expect("the pinned binary");
+        let (done, said) = rollback();
+        assert!(done && said.contains(&format!("going back to build {pin}")), "{said}");
+        assert_eq!(current(&lg), None, "the shim starts the pinned release");
+        wait_for_answers(&target, &lg);
+
+        let (done, said) = rollback();
+        assert!(!done && said.contains("nothing to roll back"), "{said}");
+        stop(serve, &lg);
+    }
+
+    #[test]
+    fn a_release_that_dies_at_once_is_marked_and_never_current() {
+        let lg = Box_::unix();
+        let target = Target::Unix(lg.socket());
+        let mut serve = serve_settling(&lg, "1");
+        wait_for_answers(&target, &lg);
+        let binary = release(&lg, 900_001);
+        fs::write(&binary, "#!/bin/sh\n[ \"$1\" = selfcheck ]\n").expect("a release that crashes");
+        name_candidate(&lg, &binary);
+        signal("HUP", serve.id());
+        assert!(!serve.wait().expect("waited").success());
+        assert!(lg.root().join("releases/900001.tried").exists());
+        assert_eq!(current(&lg), None);
+    }
+
+    #[test]
+    fn a_stop_before_a_release_is_current_does_not_count_against_it() {
+        let lg = Box_::unix();
+        let target = Target::Unix(lg.socket());
+        let serve = serve_settling(&lg, "600");
+        wait_for_answers(&target, &lg);
+        name_candidate(&lg, &release(&lg, 900_001));
+        let outcome = lg.hup(serve.id());
+        assert!(outcome.starts_with("ok "), "{outcome}; the log:\n{}", lg.log());
+        let marker = lg.root().join("releases/900001.tried");
+        assert!(marker.exists(), "it is on trial");
+        stop(serve, &lg);
+        assert!(!marker.exists());
+        assert_eq!(current(&lg), None);
+    }
 }
