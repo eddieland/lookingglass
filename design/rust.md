@@ -258,8 +258,7 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   starts the earlier release even if the handover is refused. `update apply` refuses a tried or rejected build unless
   given `--retry`.
 - **Known gaps.** A release that hangs so badly that it never runs its own probe is not caught: nothing outside it is
-  watching. `.run/` has no `layout` number yet; the first change of a file's meaning must add it. `update` is routed
-  once a release with `rollback` is pinned.
+  watching. `.run/` has no `layout` number yet; the first change of a file's meaning must add it.
 
 ## Distribution and trust
 

@@ -47,6 +47,12 @@ with `selfcheck`, then hands its open socket over to it (design/rust.md, "Update
 root, so it works under the LaunchDaemon, where `restart` refuses. It is expected to drop no request, and that is not
 yet proven on the box: until the supervised trial in design/rust.md has passed, `restart` stays the documented way.
 
+`./lookingglass update check` says whether a newer signed release exists. `update apply` downloads it, checks its
+signature and hands over to it, with no pull and no pin. After a minute of running well it is what a restart starts;
+if it then keeps crashing, the box goes back by itself, and `update rollback` goes back by hand. An applied release
+brings its own features and pages, so a later `git pull` changes nothing until its pin is newer. Like `reload`, this is
+not yet proven on the box.
+
 ## Config
 
 `lookingglass.conf` is a shell file of `KEY=value` lines. It is gitignored;
@@ -185,9 +191,9 @@ the rotation, and what each job of `.github/workflows/release.yml` checks.
 
 `lib/versions.sh` pins one release, and `install` (or `serve`, as it starts) downloads it into
 `.cache/release/` and checks it against the pin and against `SHA256SUMS`; `doctor` fails if it is missing or another
-build. After each release the workflow pushes a branch `release/pin-build-<N>` that moves the pin, and a pull
-request from it brings the build to the box. `./lookingglass` sends the commands listed in its `LG_PORTED`
-(`status`, `logs`, `doctor`, `serve`, `reload` and `selfcheck`) to the binary and the rest to the shell.
+build. After each release the workflow pushes a branch `release/pin-build-<N>` that moves the pin. A pull request
+from it is opened only when the box needs that build. `./lookingglass` sends the commands listed in its `LG_PORTED`
+(`status`, `logs`, `doctor`, `serve`, `reload`, `selfcheck` and `update`) to the binary and the rest to the shell.
 `LG_IMPL=sh` sends everything to the shell, and `LG_IMPL=rust` everything to the binary
 (`LG_IMPL=rust ./lookingglass version`).
 

@@ -467,6 +467,36 @@ else
   check_fails "a ported command falls back to the shell when the binary is missing" \
     grep -q 'logs has no --json' "$T_TMP/ported.out"
   check "  and says so" grep -q "is not installed, so 'logs' runs as shell" "$T_TMP/ported.out"
+
+  # After a pull has moved the pin the binary is not there yet. serve, reload and update fetch it; offline they
+  # stop with the reason, and never run as shell.
+  t_conf "VAULT_PATH=$T_TMP"
+  for _cmd in serve reload "update check"; do
+    # shellcheck disable=SC2086  # "update check" is two words
+    env LG_OFFLINE=1 LG_CACHE="$T_TMP/nocache" "$LG" $_cmd >"$T_TMP/ported.out" 2>&1
+    is "$?" 1 "$_cmd with a moved pin fetches the release, or stops"
+    check "  with the reason" grep -q 'LG_OFFLINE=1 forbids the download' "$T_TMP/ported.out"
+    check_fails "  and does not run as shell" grep -q 'runs as shell' "$T_TMP/ported.out"
+  done
+
+  # The fetch drops earlier builds, but not the one the service runs. The download is the cached release, packed.
+  fetched=$T_TMP/fetched
+  mkdir -p "$fetched/cache/release/lookingglass-1-$(lg_release_target)" \
+    "$fetched/cache/release/lookingglass-2-$(lg_release_target)" "$fetched/state"
+  echo 4242 >"$fetched/state/serve.pid"
+  # shellcheck disable=SC2329  # _lg_release_ensure calls the stubs
+  (
+    LG_CACHE=$fetched/cache LG_STATE=$fetched/state
+    ps() { echo "$LG_CACHE/release/lookingglass-2-$(lg_release_target)/lookingglass serve"; }
+    _lg_tools_fetch() { : >"$2"; }
+    _lg_release_unpack() { mkdir "$3/$(basename "$1" .tar.gz)"; }
+    _lg_release_ensure
+  ) >/dev/null 2>&1
+  check_fails "fetching a release drops an earlier one" \
+    test -d "$fetched/cache/release/lookingglass-1-$(lg_release_target)"
+  check "  but not the one the service runs" test -d "$fetched/cache/release/lookingglass-2-$(lg_release_target)"
+  check "  and installs the pinned one" \
+    test -d "$fetched/cache/release/lookingglass-$LG_RELEASE_BUILD-$(lg_release_target)"
 fi
 check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
 check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
