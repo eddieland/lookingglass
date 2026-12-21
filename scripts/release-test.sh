@@ -117,6 +117,26 @@ else
   fail "package: the binary is not where the release layout has it"
 fi
 
+mkdir "$work/look"
+tar -xzf "$work/packed/lookingglass-$build-$host.tar.gz" -C "$work/look"
+share=$work/look/lookingglass-$build-$host/share
+if [ "$(cat "$share/VERSION")" = "$("$bin" version)" ]; then
+  ok "package: share/VERSION is the binary's version line"
+else
+  fail "package: share/VERSION is not the binary's version line"
+fi
+# shellcheck source=scripts/release-lib.sh
+for path in $(me=release-test.sh && . "$here/release-lib.sh" && echo "$SHARE_PATHS"); do
+  if [ -e "$share/$path" ]; then ok "package: share/ holds $path"; else fail "package: share/ lacks $path"; fi
+  # A change to it must publish a release. The exception is the file a pin changes: it would publish forever.
+  [ "$path" != lib/versions.sh ] || continue
+  if grep -Eq "^      - $path(/\*\*)?\$" "$here/../.github/workflows/release.yml"; then
+    ok "release.yml starts on $path"
+  else
+    fail "release.yml does not start on $path"
+  fi
+done
+
 # ---- sign: what stops a release ----
 
 fresh "$work/d1"

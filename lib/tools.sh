@@ -105,6 +105,12 @@ _lg_node_ensure() {
   return 1
 }
 
+# lg_tools_node: install the pinned Node alone. `update apply` calls this in a new release's share/lib, from the
+# binary of an older release, with LG_ROOT and LG_CACHE set: keep the name and that contract.
+lg_tools_node() {
+  _lg_tools_platform && _lg_node_ensure
+}
+
 # ---- lookingglass's own release (design/rust.md, "Distribution and trust") ------------------------------------
 
 # lg_release_target: print the release target this machine runs, or nothing: a release is built for macOS on

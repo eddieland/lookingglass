@@ -13,7 +13,8 @@
 #   2. SHA256SUMS lists the tarball once, and the tarball has that SHA-256.
 #   3. Every entry in the tarball is a plain file or directory under lookingglass-<build>-<target>/.
 #   4. Unpacked into a temporary directory, the binary runs and `version` reports this build, from unmodified
-#      sources. --no-run leaves this step out; without it, a target this machine cannot run is a failure.
+#      sources, as share/VERSION does. --no-run leaves this step out; without it, a target this machine cannot
+#      run is a failure.
 #
 # Nothing is unpacked before steps 1 to 3 pass.
 set -eu
@@ -113,4 +114,5 @@ case $line in
   "lookingglass "*" build $build ("*) ;;
   *) die "the binary says '$line', and the release is build $build" ;;
 esac
+[ "$(cat "$tmp/$name/share/VERSION" 2>/dev/null)" = "$line" ] || die "share/ is not from the binary's build"
 echo "ok    version: $line"

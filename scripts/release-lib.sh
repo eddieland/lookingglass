@@ -21,6 +21,11 @@ die() {
   exit 1
 }
 
+# What a release's share/ holds, from the repository's root: the features, the portal's pages and the libraries the
+# feature scripts source. release.yml starts on each of these too; release-test.sh compares the two.
+# shellcheck disable=SC2034  # release-package.sh and release-test.sh read it
+SHARE_PATHS='features site lib/util.sh lib/features.sh lib/site.sh lib/versions.sh lib/tools.sh'
+
 # sha256 FILE: print the hex digest of FILE.
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then

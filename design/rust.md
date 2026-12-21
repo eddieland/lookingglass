@@ -217,7 +217,7 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
   box is still Eddie's, and until it passes the docs say "expected, not proven".
 
-**What PR 15 has built so far.** PR 15 lands in parts; these are the first two.
+**What PR 15 has built so far.** PR 15 lands in parts; these are the first three.
 
 - `update check` reads the latest release without downloading it or changing anything. `releases/latest`
   redirects to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature
@@ -239,10 +239,15 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 - That adds `sha2` for the checksum and `tar` for an unpacker that sees each entry before it is written (both MIT or
   Apache-2.0). The tests sign made-up releases with a throwaway key made by the `minisign` crate, which no release
   binary contains, and pass that key to the library: the command accepts only the compiled-in keys.
-- **An applied release does not last yet.** The shim still starts the pinned one, so a restart goes back to it, and the
-  feature scripts are still the checkout's. So `update` is not routed, and the box should not use `apply` before
-  `current` and `share/` exist.
-- Not yet: `update rollback`, `share/`, `current`, pruning old releases, the markers and the shim's guard.
+- **`share/`** is packed from what is committed: `features/`, `site/` and the five `lib/` files that feature scripts
+  source, with the binary's version line in `share/VERSION`. Nothing moved in the repository. Only an applied
+  release, one that runs as `releases/<build>/lookingglass`, reads its own `share/`; the pinned one keeps reading the
+  checkout that pins it. An applied release whose `share/` is missing or from another build refuses to serve, so
+  its selfcheck fails and nothing changes. `update apply` also has the new release install the Node it pins before
+  the handover, through `lg_tools_node` in its own `lib/tools.sh`.
+- **An applied release does not last yet.** The shim still starts the pinned one, so a restart goes back to it. So
+  `update` is not routed, and the box should not use `apply` before `current` exists.
+- Not yet: `update rollback`, `current`, pruning old releases, the markers and the shim's guard.
 
 ## Distribution and trust
 
