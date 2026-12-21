@@ -533,6 +533,13 @@ pub fn hands_over_on_hup(pid: &str) -> bool {
     })
 }
 
+/// The program `pid` runs, by its absolute path. `None` when it is gone or was started by another kind of path.
+pub fn program(pid: &str) -> Option<PathBuf> {
+    let args = args_of(pid)?;
+    let (program, _) = args.rsplit_once(" serve")?;
+    Some(PathBuf::from(program)).filter(|program| program.is_absolute())
+}
+
 /// Stops what an earlier `serve` killed with SIGKILL left running: the shell supervisor's server child (in
 /// `http.pid`, or `caddy.pid` from before Caddy's removal) and this one's build children (in `serve.jobs`).
 fn reap(state: &Path) {

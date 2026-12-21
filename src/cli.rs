@@ -126,6 +126,9 @@ pub enum UpdateCommand {
     /// Ask the releases page for the latest release and check its signature against the keys compiled in, without
     /// downloading the release or changing anything. Exit 1 if no release passes.
     Check,
+    /// Download the latest release if it is newer than the running service, check it, and hand the service over to
+    /// it without downtime, as `reload` does. Exit 1 if it is refused; nothing newer is not a failure.
+    Apply,
 }
 
 /// `lookingglass debug …`.
@@ -188,6 +191,11 @@ where
         Some(Command::Serve) => return serve(places, err),
         Some(Command::Reload) => return coded(reload(places, out, err), err),
         Some(Command::Selfcheck) => return selfcheck(places, out, err),
+        Some(Command::Update(UpdateCommand::Apply)) if cli.json => {
+            let error = Cli::command().error(ErrorKind::ArgumentConflict, "update apply has no --json");
+            return report(&error, cli.color, environment, out, err);
+        }
+        Some(Command::Update(UpdateCommand::Apply)) => return coded(update_apply(places, out, err), err),
         Some(Command::Update(UpdateCommand::Check)) => return coded(update_check(cli.json, color, out), err),
         Some(Command::Render {
             template,
@@ -558,33 +566,103 @@ fn selfcheck(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// How long `reload` waits for the outcome: the builds' drain, the selfcheck and the new process's probe, with room.
 const RELOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(150);
 
-/// `lookingglass reload`: names this binary in `<state>/reload.candidate`, sends HUP to the running `serve` and
-/// waits for `<state>/reload.result`.
+/// `lookingglass reload`: hands the running `serve` over to this binary.
 fn reload(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
     let config = match config::load(places) {
         Ok(config) => config,
         Err(error) => return Ok(fail(err, &error.to_string())),
     };
-    let state = config.state();
-    let pid = std::fs::read_to_string(state.join("serve.pid")).map_or_default(|text| text.trim().to_owned());
-    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(fail(err, "serve is not running: there is nothing to reload"));
+    let pid = match running_serve(config.state(), "reload") {
+        Ok(pid) => pid,
+        Err(message) => return Ok(fail(err, &message)),
+    };
+    match std::env::current_exe().and_then(std::fs::canonicalize) {
+        Ok(me) => hand_over(config.state(), &pid, &me, out, err),
+        Err(error) => Ok(fail(err, &format!("cannot find this program: {error}"))),
     }
-    if !crate::serve::hands_over_on_hup(&pid) {
+}
+
+/// `lookingglass update apply`: the latest release, if it is newer than the build `serve` runs, unpacked under
+/// `releases/` and handed over to.
+fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    use crate::update;
+    let config = match config::load(places) {
+        Ok(config) => config,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    let state = config.state();
+    let pid = match running_serve(state, "update") {
+        Ok(pid) => pid,
+        Err(message) => return Ok(fail(err, &message)),
+    };
+    // Asked before anything is downloaded: the pid file is the service account's alone.
+    if std::fs::OpenOptions::new()
+        .append(true)
+        .open(state.join("serve.pid"))
+        .is_err()
+    {
+        return Ok(fail(err, "only the account that runs the service can update it"));
+    }
+    // The build the service runs, not this binary's: the shim runs the pinned release, which an applied one is
+    // ahead of, and comparing with the pin would let an older signed release replace a newer running one.
+    let Some(running) = crate::serve::program(&pid).and_then(|program| update::running_build(&program)) else {
         return Ok(fail(
             err,
-            &format!("serve (pid {pid}) is not this binary's, and only this binary's hands over: restart it instead"),
+            &format!(
+                "cannot tell which build serve (pid {pid}) runs, so nothing can be called newer: restart it first"
+            ),
+        ));
+    };
+    let source = match update::Source::from_env() {
+        Ok(source) => source,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    let release = match update::keys().and_then(|keys| source.latest(&keys, update::TARGET)) {
+        Ok(release) => release,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    if release.build <= running {
+        writeln!(
+            out,
+            "serve runs build {running}, and the latest release is build {}: nothing to apply",
+            release.build
+        )?;
+        return Ok(EXIT_OK);
+    }
+    let binary = match source.stage(&release, &places.root().join("releases")) {
+        Ok(binary) => binary,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    writeln!(out, "build {} is signed, checked and unpacked", release.build)?;
+    hand_over(state, &pid, &binary, out, err)
+}
+
+/// The pid of the `serve` that owns `state`, if it runs and hands over on HUP; else why it cannot be asked to.
+fn running_serve(state: &std::path::Path, verb: &str) -> Result<String, String> {
+    let pid = std::fs::read_to_string(state.join("serve.pid")).map_or_default(|text| text.trim().to_owned());
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("serve is not running: there is nothing to {verb}"));
+    }
+    if !crate::serve::hands_over_on_hup(&pid) {
+        return Err(format!(
+            "serve (pid {pid}) is not this binary's, and only this binary's hands over: restart it instead"
         ));
     }
-    let me = std::env::current_exe().and_then(std::fs::canonicalize);
-    let me = match me {
-        Ok(me) => me,
-        Err(error) => return Ok(fail(err, &format!("cannot find this program: {error}"))),
-    };
+    Ok(pid)
+}
+
+/// Names `candidate` in `<state>/reload.candidate`, sends HUP to `serve` and waits for `<state>/reload.result`.
+fn hand_over(
+    state: &std::path::Path,
+    pid: &str,
+    candidate: &std::path::Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> io::Result<u8> {
     let result = state.join("reload.result");
     let _ignored = std::fs::remove_file(&result);
     let named = state.join("reload.candidate");
-    if let Err(error) = std::fs::write(&named, format!("{}\n", me.display())) {
+    if let Err(error) = std::fs::write(&named, format!("{}\n", candidate.display())) {
         return Ok(fail(
             err,
             &format!(
@@ -593,7 +671,7 @@ fn reload(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Resu
             ),
         ));
     }
-    let sent = crate::process::run("kill", &["-s", "HUP", &pid]).is_some_and(|ran| ran.success);
+    let sent = crate::process::run("kill", &["-s", "HUP", pid]).is_some_and(|ran| ran.success);
     if !sent {
         let _ignored = std::fs::remove_file(&named);
         return Ok(fail(
@@ -601,7 +679,7 @@ fn reload(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Resu
             &format!("cannot signal serve (pid {pid}); only the account that runs the service can reload it"),
         ));
     }
-    writeln!(out, "handing serve (pid {pid}) over to {}", me.display())?;
+    writeln!(out, "handing serve (pid {pid}) over to {}", candidate.display())?;
     let deadline = std::time::Instant::now() + RELOAD_WAIT;
     loop {
         if let Ok(text) = std::fs::read_to_string(&result)

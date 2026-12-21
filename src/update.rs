@@ -1,20 +1,31 @@
-//! The updater's half that only reads: which release is the latest, and whether it is signed by a committed key
-//! (design/rust.md, "Distribution and trust"). `lookingglass update check` is built on it.
+//! The updater: finds the latest release, checks its signature and unpacks it.
+//!
+//! `lookingglass update check` and `update apply` are built on it (design/rust.md, "Distribution and trust").
 //!
 //! The latest release is found the way a person would: `releases/latest` redirects to `releases/tag/build-N`. Then
 //! `SHA256SUMS` and `SHA256SUMS.minisig` are fetched for that build, and the signature must verify against a key
 //! compiled in from `src/release-keys.pub`, with a trusted comment naming that same build. A release that fails
-//! any of this is not an update. Nothing here writes a file or changes state.
+//! any of this is not an update, and up to here nothing is written.
+//!
+//! [`Source::stage`] then downloads the tarball into a private directory beside the releases, and unpacks it only
+//! once it has the signed SHA-256. The unpacked binary must report that build and commit before the directory is
+//! renamed to `<releases>/<build>`, so a directory of that name is always a complete, checked release.
 //!
 //! The downloads run `/usr/bin/curl`, over HTTPS only including redirects, with time and size limits, so this
 //! crate carries no TLS stack. No token is ever sent. `LG_UPDATE_URL` replaces the releases URL for the tests'
 //! loopback server and accepts nothing but `http://127.0.0.1:<port>`: a signature is still required, so it can only
 //! make the updater find no update.
 
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 
 /// The `schema` of the document `update check --json` prints. Raise it when a field changes meaning.
 pub const SCHEMA: u32 = 1;
@@ -39,6 +50,18 @@ const SMALL_FILE: usize = 64 * 1024;
 
 /// The longest one request may take, in seconds.
 const MAX_TIME: &str = "60";
+
+/// The largest tarball accepted, in bytes. A release is a few megabytes.
+const TARBALL: u64 = 100 * 1024 * 1024;
+
+/// The most a tarball may unpack to, in bytes.
+const UNPACKED: u64 = 500 * 1024 * 1024;
+
+/// The longest the tarball's download may take, in seconds.
+const TARBALL_TIME: &str = "300";
+
+/// The longest a release's binary may take to report its version.
+const VERSION_TIME: Duration = Duration::from_secs(30);
 
 /// Why a release is not an update.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -77,6 +100,28 @@ pub enum Error {
     /// `SHA256SUMS` does not list the tarball exactly once with a SHA-256.
     #[error("SHA256SUMS does not list {0} once with a SHA-256")]
     NotListed(String),
+    /// The tarball is not the bytes that were signed.
+    #[error("{0} does not have the SHA-256 that was signed")]
+    BadChecksum(String),
+    /// The tarball cannot be read, or holds something other than files and directories under its own name.
+    #[error("{tarball} is refused: {why}")]
+    BadTarball {
+        /// The tarball.
+        tarball: String,
+        /// What is wrong with it.
+        why: String,
+    },
+    /// The unpacked binary does not run, or reports another build or commit.
+    #[error("the binary in {0} does not report the build and commit that were signed")]
+    BadBinary(String),
+    /// The release could not be written.
+    #[error("cannot write under {dir}: {why}")]
+    Write {
+        /// The releases directory.
+        dir: String,
+        /// Why.
+        why: String,
+    },
 }
 
 /// A release whose `SHA256SUMS` a committed key has signed.
@@ -196,7 +241,11 @@ impl Source {
     }
 
     /// The loopback server at `url`, which must be `http://127.0.0.1:<port>`.
-    fn loopback(url: &str) -> Result<Self, Error> {
+    ///
+    /// # Errors
+    ///
+    /// If it is anything else.
+    pub fn loopback(url: &str) -> Result<Self, Error> {
         let port = url.strip_prefix("http://127.0.0.1:").ok_or(Error::Url)?;
         if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
             return Err(Error::Url);
@@ -287,6 +336,187 @@ impl Source {
             sha256,
         })
     }
+
+    /// Downloads `release`, checks it and unpacks it as `<releases>/<build>`; returns the path of its binary. A
+    /// release already there is used again if its binary still reports the build and commit.
+    ///
+    /// # Errors
+    ///
+    /// If the download fails, the tarball is not the signed one or holds anything but files and directories under
+    /// its own name, the binary does not report the signed build and commit, or a file cannot be written. Nothing
+    /// is then left under `releases`.
+    pub fn stage(&self, release: &Release, releases: &Path) -> Result<PathBuf, Error> {
+        let write = |error: io::Error| Error::Write {
+            dir: releases.display().to_string(),
+            why: error.to_string(),
+        };
+        let home = releases.join(release.build.to_string());
+        let binary = home.join("lookingglass");
+        if reports(&binary, release) {
+            return Ok(binary);
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(releases)
+            .map_err(write)?;
+        let staging = Staging::new(releases).map_err(write)?;
+        let tarball = staging.0.join(&release.tarball);
+        self.tarball(release, &tarball)?;
+        if digest(&tarball).map_err(write)? != release.sha256 {
+            return Err(Error::BadChecksum(release.tarball.clone()));
+        }
+        let name = release.tarball.trim_end_matches(".tar.gz");
+        unpack(&tarball, name, &staging.0).map_err(|why| Error::BadTarball {
+            tarball: release.tarball.clone(),
+            why,
+        })?;
+        let unpacked = staging.0.join(name);
+        if !reports(&unpacked.join("lookingglass"), release) {
+            return Err(Error::BadBinary(release.tarball.clone()));
+        }
+        if home.exists() {
+            // It did not report its own build, so nothing can be running from it.
+            fs::remove_dir_all(&home).map_err(write)?;
+        }
+        fs::rename(&unpacked, &home).map_err(write)?;
+        Ok(binary)
+    }
+
+    /// Downloads the tarball of `release` to `to`.
+    fn tarball(&self, release: &Release, to: &Path) -> Result<(), Error> {
+        let url = format!("{}/download/build-{}/{}", self.base, release.build, release.tarball);
+        let output = self
+            .curl()
+            .args(["-fL", "--max-time", TARBALL_TIME])
+            .args(["--max-filesize", &TARBALL.to_string(), "-o"])
+            .arg(to)
+            .arg(&url)
+            .output()
+            .map_err(|error| download(&release.tarball, &error.to_string()))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(download(&release.tarball, &stderr(&output.stderr)))
+        }
+    }
+}
+
+/// A private directory a release is unpacked in, removed with whatever is left in it.
+#[derive(Debug)]
+struct Staging(PathBuf);
+
+impl Staging {
+    /// A new one in `releases`, on the same file system, so that the last step is a rename.
+    fn new(releases: &Path) -> io::Result<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let dir = releases.join(format!(".staging.{}.{nanos}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ignored = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The SHA-256 of a file, in lowercase hex.
+fn digest(path: &Path) -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(buffer.get(..read).unwrap_or_default());
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in hash.finalize() {
+        let _ignored = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+/// Unpacks `tarball` into `into`, taking only plain files and directories under `<name>/`. Files are created and
+/// never replaced, with modes of this function's choosing: 0700 for what the tarball marks executable, else 0600.
+fn unpack(tarball: &Path, name: &str, into: &Path) -> Result<(), String> {
+    let unreadable = |error: io::Error| format!("it cannot be unpacked: {error}");
+    let file = fs::File::open(tarball).map_err(unreadable)?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file).take(UNPACKED));
+    for entry in archive.entries().map_err(unreadable)? {
+        let mut entry = entry.map_err(unreadable)?;
+        let path = entry.path().map_err(unreadable)?.into_owned();
+        let mut parts = path.components();
+        let inside = parts.next() == Some(Component::Normal(name.as_ref()))
+            && parts.all(|part| matches!(part, Component::Normal(_)));
+        if !inside {
+            return Err(format!("it holds an entry outside {name}/"));
+        }
+        let to = into.join(&path);
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&to)
+                .map_err(unreadable)?;
+        } else if kind.is_file() {
+            if let Some(parent) = to.parent() {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)
+                    .map_err(unreadable)?;
+            }
+            let executable = entry.header().mode().map_err(unreadable)? & 0o111 != 0;
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(if executable { 0o700 } else { 0o600 })
+                .open(&to)
+                .map_err(unreadable)?;
+            io::copy(&mut entry, &mut out).map_err(unreadable)?;
+        } else {
+            return Err("it holds a link or a special file".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// Whether `binary` says it is `release`: its build, from its commit, with unmodified sources.
+fn reports(binary: &Path, release: &Release) -> bool {
+    built_from(binary).is_some_and(|(build, commit)| build == release.build && commit == release.commit)
+}
+
+/// The build number `binary` reports. A build from modified sources is 0, older than every release.
+pub fn running_build(binary: &Path) -> Option<u64> {
+    version_of(binary)?.get("build")?.as_u64()
+}
+
+/// What `binary` prints for `version --json`, or `None` if it does not run.
+fn version_of(binary: &Path) -> Option<serde_json::Value> {
+    let ran = crate::process::within(Command::new(binary).args(["version", "--json"]), Some(VERSION_TIME))?;
+    serde_json::from_str(ran.text_if_ok()).ok()
+}
+
+/// The build and commit `binary` reports, or `None` if it does not run, was built from
+/// modified sources, or does not know its commit.
+fn built_from(binary: &Path) -> Option<(u64, String)> {
+    let document = version_of(binary)?;
+    if document.get("dirty")?.as_bool()? {
+        return None;
+    }
+    Some((
+        document.get("build")?.as_u64()?,
+        document.get("commit")?.as_str()?.to_owned(),
+    ))
 }
 
 /// A [`Error::Download`].

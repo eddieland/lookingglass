@@ -7,6 +7,7 @@ lookingglass.conf
 .bin/
 node_modules/
 .cache/
+/releases/
 
 # Build output, runtime state and content
 .run/

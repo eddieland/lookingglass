@@ -217,7 +217,7 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
   box is still Eddie's, and until it passes the docs say "expected, not proven".
 
-**What PR 15 has built so far.** PR 15 lands in parts; this is the first.
+**What PR 15 has built so far.** PR 15 lands in parts; these are the first two.
 
 - `update check` reads the latest release without downloading it or changing anything. `releases/latest`
   redirects to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature
@@ -230,8 +230,19 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 - `tests/update.rs` serves build 53's real signed `SHA256SUMS` from that loopback server: a good release, a changed
   checksum file, the same signature replayed as build 54, a missing signature, a page that names no build, and a
   replacement URL that is not loopback.
-- Not yet: `update apply` and `rollback`, the release layout, `share/`, `current`, the markers and the shim's
-  guard.
+- `update apply` compares the latest release with the build the running service reports, not with the command's own:
+  the shim runs the pinned release, which an applied one is ahead of. If the release is newer, its tarball is
+  downloaded into a private directory under `releases/`, checked against the signed SHA-256, and unpacked with only
+  plain files and directories under its own name allowed. The binary inside must report the signed build and
+  commit, from unmodified sources. Only then is it renamed to `releases/<build>/`, and the service handed over to it
+  as `reload` does.
+- That adds `sha2` for the checksum and `tar` for an unpacker that sees each entry before it is written (both MIT or
+  Apache-2.0). The tests sign made-up releases with a throwaway key made by the `minisign` crate, which no release
+  binary contains, and pass that key to the library: the command accepts only the compiled-in keys.
+- **An applied release does not last yet.** The shim still starts the pinned one, so a restart goes back to it, and the
+  feature scripts are still the checkout's. So `update` is not routed, and the box should not use `apply` before
+  `current` and `share/` exist.
+- Not yet: `update rollback`, `share/`, `current`, pruning old releases, the markers and the shim's guard.
 
 ## Distribution and trust
 
