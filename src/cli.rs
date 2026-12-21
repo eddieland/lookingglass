@@ -84,8 +84,15 @@ pub enum Command {
     /// Serve the portal over HTTP until stopped: run by the supervisor (design/http.md).
     #[command(hide = true)]
     Http,
-    /// Run the HTTP server and the rebuild scheduler in the foreground, until TERM, INT or HUP.
+    /// Run the HTTP server and the rebuild scheduler in the foreground, until TERM or INT. HUP hands the
+    /// running service over to a new binary without closing its socket: see `reload`.
     Serve,
+    /// Hand the running service over to this binary, without downtime: it must pass `selfcheck` first, or nothing
+    /// changes. Waits for the outcome; exit 1 unless the handover is done.
+    Reload,
+    /// Serve the site this binary would serve, with the live config, on a private socket, and ask it the auth
+    /// table and each route. Exit 1 on any FAIL.
+    Selfcheck,
     /// Render one page template into a file (design/live.md): what a feature's build runs for its pages.
     #[command(hide = true)]
     Render {
@@ -168,6 +175,8 @@ where
         Some(Command::Doctor) => return coded(doctor(places, cli.json, color, out, err), err),
         Some(Command::Http) => return http(places, err),
         Some(Command::Serve) => return serve(places, err),
+        Some(Command::Reload) => return coded(reload(places, out, err), err),
+        Some(Command::Selfcheck) => return selfcheck(places, out, err),
         Some(Command::Render {
             template,
             out: page,
@@ -453,13 +462,9 @@ fn http(places: &Places, err: &mut dyn Write) -> u8 {
         Ok(loaded) => loaded,
         Err(message) => return fail(err, &message),
     };
-    let listen = if crate::status::listen_mode(&config) == "tcp" {
-        match config.get("PORT").and_then(|port| port.parse().ok()) {
-            Some(port) => crate::web::Listen::Tcp(port),
-            None => return fail(err, "PORT is not a port"),
-        }
-    } else {
-        crate::web::Listen::Unix(config.get("SOCKET_PATH").unwrap_or_default().into())
+    let listen = match crate::web::Listen::from_config(&config) {
+        Ok(listen) => listen,
+        Err(message) => return fail(err, &message),
     };
     match crate::web::run(crate::web::Site::new(&config, &features), &listen) {
         Ok(()) => EXIT_OK,
@@ -483,6 +488,82 @@ fn serve(places: &Places, err: &mut dyn Write) -> u8 {
         env: build_env(places, &config),
     };
     crate::serve::run(&config, &features, &setup)
+}
+
+/// `lookingglass selfcheck`: [`crate::probe::selfcheck`].
+fn selfcheck(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    match loaded(places) {
+        Ok((config, features)) => crate::probe::selfcheck(&config, &features, out),
+        Err(message) => fail(err, &message),
+    }
+}
+
+/// How long `reload` waits for the outcome: the builds' drain, the selfcheck and the new process's probe, with room.
+const RELOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// `lookingglass reload`: names this binary in `<state>/reload.candidate`, sends HUP to the running `serve` and
+/// waits for `<state>/reload.result`.
+fn reload(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let config = match config::load(places) {
+        Ok(config) => config,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    let state = config.state();
+    let pid = std::fs::read_to_string(state.join("serve.pid")).map_or_default(|text| text.trim().to_owned());
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(fail(err, "serve is not running: there is nothing to reload"));
+    }
+    if !crate::serve::hands_over_on_hup(&pid) {
+        return Ok(fail(
+            err,
+            &format!("serve (pid {pid}) is not this binary's, and only this binary's hands over: restart it instead"),
+        ));
+    }
+    let me = std::env::current_exe().and_then(std::fs::canonicalize);
+    let me = match me {
+        Ok(me) => me,
+        Err(error) => return Ok(fail(err, &format!("cannot find this program: {error}"))),
+    };
+    let result = state.join("reload.result");
+    let _ignored = std::fs::remove_file(&result);
+    let named = state.join("reload.candidate");
+    if let Err(error) = std::fs::write(&named, format!("{}\n", me.display())) {
+        return Ok(fail(
+            err,
+            &format!(
+                "cannot write {}: {error}; only the account that runs the service can reload it",
+                named.display()
+            ),
+        ));
+    }
+    let sent = crate::process::run("kill", &["-s", "HUP", &pid]).is_some_and(|ran| ran.success);
+    if !sent {
+        let _ignored = std::fs::remove_file(&named);
+        return Ok(fail(
+            err,
+            &format!("cannot signal serve (pid {pid}); only the account that runs the service can reload it"),
+        ));
+    }
+    writeln!(out, "handing serve (pid {pid}) over to {}", me.display())?;
+    let deadline = std::time::Instant::now() + RELOAD_WAIT;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&result)
+            && text.ends_with('\n')
+        {
+            let text = text.trim();
+            writeln!(out, "{text}")?;
+            return Ok(if text.starts_with("ok") { EXIT_OK } else { EXIT_FAILURE });
+        }
+        if std::time::Instant::now() >= deadline {
+            writeln!(
+                out,
+                "no outcome after {} s: see `lookingglass logs`",
+                RELOAD_WAIT.as_secs()
+            )?;
+            return Ok(EXIT_FAILURE);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 /// `lookingglass render TEMPLATE OUT [--route ROUTE]`: the partials are the portal's, in `site/templates`.

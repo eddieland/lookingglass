@@ -7,13 +7,27 @@
 //! a slow or hung build of one never holds up the others. The children's pids are kept in `<state>/serve.jobs`, so
 //! that a start after this process was killed with SIGKILL can stop the builds it orphaned.
 //!
-//! TERM, INT and HUP stop it cleanly: the running builds first (each is given five seconds to clean up after
-//! itself), then the server, then the lock goes, and it exits 0. Anything that keeps it from serving is exit 1.
+//! TERM and INT stop it cleanly: the running builds first (each is given five seconds to clean up after itself),
+//! then the server, then the lock goes, and it exits 0. Anything that keeps it from serving is exit 1.
+//!
+//! HUP is the handover (design/rust.md, "Update without downtime"): this process replaces itself with a candidate
+//! binary, by default itself, without closing the listener and without a moment when nothing accepts. In order:
+//!
+//! 1. the candidate, named in `<state>/reload.candidate` by `lookingglass reload`, must be a file this account owns
+//!    and no one else can write, and `<candidate> selfcheck` must pass; otherwise nothing changes;
+//! 2. no new build starts, running ones get 30 seconds to finish and are then cancelled;
+//! 3. the server stops accepting and answers what is in flight;
+//! 4. the candidate is exec'd as `serve` with the listener inherited, so the pid launchd watches stays and the
+//!    connections that arrive meanwhile wait in the kernel's queue. If the exec fails, this process serves on.
+//!
+//! The process the handover started probes itself through the live listener ([`crate::probe`]) and exits 1 if
+//! that has not passed within 30 seconds. `<state>/reload.result` says how a handover ended: `ok …`, `refused …` or
+//! `failed …`.
 
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -30,6 +44,13 @@ use crate::web;
 const TICK: Duration = Duration::from_secs(1);
 /// How long a stopped build has to clean up after itself before it is killed.
 const BUILD_GRACE: Duration = Duration::from_secs(5);
+/// How long a handover waits for the running builds before it cancels them; `LG_HANDOVER_DRAIN` (seconds) is the
+/// tests' way to shorten it.
+const DRAIN: Duration = Duration::from_secs(30);
+/// How long a candidate's `selfcheck` may take.
+const SELFCHECK: Duration = Duration::from_secs(60);
+/// How long the process a handover started has to pass its probe.
+const PROBE: Duration = Duration::from_secs(30);
 
 /// What `serve` needs beyond the config and the features.
 #[derive(Debug)]
@@ -77,6 +98,30 @@ pub fn run(config: &Config, features: &[Feature], setup: &Setup) -> u8 {
 }
 
 async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Path) -> u8 {
+    // First, before any thread starts: listenfd takes its variables out of the environment.
+    let listen = match web::Listen::from_config(config) {
+        Ok(listen) => listen,
+        Err(message) => {
+            log(&message);
+            return 1;
+        }
+    };
+    let handed_over = web::handed_over();
+    let inherited = match web::Bound::inherited(&listen) {
+        Ok(Some(bound)) if bound.is_at(&listen) => Some(bound),
+        Ok(Some(bound)) => {
+            log("the listener handed over is not where the config says to listen: binding afresh");
+            bound.close();
+            None
+        }
+        Ok(None) => None,
+        Err(error) => {
+            log(&format!(
+                "the listener handed over cannot be used ({error}): binding afresh"
+            ));
+            None
+        }
+    };
     // Watched from here on, so a signal during the start is kept and acted on once it is done.
     let mut signals = match web::Signals::new() {
         Ok(signals) => signals,
@@ -93,60 +138,298 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
     }
     reap(state);
 
-    let mode = crate::status::listen_mode(config);
-    let listen = if mode == "tcp" {
-        let Some(port) = config.get("PORT").and_then(|port| port.parse().ok()) else {
-            log("PORT is not a port");
-            return 1;
-        };
-        web::Listen::Tcp(port)
-    } else {
-        let socket = PathBuf::from(config.get("SOCKET_PATH").unwrap_or_default());
-        if let Some(dir) = socket.parent().filter(|dir| !dir.is_dir()) {
-            // The socket's directory, private like the socket.
-            if fs::create_dir_all(dir)
-                .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(0o700)))
-                .is_err()
-            {
-                log(&format!("cannot create the socket directory {}", dir.display()));
+    let bound = match inherited {
+        Some(bound) => bound,
+        None => match bind(&listen).await {
+            Ok(bound) => bound,
+            Err(message) => {
+                log(&message);
                 return 1;
             }
-        }
-        web::Listen::Unix(socket)
+        },
     };
-    let bound = match web::bind(&listen).await {
-        Ok(bound) => bound,
-        Err(error) => {
-            log(&format!("the HTTP server cannot start: {error}"));
-            return 1;
-        }
-    };
+    let how = if handed_over { "handed over" } else { "serving" };
     match &listen {
         web::Listen::Unix(socket) => log(&format!(
-            "serving on unix socket {} (pid {})",
+            "{how} on unix socket {} (pid {})",
             socket.display(),
             std::process::id()
         )),
-        web::Listen::Tcp(port) => log(&format!("serving on 127.0.0.1:{port} (pid {})", std::process::id())),
+        web::Listen::Tcp(port) => log(&format!("{how} on 127.0.0.1:{port} (pid {})", std::process::id())),
     }
 
-    let (stop, stopped) = tokio::sync::watch::channel(false);
-    let site = Arc::new(web::Site::new(config, features));
-    let server = tokio::spawn(web::serve_on(site, bound, async move {
-        let mut stopped = stopped;
-        let _ignored = stopped.wait_for(|stop| *stop).await;
-    }));
-
+    let mut server = Server::start(config, features, bound);
     let mut jobs = Jobs::new(features, setup, state);
-    let signal = tokio::select! {
-        signal = signals.next() => signal,
-        () = jobs.schedule() => "",
+    let mut probing = handed_over;
+    let probe = self_probe(&listen, config, features);
+    tokio::pin!(probe);
+    loop {
+        let signal = tokio::select! {
+            signal = signals.next() => signal,
+            () = jobs.schedule() => "",
+            passed = &mut probe, if probing => {
+                probing = false;
+                if passed {
+                    continue;
+                }
+                log("stopping: the process a handover started must pass its probe");
+                jobs.stop().await;
+                if let Some(bound) = server.finish().await {
+                    bound.close();
+                }
+                return 1;
+            }
+        };
+        if signal == "HUP" {
+            log("got SIGHUP, handing over");
+            match handover(config, features, state, &mut jobs, server, &mut signals).await {
+                Handover::Refused(serving) => {
+                    server = serving;
+                    continue;
+                }
+                Handover::Stop(code) => return code,
+            }
+        }
+        log(&format!("got SIG{signal}, stopping"));
+        jobs.stop().await;
+        if let Some(bound) = server.finish().await {
+            bound.close();
+        }
+        return 0;
+    }
+}
+
+/// Binds `listen`, making a unix socket's directory first.
+async fn bind(listen: &web::Listen) -> Result<web::Bound, String> {
+    if let web::Listen::Unix(socket) = listen
+        && let Some(dir) = socket.parent().filter(|dir| !dir.is_dir())
+    {
+        // The socket's directory, private like the socket.
+        fs::create_dir_all(dir)
+            .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(0o700)))
+            .map_err(|_| format!("cannot create the socket directory {}", dir.display()))?;
+    }
+    web::bind(listen)
+        .await
+        .map_err(|error| format!("the HTTP server cannot start: {error}"))
+}
+
+/// After a handover: [`crate::probe::ask`] through the live listener until it passes, for up to [`PROBE`]. Writes
+/// the outcome to `reload.result` and says whether it passed.
+async fn self_probe(listen: &web::Listen, config: &Config, features: &[Feature]) -> bool {
+    let state = config.state();
+    let deadline = Instant::now() + PROBE;
+    loop {
+        let checks = crate::probe::ask(listen, config, features).await;
+        if crate::probe::passed(&checks) {
+            let version = crate::version::BuildInfo::current().line(false);
+            log(&format!("handover done: {version} passed its probe"));
+            replace(&state.join("reload.result"), &format!("ok {version}\n"));
+            return true;
+        }
+        if Instant::now() >= deadline {
+            for check in checks.iter().filter(|check| !check.passed) {
+                log(&format!("probe: FAIL {}", check.text));
+            }
+            replace(
+                &state.join("reload.result"),
+                "failed: the new process did not pass its probe\n",
+            );
+            return false;
+        }
+        tokio::time::sleep(TICK).await;
+    }
+}
+
+/// The HTTP server, running as a task of the runtime.
+#[derive(Debug)]
+struct Server {
+    stop: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<web::Bound>,
+}
+
+impl Server {
+    /// Serves a fresh site for `config` and `features` on `bound`.
+    fn start(config: &Config, features: &[Feature], bound: web::Bound) -> Self {
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let site = Arc::new(web::Site::new(config, features));
+        let task = tokio::spawn(web::serve_on(site, bound, async move {
+            let mut stopped = stopped;
+            let _ignored = stopped.wait_for(|stop| *stop).await;
+        }));
+        Self { stop, task }
+    }
+
+    /// Stops accepting, lets what is in flight finish, and gives the listener back (`None` if the task failed).
+    async fn finish(self) -> Option<web::Bound> {
+        self.stop.send_replace(true);
+        self.task.await.ok()
+    }
+}
+
+/// How a handover ended without an exec.
+#[derive(Debug)]
+enum Handover {
+    /// Nothing changed, or the exec failed: this process serves on.
+    Refused(Server),
+    /// A stop signal came during it, or the server could not be got back: exit with this code.
+    Stop(u8),
+}
+
+async fn handover(
+    config: &Config,
+    features: &[Feature],
+    state: &Path,
+    jobs: &mut Jobs<'_>,
+    server: Server,
+    signals: &mut web::Signals,
+) -> Handover {
+    let refuse = |server, reason: &str| {
+        log(&format!("handover refused: {reason}"));
+        replace(&state.join("reload.result"), &format!("refused: {reason}\n"));
+        Handover::Refused(server)
     };
-    log(&format!("got SIG{signal}, stopping"));
+    let candidate = match candidate(state) {
+        Ok(candidate) => candidate,
+        Err(reason) => return refuse(server, &reason),
+    };
+    let checked = candidate.clone();
+    let selfcheck = tokio::task::spawn_blocking(move || selfcheck(&checked)).await;
+    match selfcheck {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => return refuse(server, &format!("{}: {reason}", candidate.display())),
+        Err(_) => return refuse(server, "the selfcheck could not be run"),
+    }
+    if stop_pending(signals).await {
+        return stop_now(jobs, server).await;
+    }
+
+    let drain = std::env::var("LG_HANDOVER_DRAIN")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(DRAIN, Duration::from_secs);
+    log(&format!(
+        "handover to {}: no new builds; waiting up to {} s for the running ones",
+        candidate.display(),
+        drain.as_secs()
+    ));
+    jobs.drain(drain).await;
     jobs.stop().await;
-    let _ignored = stop.send(true);
-    let _ignored = server.await;
-    0
+    let Some(bound) = server.finish().await else {
+        log("the server did not stop cleanly; stopping");
+        return Handover::Stop(1);
+    };
+    if stop_pending(signals).await {
+        bound.close();
+        return Handover::Stop(0);
+    }
+    let variables = match bound.keep_across_exec() {
+        Ok(variables) => variables,
+        Err(error) => {
+            let server = Server::start(config, features, bound);
+            return refuse(server, &format!("the listener cannot be handed over: {error}"));
+        }
+    };
+    log(&format!("exec {} serve", candidate.display()));
+    {
+        use std::io::Write as _;
+        let _ignored = io::stdout().flush();
+    }
+    let error = Command::new(&candidate)
+        .arg("serve")
+        .envs(variables)
+        // The builds render with the binary that runs them.
+        .env("LG_RELEASE_BIN", &candidate)
+        .exec();
+    // Still here: the exec failed, and this process serves on.
+    bound.close_on_exec();
+    let server = Server::start(config, features, bound);
+    refuse(server, &format!("cannot exec {}: {error}", candidate.display()))
+}
+
+/// Whether a TERM or INT has arrived and not been acted on. A HUP that arrived meanwhile is dropped: the handover
+/// is under way.
+async fn stop_pending(signals: &mut web::Signals) -> bool {
+    tokio::time::timeout(Duration::ZERO, signals.next())
+        .await
+        .is_ok_and(|signal| signal != "HUP")
+}
+
+async fn stop_now(jobs: &mut Jobs<'_>, server: Server) -> Handover {
+    log("a stop signal came during the handover, stopping");
+    jobs.stop().await;
+    if let Some(bound) = server.finish().await {
+        bound.close();
+    }
+    Handover::Stop(0)
+}
+
+/// The binary to hand over to: the one `reload.candidate` names (the file is used once), else this one. It must be
+/// an executable file owned by the account that owns the state directory, and writable by no one else.
+fn candidate(state: &Path) -> Result<PathBuf, String> {
+    let named = state.join("reload.candidate");
+    let path = match fs::read_to_string(&named) {
+        Ok(text) => {
+            let _ignored = fs::remove_file(&named);
+            PathBuf::from(text.trim())
+        }
+        Err(_) => std::env::current_exe().map_err(|error| format!("cannot find this program: {error}"))?,
+    };
+    if !path.is_absolute() {
+        return Err(format!("the candidate {} is not an absolute path", path.display()));
+    }
+    let meta = fs::metadata(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let owner = fs::metadata(state)
+        .map_err(|error| format!("{}: {error}", state.display()))?
+        .uid();
+    if !meta.is_file() || meta.mode() & 0o111 == 0 {
+        return Err(format!("{} is not an executable file", path.display()));
+    }
+    if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(format!(
+            "{} must be this account's and writable by no one else",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+/// Runs `<candidate> selfcheck`, for up to [`SELFCHECK`]; on a failure, what it reported.
+fn selfcheck(candidate: &Path) -> Result<(), String> {
+    let mut child = Command::new(candidate)
+        .arg("selfcheck")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("cannot run its selfcheck: {error}"))?;
+    let deadline = Instant::now() + SELFCHECK;
+    while matches!(child.try_wait(), Ok(None)) {
+        if Instant::now() >= deadline {
+            stop_tree(child.id(), Some(&mut child), BUILD_GRACE);
+            return Err(format!("its selfcheck took longer than {} s", SELFCHECK.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stdout);
+    let failed: Vec<&str> = said
+        .lines()
+        .filter(|line| line.starts_with("FAIL"))
+        .map(|line| line.trim_start_matches("FAIL").trim())
+        .collect();
+    if failed.is_empty() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "its selfcheck failed ({})",
+            error.lines().next().unwrap_or("no output")
+        ));
+    }
+    Err(format!("its selfcheck failed: {}", failed.join("; ")))
 }
 
 /// `<state>/serve.pid`, created with `O_EXCL` and holding this process's pid; removed on drop if it still does.
@@ -236,6 +519,18 @@ fn args_of(pid: &str) -> Option<String> {
 /// reboot and the number gets reused.
 fn is_serve(pid: &str) -> bool {
     args_of(pid).is_some_and(|args| args.contains("lookingglass serve"))
+}
+
+/// Whether `pid` is this binary's `serve`, which hands over on HUP, and not the shell's (`LG_IMPL=sh`), which
+/// stops: the shell's runs as `sh …/lookingglass serve`.
+pub fn hands_over_on_hup(pid: &str) -> bool {
+    args_of(pid).is_some_and(|args| {
+        let program = args.split_whitespace().next().unwrap_or_default();
+        let shell = Path::new(program)
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with("sh"));
+        args.contains("lookingglass serve") && !shell
+    })
 }
 
 /// Stops what an earlier `serve` killed with SIGKILL left running: the shell supervisor's server child (in
@@ -412,6 +707,28 @@ impl<'a> Jobs<'a> {
                 self.record();
             }
             tokio::time::sleep(TICK).await;
+        }
+    }
+
+    /// Starts nothing new and waits up to `within` for the running builds to end.
+    async fn drain(&mut self, within: Duration) {
+        let deadline = Instant::now() + within;
+        loop {
+            let mut running = false;
+            for slot in &mut self.slots {
+                if let Some(job) = slot.job.as_mut() {
+                    if matches!(job.try_wait(), Ok(None)) {
+                        running = true;
+                    } else {
+                        slot.job = None;
+                    }
+                }
+            }
+            self.record();
+            if !running || Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 

@@ -5,7 +5,8 @@
 # 127.0.0.1 port and on a socket in a temp dir.
 # LG_BUILD_BIN names a lookingglass binary to build with in place of the shell (`make rust-build`): the same
 # checks read either. LG_SERVE_BIN names one to run `serve` with (`make rust-serve`): the scheduler and the server
-# are then one process, so the checks of a separate server process become checks of the builds it leaves.
+# are then one process, so the checks of a separate server process become checks of the builds it leaves, and HUP
+# is its handover (LG_HANDOVER_DRAIN shortens the wait for running builds).
 # shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
 set -u
 
@@ -992,7 +993,7 @@ serve_cli() {
   if [ -n "${LG_SERVE_BIN:-}" ]; then
     beta_timeout_toml
     umask 077
-    exec "$LG_SERVE_BIN" serve
+    exec env LG_HANDOVER_DRAIN=2 "$LG_SERVE_BIN" serve
   fi
   exec env LG_IMPL=sh "$LG" serve
 }
@@ -1130,7 +1131,21 @@ if start_serve; then
     else
       fail "serve: the scheduled fingerprint command started"
     fi
-    kill -s HUP "$serve"
+    if [ -n "${LG_SERVE_BIN:-}" ]; then
+      # The binary's HUP is the handover (src/serve.rs): the job still in its fingerprint command outlasts the
+      # drain, is cancelled, and the process carries on as the same pid.
+      rm -f "$LG_STATE/reload.result"
+      fp_sleep=$(pgrep -f 'sleep 3117' | head -n 1)
+      kill -s HUP "$serve"
+      check "serve: HUP hands over" wait_until 30 grep -q '^ok ' "$LG_STATE/reload.result"
+      check "serve: to the same pid" kill -s 0 "$serve"
+      is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: which still holds the lock"
+      check "serve: the cancelled job's fingerprint command is stopped" wait_until 10 gone "$fp_sleep"
+      expect "serve: and serves" 200 /alpha/ -H "$LOGIN"
+      kill -s TERM "$serve"
+    else
+      kill -s HUP "$serve"
+    fi
     wait_until 20 gone "$serve"
     wait "$serve" 2>/dev/null
     is "$?" 0 "serve: HUP is a clean stop too"

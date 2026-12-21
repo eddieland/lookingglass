@@ -14,6 +14,7 @@ pub mod color;
 pub mod config;
 pub mod doctor;
 pub mod feature;
+pub mod probe;
 pub mod process;
 pub mod render;
 pub mod serve;
