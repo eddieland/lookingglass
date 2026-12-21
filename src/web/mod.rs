@@ -81,6 +81,7 @@ pub struct Site {
     mounts: Vec<Mount>,
     auth: Box<dyn Auth>,
     events: events::Hub,
+    access_log: bool,
 }
 
 impl std::fmt::Debug for Site {
@@ -159,7 +160,15 @@ impl Site {
             mounts,
             auth,
             events: events::Hub::new(state, names),
+            access_log: true,
         }
+    }
+
+    /// The same site, writing no access log: `selfcheck`'s, whose requests are its own.
+    #[must_use]
+    pub const fn without_access_log(mut self) -> Self {
+        self.access_log = false;
+        self
     }
 
     /// Every path the router answers with something other than 404, a route's own subpaths aside: what the
@@ -462,6 +471,25 @@ pub enum Listen {
     Tcp(u16),
 }
 
+impl Listen {
+    /// Where the config says to listen.
+    ///
+    /// # Errors
+    ///
+    /// When the transport is TCP and `PORT` is not a port.
+    pub fn from_config(config: &Config) -> Result<Self, String> {
+        if crate::status::listen_mode(config) == "tcp" {
+            config
+                .get("PORT")
+                .and_then(|port| port.parse().ok())
+                .map(Self::Tcp)
+                .ok_or_else(|| "PORT is not a port".to_owned())
+        } else {
+            Ok(Self::Unix(config.get("SOCKET_PATH").unwrap_or_default().into()))
+        }
+    }
+}
+
 /// Why the server could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -489,7 +517,8 @@ pub fn run(site: Site, listen: &Listen) -> Result<(), StartError> {
         serve_on(Arc::new(site), bound, async move {
             signals.next().await;
         })
-        .await;
+        .await
+        .close();
         Ok(())
     })
 }
@@ -528,9 +557,101 @@ impl Signals {
     }
 }
 
-/// A listener that is bound and not yet served: [`bind`] then [`serve_on`].
+/// A listener that is bound and not yet served: [`bind`] then [`serve_on`], which gives it back when it stops.
 #[derive(Debug)]
 pub struct Bound(Listener);
+
+/// The variable that tells a handed-over process which descriptor is its listener, as listenfd reads it.
+const FIRST_FD: &str = "LISTEN_FDS_FIRST_FD";
+/// The variable that tells a handed-over process the path of its unix socket. The socket itself cannot say: it was
+/// bound at a temporary name and renamed into place.
+const SOCKET: &str = "LG_HANDOVER_SOCKET";
+
+impl Bound {
+    /// Stops listening; a unix socket's path is removed.
+    pub fn close(self) {
+        if let Listener::Unix(_, socket) = &self.0 {
+            let _ignored = fs::remove_file(socket);
+        }
+    }
+
+    /// Whether this listens where `listen` says.
+    pub fn is_at(&self, listen: &Listen) -> bool {
+        match (&self.0, listen) {
+            (Listener::Unix(_, socket), Listen::Unix(wanted)) => socket == wanted,
+            (Listener::Tcp(listener), Listen::Tcp(port)) => listener.local_addr().is_ok_and(|a| a.port() == *port),
+            _ => false,
+        }
+    }
+
+    /// Lets the listener's descriptor survive an exec, and gives the variables that hand it to the new program
+    /// (the systemd protocol that listenfd reads: [`Bound::inherited`]). Undo with [`Bound::close_on_exec`].
+    ///
+    /// # Errors
+    ///
+    /// When the descriptor's flags cannot be changed.
+    pub fn keep_across_exec(&self) -> io::Result<Vec<(&'static str, std::ffi::OsString)>> {
+        use std::os::fd::{AsFd as _, AsRawFd as _};
+        let (fd, socket) = match &self.0 {
+            Listener::Unix(listener, socket) => (listener.as_fd(), socket.as_os_str().to_owned()),
+            Listener::Tcp(listener) => (listener.as_fd(), std::ffi::OsString::new()),
+        };
+        rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty())?;
+        Ok(vec![
+            ("LISTEN_FDS", "1".into()),
+            ("LISTEN_PID", std::process::id().to_string().into()),
+            (FIRST_FD, fd.as_raw_fd().to_string().into()),
+            (SOCKET, socket),
+        ])
+    }
+
+    /// Marks the descriptor close-on-exec again, after an exec that failed.
+    pub fn close_on_exec(&self) {
+        use std::os::fd::AsFd as _;
+        let fd = match &self.0 {
+            Listener::Unix(listener, _) => listener.as_fd(),
+            Listener::Tcp(listener) => listener.as_fd(),
+        };
+        let _ignored = rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC);
+    }
+
+    /// The listener the process that exec'd this one handed over, if there is one: `None` on an ordinary start.
+    /// Must be called before any thread starts, because it removes the variables from the environment, and from
+    /// within the runtime.
+    ///
+    /// # Errors
+    ///
+    /// When a descriptor was handed over and is not a listener of the kind `listen` needs.
+    pub fn inherited(listen: &Listen) -> io::Result<Option<Self>> {
+        let mut fds = listenfd::ListenFd::from_env();
+        Ok(match listen {
+            Listen::Unix(_) => match fds.take_unix_listener(0)? {
+                Some(listener) => {
+                    listener.set_nonblocking(true)?;
+                    // Where it is, which a changed config may no longer name: see [`Bound::is_at`].
+                    let socket = std::env::var_os(SOCKET)
+                        .filter(|socket| !socket.is_empty())
+                        .map(PathBuf::from)
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{SOCKET} is not set")))?;
+                    Some(Self(Listener::Unix(UnixListener::from_std(listener)?, socket)))
+                }
+                None => None,
+            },
+            Listen::Tcp(_) => match fds.take_tcp_listener(0)? {
+                Some(listener) => {
+                    listener.set_nonblocking(true)?;
+                    Some(Self(Listener::Tcp(TcpListener::from_std(listener)?)))
+                }
+                None => None,
+            },
+        })
+    }
+}
+
+/// Whether this process was handed a listener: the start after a handover. It reads the environment only.
+pub fn handed_over() -> bool {
+    std::env::var_os("LISTEN_FDS").is_some()
+}
 
 #[derive(Debug)]
 enum Listener {
@@ -586,13 +707,17 @@ pub async fn bind(listen: &Listen) -> Result<Bound, StartError> {
     }))
 }
 
-/// Serves `site` on `bound` until `stop` completes; then removes the socket, ends the event streams and gives the
-/// open connections a few seconds to finish.
-pub async fn serve_on(site: Arc<Site>, bound: Bound, stop: impl Future<Output = ()>) {
+/// Serves `site` on `bound` until `stop` completes, then gives the listener back, still bound.
+///
+/// On `stop` it stops accepting, ends the event streams, asks every open connection to close once its request in
+/// flight is answered, and gives them a few seconds to. [`Bound::close`] or a handover follows. Connections that
+/// arrive meanwhile wait in the kernel's queue.
+pub async fn serve_on(site: Arc<Site>, bound: Bound, stop: impl Future<Output = ()>) -> Bound {
     let Bound(listener) = bound;
     site.events.watch();
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     let mut connections = tokio::task::JoinSet::new();
+    let (closing, closed) = tokio::sync::watch::channel(false);
     tokio::pin!(stop);
     loop {
         let Ok(permit) = Arc::clone(&slots).acquire_owned().await else {
@@ -606,25 +731,51 @@ pub async fn serve_on(site: Arc<Site>, bound: Bound, stop: impl Future<Output = 
             continue;
         };
         let site = Arc::clone(&site);
+        let mut closed = closed.clone();
         connections.spawn(async move {
-            let service = service_fn(move |request| handle(Arc::clone(&site), request, remote.clone()));
-            let _ignored = http1::Builder::new()
+            // Whether a request has come on this connection: one that has had none yet gets its first answered
+            // before it closes, since a client resends a request only on a connection it had used before.
+            let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = Arc::clone(&asked);
+            let service = service_fn(move |request| {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                handle(Arc::clone(&site), request, remote.clone())
+            });
+            let connection = http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(HEADER_TIMEOUT)
                 .max_buf_size(HEADER_BYTES)
                 .max_headers(HEADER_FIELDS)
-                .serve_connection(io, service)
-                .await;
+                .serve_connection(io, service);
+            tokio::pin!(connection);
+            tokio::select! {
+                _ = connection.as_mut() => {}
+                () = async { drop(closed.wait_for(|closed| *closed).await) } => {
+                    let first = async {
+                        while !asked.load(std::sync::atomic::Ordering::Relaxed) {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                    };
+                    tokio::select! {
+                        _ = connection.as_mut() => return,
+                        () = first => {}
+                        () = tokio::time::sleep(GRACE) => {}
+                    }
+                    // A kept-alive connection closes after the request in flight, or at once when idle.
+                    connection.as_mut().graceful_shutdown();
+                    let _ignored = connection.await;
+                }
+            }
             drop(permit);
         });
         while connections.try_join_next().is_some() {}
     }
-    if let Listener::Unix(_, socket) = &listener {
-        let _ignored = fs::remove_file(socket);
-    }
     // Every stream ends now, so the grace period is not spent waiting on them.
     site.events.close();
+    closing.send_replace(true);
     let _ignored = tokio::time::timeout(GRACE, async { while connections.join_next().await.is_some() {} }).await;
+    connections.abort_all();
+    Bound(listener)
 }
 
 type Io = TokioIo<Box<dyn Stream>>;
@@ -677,7 +828,9 @@ async fn handle(
         let (parts, full) = finish(plain(StatusCode::SERVICE_UNAVAILABLE), ERROR).into_parts();
         Response::from_parts(parts, events::Body::Full(full))
     };
-    log(&request, &remote, &response, &login, started.elapsed());
+    if site.access_log {
+        log(&request, &remote, &response, &login, started.elapsed());
+    }
     Ok(response)
 }
 
