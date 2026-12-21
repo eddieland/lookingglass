@@ -44,7 +44,8 @@ Four facts shape the plan:
 
 - **The config and the manifests are shell programs.** Both are sourced, and the manifests compute values. Rust cannot
   source shell, and must never run `sh` to evaluate config.
-- **The 10 s of 502s on update is launchd's `ThrottleInterval`.** `serve` has no reload; HUP is a clean exit.
+- **The 10 s of 502s on update is launchd's `ThrottleInterval`.** `serve` had no reload; HUP was a clean exit
+  (until PR 14 made it the handover).
 - **Under the LaunchDaemon, `restart` refuses,** because only root controls the job. "Roll the newest" needs a restart
   path that needs no root.
 - **The box has no Rust toolchain today.** The service account runs only a verified download. A toolchain on the
@@ -196,6 +197,25 @@ or behind the real `tailscale serve`, and it leans on the tailscale proxy re-sen
 has just closed (the scout read this in tailscale's source and did not test it). The delayed flip and the three
 guards are not prototyped. So: `apply` is not selectable until Eddie has run a supervised trial on the box (PR 14),
 and CI runs the handover test on macOS. launchd's own behaviour cannot be tested in CI.
+
+**What PR 14 built.** HUP, `selfcheck`, `reload` and the post-exec probe, as above, with these limits:
+
+- The candidate is the binary `reload` names in `<state>/reload.candidate` (the shim runs the pinned release, so
+  after a pull that is the new pin), else the running binary itself. It must be owned by the account that owns the
+  state directory and writable by no one else. `<state>/reload.result` says how it ended, and `reload` waits for it.
+- The listener crosses the exec by the systemd protocol (`LISTEN_FDS`, with `LISTEN_FDS_FIRST_FD` naming its own
+  descriptor), read with listenfd; rustix clears its close-on-exec flag. Neither needs `unsafe` in this crate.
+- On stop, a connection that has had no request yet gets its first one answered before it closes, because a client
+  resends a request only on a connection it had used before. Without that, the TCP hammer lost about one request
+  per two handovers.
+- The probe takes 503 from a feature with no good build yet, as `doctor` reads it.
+- Not yet: the `tried` and `rejected` markers and the delayed flip of `current`, which need the release layout
+  (PR 15). Until then a candidate that crashes is restarted by launchd as whatever the shim runs.
+- `tests/handover.rs` is the hammer: five handovers on a unix socket and five on TCP, each under four clients (two
+  with a connection per request, two kept alive), and no request may fail. Locally on macOS, ten runs: about 720,000
+  requests, none failed; a kept-alive client resent up to eight a run after the server closed its idle connection.
+  `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
+  box is still Eddie's, and until it passes the docs say "expected, not proven".
 
 ## Distribution and trust
 
