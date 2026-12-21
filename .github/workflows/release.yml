@@ -33,7 +33,8 @@ name: release
 on:
   push:
     branches: [main]
-    # The paths build.rs counts as the binary's inputs, and `share/`, which is packed beside it.
+    # The paths build.rs counts as the binary's inputs, and SHARE_PATHS of release-lib.sh, which are
+    # packed beside it as `share/`. lib/versions.sh is left out: a pin would otherwise publish a release to pin.
     paths:
       - Cargo.toml
       - Cargo.lock
@@ -41,7 +42,12 @@ on:
       - rust-toolchain.toml
       - .cargo/**
       - src/**
-      - share/**
+      - features/**
+      - site/**
+      - lib/util.sh
+      - lib/features.sh
+      - lib/site.sh
+      - lib/tools.sh
   workflow_dispatch:
 
 # Each job asks for what it needs.

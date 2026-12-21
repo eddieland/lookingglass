@@ -369,24 +369,38 @@ fn update_check(json: bool, color: bool, out: &mut dyn Write) -> io::Result<u8> 
 }
 
 /// The config and the features that are on, or the message that stops a command.
+///
+/// An applied release whose `share/` is missing or from another build stops here, so its selfcheck refuses it.
 fn loaded(places: &Places) -> Result<(config::Config, Vec<feature::Feature>), String> {
+    if let Some(share) = &places.share
+        && !std::fs::read_to_string(share.join(crate::update::SHARE_STAMP))
+            .is_ok_and(|stamp| stamp.trim_end() == BuildInfo::current().line(false))
+    {
+        return Err(format!("{} is not from this build", share.display()));
+    }
     let config = config::load(places).map_err(|error| error.to_string())?;
     let features = feature::discover(&places.features_path(), &config, false).map_err(|error| error.to_string())?;
     Ok((config, features))
+}
+
+/// `LG_CACHE`, or `.cache` in the checkout: Node and Quartz, by version, for every release.
+fn cache_path(places: &Places) -> std::path::PathBuf {
+    std::env::var_os("LG_CACHE")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| places.root().join(".cache"), std::path::PathBuf::from)
 }
 
 /// What the builds see beyond this process's environment: the paths, the config's keys and the pins, and the
 /// pinned Node first on `PATH`, as `lg_load_config` and `lg_tools_ensure` export them for the shell's builds.
 fn build_env(places: &Places, config: &config::Config) -> Vec<(OsString, OsString)> {
     let root = places.root();
-    let cache = std::env::var_os("LG_CACHE")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| root.join(".cache"), std::path::PathBuf::from);
+    let cache = cache_path(places);
     let bin = std::env::var_os("LG_BIN")
         .filter(|v| !v.is_empty())
         .map_or_else(|| root.join(".bin"), std::path::PathBuf::from);
     let mut env: Vec<(OsString, OsString)> = vec![
-        ("LG_ROOT".into(), root.clone().into()),
+        // Where the feature scripts find lib/ and site/. The paths that are the checkout's own are all named below.
+        ("LG_ROOT".into(), places.share_path().into()),
         ("LG_CONF".into(), places.conf_path().into()),
         ("LG_STATE".into(), config.state().into()),
         ("LG_CACHE".into(), cache.clone().into()),
@@ -399,7 +413,7 @@ fn build_env(places: &Places, config: &config::Config) -> Vec<(OsString, OsStrin
     {
         env.push(("LG_RELEASE_BIN".into(), me.into()));
     }
-    let versions = crate::doctor::Versions::read(&root);
+    let versions = crate::doctor::Versions::read(&places.share_path());
     for key in ["LG_NODE_VERSION", "LG_QUARTZ_TAG", "LG_QUARTZ_SHA"] {
         if let Some(value) = versions.get(key) {
             env.push((key.into(), value.into()));
@@ -479,7 +493,7 @@ fn build(places: &Places, names: &[String], out: &mut dyn Write, err: &mut dyn W
                 return Ok(EXIT_FAILURE);
             }
         };
-        let site = match crate::render::site(&places.root(), config.state(), &config, &features) {
+        let site = match crate::render::site(&places.share_path(), config.state(), &config, &features) {
             Ok(()) => true,
             Err(error) => {
                 crate::build::log(&format!("could not generate the portal pages: {error}"));
@@ -548,7 +562,7 @@ fn serve(places: &Places, err: &mut dyn Write) -> u8 {
         Err(error) => return fail(err, &format!("cannot find this program: {error}")),
     };
     let setup = crate::serve::Setup {
-        root: places.root(),
+        root: places.share_path(),
         exe,
         env: build_env(places, &config),
     };
@@ -634,6 +648,9 @@ fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io
         Err(error) => return Ok(fail(err, &error.to_string())),
     };
     writeln!(out, "build {} is signed, checked and unpacked", release.build)?;
+    if let Err(message) = update::fetch_node(&binary, &cache_path(places)) {
+        return Ok(fail(err, &message));
+    }
     hand_over(state, &pid, &binary, out, err)
 }
 
@@ -708,7 +725,7 @@ fn render(places: &Places, template: &std::path::Path, page: &std::path::Path, r
         Err(message) => return fail(err, &message),
     };
     let values = crate::render::Values::new(&config, &features, route);
-    let partials = places.root().join("site/templates");
+    let partials = places.share_path().join("site/templates");
     match crate::render::render_to(template, &partials, &values, page) {
         Ok(()) => EXIT_OK,
         Err(error) => fail(err, &error.to_string()),
@@ -721,7 +738,7 @@ fn site(places: &Places, err: &mut dyn Write) -> u8 {
         Ok(loaded) => loaded,
         Err(message) => return fail(err, &message),
     };
-    match crate::render::site(&places.root(), config.state(), &config, &features) {
+    match crate::render::site(&places.share_path(), config.state(), &config, &features) {
         Ok(()) => EXIT_OK,
         Err(error) => fail(err, &format!("could not generate the portal pages: {error}")),
     }

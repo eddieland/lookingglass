@@ -59,6 +59,8 @@ pub struct Places {
     pub state: Option<PathBuf>,
     /// `LG_FEATURES_DIR`: the features. `<root>/features` when unset.
     pub features: Option<PathBuf>,
+    /// The `share/` beside this binary, when it is an applied release: see [`share_beside`].
+    pub share: Option<PathBuf>,
     /// The current directory, which a relative `LG_CONF` is read against.
     pub cwd: Option<PathBuf>,
     /// What the service commands read.
@@ -75,6 +77,7 @@ impl Places {
             conf: var("LG_CONF"),
             state: var("LG_STATE"),
             features: var("LG_FEATURES_DIR"),
+            share: std::env::current_exe().ok().and_then(|exe| share_beside(&exe)),
             cwd: std::env::current_dir().ok(),
             service: crate::service::ServiceEnv::from_process(),
         }
@@ -99,10 +102,29 @@ impl Places {
         self.state.clone().unwrap_or_else(|| self.root().join(".run"))
     }
 
+    /// What the features, the pages and the pins are read from: an applied release's own `share/`, else the checkout.
+    pub fn share_path(&self) -> PathBuf {
+        self.share.clone().unwrap_or_else(|| self.root())
+    }
+
     /// The directory that holds the features.
     pub fn features_path(&self) -> PathBuf {
-        self.features.clone().unwrap_or_else(|| self.root().join("features"))
+        self.features
+            .clone()
+            .unwrap_or_else(|| self.share_path().join("features"))
     }
+}
+
+/// The `share/` an applied release brings, for the binary at `exe`; `None` for any other binary.
+///
+/// An applied release is `releases/<build>/lookingglass`. The pinned release has a `share/` beside it too and does
+/// not use it: it runs in the checkout that pins it, whose features may be newer or, in a test, made up. Whether
+/// the directory is there is not asked here, so that a release without one fails and does not use the checkout's.
+pub fn share_beside(exe: &Path) -> Option<PathBuf> {
+    let home = exe.parent()?;
+    let build = home.file_name()?.to_str()?;
+    let applied = home.parent()?.file_name()? == "releases" && build.bytes().all(|b| b.is_ascii_digit());
+    applied.then(|| home.join("share"))
 }
 
 /// Why there is no config at all. A config that is there and wrong is a list of [`Problem`]s instead.
@@ -843,6 +865,21 @@ mod tests {
         );
         assert_eq!(places.state_path(), PathBuf::from("/repo/.run"), "the state directory");
         assert_eq!(places.features_path(), PathBuf::from("/repo/features"), "the features");
+        let applied = Places {
+            share: share_beside(Path::new("/repo/releases/61/lookingglass")),
+            ..Places::default()
+        };
+        assert_eq!(
+            applied.features_path(),
+            PathBuf::from("/repo/releases/61/share/features"),
+            "an applied release's features"
+        );
+        for other in [
+            "/repo/.cache/release/lookingglass-61-x/lookingglass",
+            "/repo/releases/x/lookingglass",
+        ] {
+            assert_eq!(share_beside(Path::new(other)), None, "{other}");
+        }
         let bare = Places {
             cwd: Some(PathBuf::from("/work")),
             ..Places::default()

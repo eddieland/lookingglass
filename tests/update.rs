@@ -19,7 +19,7 @@ mod loopback {
     use std::sync::{Arc, Mutex};
     use std::thread;
 
-    use lookingglass::update::{Error, Source};
+    use lookingglass::update::{self, Error, Source};
     use sha2::{Digest as _, Sha256};
 
     const SUMS_53: &str = include_str!("fixtures/release-53/SHA256SUMS");
@@ -229,11 +229,22 @@ mod loopback {
         builder.into_inner().expect("a tar").finish().expect("a gzip")
     }
 
+    /// The `share/VERSION` that goes with [`program`]'s `binary`: the line it prints.
+    fn stamp(binary: &str) -> String {
+        binary.split('\'').nth(1).expect("a quoted line").to_owned()
+    }
+
     fn good() -> Vec<u8> {
         let binary = program(60, COMMIT, false);
         tarball(&[
             (&format!("{NAME}/"), tar::EntryType::Directory, 0o755, ""),
             (&format!("{NAME}/lookingglass"), tar::EntryType::Regular, 0o755, &binary),
+            (
+                &format!("{NAME}/share/VERSION"),
+                tar::EntryType::Regular,
+                0o644,
+                &stamp(&binary),
+            ),
             (
                 &format!("{NAME}/share/page.html"),
                 tar::EntryType::Regular,
@@ -361,5 +372,96 @@ mod loopback {
             );
             nothing_in(dir.path());
         }
+    }
+
+    #[test]
+    fn a_release_without_its_own_share_is_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let binary = program(60, COMMIT, false);
+        let program_at = format!("{NAME}/lookingglass");
+        let stamp_at = format!("{NAME}/share/VERSION");
+        let regular = tar::EntryType::Regular;
+        let without = tarball(&[(&program_at, regular, 0o755, &binary)]);
+        let another = tarball(&[
+            (&program_at, regular, 0o755, &binary),
+            (&stamp_at, regular, 0o644, "build 59"),
+        ]);
+        for bytes in [without, another] {
+            assert_eq!(
+                stage(&bytes, &bytes, dir.path()),
+                Err(Error::BadShare(format!("{NAME}.tar.gz")))
+            );
+            nothing_in(dir.path());
+        }
+    }
+
+    #[test]
+    fn the_new_releases_own_script_fetches_its_node() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let lib = dir.path().join("share/lib");
+        fs::create_dir_all(&lib).expect("lib");
+        let binary = dir.path().join("lookingglass");
+        for name in ["util.sh", "versions.sh"] {
+            fs::write(lib.join(name), "").expect(name);
+        }
+        fs::write(lib.join("tools.sh"), "lg_tools_node() { mkdir \"$LG_CACHE/node\"; }\n").expect("tools.sh");
+        assert_eq!(update::fetch_node(&binary, dir.path()), Ok(()));
+        assert!(dir.path().join("node").is_dir(), "it was given the cache");
+        fs::write(
+            lib.join("tools.sh"),
+            "lg_tools_node() { echo no network >&2; return 1; }\n",
+        )
+        .expect("tools.sh");
+        let error = update::fetch_node(&binary, dir.path()).expect_err("it fails");
+        assert!(error.ends_with("could not be installed: no network"), "{error}");
+    }
+
+    #[test]
+    fn an_applied_release_reads_its_own_features_and_only_its_own_builds() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let home = dir.path().join("releases/61");
+        let feature = home.join("share/features/alpha");
+        fs::create_dir_all(&feature).expect("a feature");
+        let toml = concat!(
+            "name = \"alpha\"\nroute = \"/alpha\"\nbuild = \"./build.sh\"\n",
+            "interval = 2\ntitle = \"A\"\nsummary = \"A\"\n",
+        );
+        fs::write(feature.join("feature.toml"), toml).expect("feature.toml");
+        fs::create_dir(dir.path().join("vault")).expect("a vault");
+        let conf = format!(
+            "ALLOWED_LOGINS=a@example.com\nVAULT_PATH={}\n",
+            dir.path().join("vault").display()
+        );
+        fs::write(dir.path().join("lookingglass.conf"), conf).expect("the config");
+        let binary = home.join("lookingglass");
+        fs::copy(env!("CARGO_BIN_EXE_lookingglass"), &binary).expect("the binary");
+        // The root has no features/ of its own, so finding alpha means share/ was read.
+        let run = |args: &[&str]| {
+            Command::new(&binary)
+                .args(args)
+                .env("LG_ROOT", dir.path())
+                .env_remove("LG_FEATURES_DIR")
+                .env_remove("LG_CONF")
+                .env_remove("LG_STATE")
+                .output()
+                .expect("run it")
+        };
+        let found = run(&["--json", "debug", "features"]);
+        assert!(stdout(&found).contains("\"alpha\""), "{found:?}");
+        for stamp in [None, Some("another build\n")] {
+            if let Some(stamp) = stamp {
+                fs::write(home.join("share/VERSION"), stamp).expect("VERSION");
+            }
+            let refused = run(&["selfcheck"]);
+            assert_eq!(refused.status.code(), Some(1));
+            let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+            assert!(said.contains("share is not from this build"), "{said}");
+        }
+        fs::write(home.join("share/VERSION"), run(&["version"]).stdout).expect("VERSION");
+        let said = run(&["selfcheck"]);
+        assert!(
+            !String::from_utf8_lossy(&said.stderr).contains("not from this build"),
+            "{said:?}"
+        );
     }
 }

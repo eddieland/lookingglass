@@ -63,6 +63,9 @@ const TARBALL_TIME: &str = "300";
 /// The longest a release's binary may take to report its version.
 const VERSION_TIME: Duration = Duration::from_secs(30);
 
+/// The file in `share/` that says which build it came with: the line that build's `version` prints.
+pub const SHARE_STAMP: &str = "VERSION";
+
 /// Why a release is not an update.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
@@ -114,6 +117,9 @@ pub enum Error {
     /// The unpacked binary does not run, or reports another build or commit.
     #[error("the binary in {0} does not report the build and commit that were signed")]
     BadBinary(String),
+    /// The release brings no `share/`, or another build's.
+    #[error("{0} holds no share/ from its own build")]
+    BadShare(String),
     /// The release could not be written.
     #[error("cannot write under {dir}: {why}")]
     Write {
@@ -352,7 +358,7 @@ impl Source {
         };
         let home = releases.join(release.build.to_string());
         let binary = home.join("lookingglass");
-        if reports(&binary, release) {
+        if reports(&binary, release) && share_matches(&home) {
             return Ok(binary);
         }
         fs::DirBuilder::new()
@@ -375,8 +381,11 @@ impl Source {
         if !reports(&unpacked.join("lookingglass"), release) {
             return Err(Error::BadBinary(release.tarball.clone()));
         }
+        if !share_matches(&unpacked) {
+            return Err(Error::BadShare(release.tarball.clone()));
+        }
         if home.exists() {
-            // It did not report its own build, so nothing can be running from it.
+            // It is not a whole release, so it was refused when it was last asked to serve.
             fs::remove_dir_all(&home).map_err(write)?;
         }
         fs::rename(&unpacked, &home).map_err(write)?;
@@ -493,6 +502,42 @@ fn unpack(tarball: &Path, name: &str, into: &Path) -> Result<(), String> {
 /// Whether `binary` says it is `release`: its build, from its commit, with unmodified sources.
 fn reports(binary: &Path, release: &Release) -> bool {
     built_from(binary).is_some_and(|(build, commit)| build == release.build && commit == release.commit)
+}
+
+/// Whether the `share/` in `home` came with the binary beside it.
+fn share_matches(home: &Path) -> bool {
+    let line = crate::process::within(
+        Command::new(home.join("lookingglass")).args(["--color", "never", "version"]),
+        Some(VERSION_TIME),
+    );
+    fs::read_to_string(home.join("share").join(SHARE_STAMP))
+        .is_ok_and(|stamp| line.is_some_and(|line| line.success && line.text() == stamp.trim_end()))
+}
+
+/// Makes sure the Node that the release of `binary` pins is in `cache`, by its own `lg_tools_node` (lib/tools.sh).
+/// Its builds would fail without it, and the selfcheck does not build.
+///
+/// # Errors
+///
+/// If it cannot be had, with what the script said last.
+pub fn fetch_node(binary: &Path, cache: &Path) -> Result<(), String> {
+    let share = binary.with_file_name("share");
+    let script = r#"set -eu; for lib in util versions tools; do . "$LG_ROOT/lib/$lib.sh"; done; lg_tools_node"#;
+    let output = Command::new("/bin/sh")
+        .args(["-c", script])
+        .env("LG_ROOT", &share)
+        .env("LG_CACHE", cache)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot run /bin/sh: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    Err(format!(
+        "the Node this release needs could not be installed: {}",
+        said.lines().last().unwrap_or("no reason given")
+    ))
 }
 
 /// The build number `binary` reports. A build from modified sources is 0, older than every release.
