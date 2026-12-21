@@ -93,8 +93,18 @@ pub fn log(message: &str) {
     let _ignored = io::stderr().lock().write_all(line(message).as_bytes());
 }
 
+/// Set by `serve`, whose log is the service's: every line from then on has a timestamp and the pid.
+static TIMESTAMPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Puts the timestamp and pid on every later line of [`log`], as `LG_LOG_TS=1` does.
+pub fn timestamp_logs() {
+    TIMESTAMPS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn line(message: &str) -> String {
-    if std::env::var_os("LG_LOG_TS").is_some_and(|v| !v.is_empty()) {
+    if TIMESTAMPS.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("LG_LOG_TS").is_some_and(|v| !v.is_empty())
+    {
         format!(
             "{} lookingglass[{}]: {message}\n",
             clock::iso(SystemTime::now()),
@@ -436,7 +446,7 @@ fn alive(pid: &str) -> bool {
         && process::run("kill", &["-s", "0", pid]).is_some_and(|ran| ran.success)
 }
 
-fn remove_tmp(www: &Path) {
+pub(crate) fn remove_tmp(www: &Path) {
     for entry in fs::read_dir(www).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with("tmp.") {
             let _ignored = fs::remove_dir_all(entry.path());

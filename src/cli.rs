@@ -84,6 +84,8 @@ pub enum Command {
     /// Serve the portal over HTTP until stopped: run by the supervisor (design/http.md).
     #[command(hide = true)]
     Http,
+    /// Run the HTTP server and the rebuild scheduler in the foreground, until TERM, INT or HUP.
+    Serve,
     /// Render one page template into a file (design/live.md): what a feature's build runs for its pages.
     #[command(hide = true)]
     Render {
@@ -165,6 +167,7 @@ where
         Some(Command::Status) => return coded(status(places, cli.json, color, out, err), err),
         Some(Command::Doctor) => return coded(doctor(places, cli.json, color, out, err), err),
         Some(Command::Http) => return http(places, err),
+        Some(Command::Serve) => return serve(places, err),
         Some(Command::Render {
             template,
             out: page,
@@ -462,6 +465,24 @@ fn http(places: &Places, err: &mut dyn Write) -> u8 {
         Ok(()) => EXIT_OK,
         Err(error) => fail(err, &error.to_string()),
     }
+}
+
+/// `lookingglass serve`: the scheduler and the server in one process (src/serve.rs).
+fn serve(places: &Places, err: &mut dyn Write) -> u8 {
+    let (config, features) = match loaded(places) {
+        Ok(loaded) => loaded,
+        Err(message) => return fail(err, &message),
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return fail(err, &format!("cannot find this program: {error}")),
+    };
+    let setup = crate::serve::Setup {
+        root: places.root(),
+        exe,
+        env: build_env(places, &config),
+    };
+    crate::serve::run(&config, &features, &setup)
 }
 
 /// `lookingglass render TEMPLATE OUT [--route ROUTE]`: the partials are the portal's, in `site/templates`.
