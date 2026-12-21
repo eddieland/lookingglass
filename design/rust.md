@@ -217,6 +217,22 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
   box is still Eddie's, and until it passes the docs say "expected, not proven".
 
+**What PR 15 has built so far.** PR 15 lands in parts; this is the first.
+
+- `update check` reads the latest release without downloading it or changing anything. `releases/latest`
+  redirects to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature
+  are then fetched for that build. The signature must verify against a key compiled in from
+  `src/release-keys.pub`, its trusted comment must name that same build and a full commit, and `SHA256SUMS` must
+  list this target's tarball once. It reads no config, so an admin account can run it, and it has `--json`.
+- Downloads run `/usr/bin/curl` (HTTPS only including redirects, 60 s and 64 KiB limits, no `.curlrc`, no token),
+  so the crate gains only `minisign-verify` (MIT, no dependencies). `LG_UPDATE_URL` points it at the tests'
+  loopback server and accepts nothing but `http://127.0.0.1:<port>`; a signature is still required.
+- `tests/update.rs` serves build 53's real signed `SHA256SUMS` from that loopback server: a good release, a changed
+  checksum file, the same signature replayed as build 54, a missing signature, a page that names no build, and a
+  replacement URL that is not loopback.
+- Not yet: `update apply` and `rollback`, the release layout, `share/`, `current`, the markers and the shim's
+  guard.
+
 ## Distribution and trust
 
 - **Build.** The template's `release.yml`, cut to `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`, with

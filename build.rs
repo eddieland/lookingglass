@@ -100,6 +100,12 @@ fn emit(checkout: bool) -> Result<(), BadOverride> {
     println!("cargo:rustc-env={}={}", stamp::COMMIT, stamp.commit);
     println!("cargo:rustc-env={}={}", stamp::DATE, stamp.date);
     println!("cargo:rustc-env={}={}", DIRTY, stamp.dirty);
+    // The target triple this is built for, which names the release tarball the updater looks for. Cargo always
+    // sets it for a build script; were it missing, the updater would find no tarball for this machine.
+    println!(
+        "cargo:rustc-env=LG_BUILD_TARGET={}",
+        env::var("TARGET").unwrap_or_default()
+    );
     Ok(())
 }
 

@@ -93,6 +93,9 @@ pub enum Command {
     /// Serve the site this binary would serve, with the live config, on a private socket, and ask it the auth
     /// table and each route. Exit 1 on any FAIL.
     Selfcheck,
+    /// Find and check new releases.
+    #[command(subcommand)]
+    Update(UpdateCommand),
     /// Render one page template into a file (design/live.md): what a feature's build runs for its pages.
     #[command(hide = true)]
     Render {
@@ -114,6 +117,14 @@ pub enum Command {
 pub enum ConfigCommand {
     /// Read lookingglass.conf as data, as the Rust core will, and report every line it refuses and every value
     /// that fails a check. Exit 1 on any failure.
+    Check,
+}
+
+/// `lookingglass update …`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum UpdateCommand {
+    /// Ask the releases page for the latest release and check its signature against the keys compiled in, without
+    /// downloading the release or changing anything. Exit 1 if no release passes.
     Check,
 }
 
@@ -177,6 +188,7 @@ where
         Some(Command::Serve) => return serve(places, err),
         Some(Command::Reload) => return coded(reload(places, out, err), err),
         Some(Command::Selfcheck) => return selfcheck(places, out, err),
+        Some(Command::Update(UpdateCommand::Check)) => return coded(update_check(cli.json, color, out), err),
         Some(Command::Render {
             template,
             out: page,
@@ -301,6 +313,51 @@ fn config_check(places: &Places, json: bool, color: bool, out: &mut dyn Write, e
         writeln!(out, "config check: {ok} ok, {warn} warn, {fail} FAIL")?;
     }
     Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
+}
+
+/// `lookingglass update check`: this binary's build, the latest release once it has passed the checks, and whether
+/// it is newer; or one JSON document. Reads no config: an admin account can run it too.
+fn update_check(json: bool, color: bool, out: &mut dyn Write) -> io::Result<u8> {
+    use crate::update;
+    let running = BuildInfo::current().build;
+    let latest = update::keys().and_then(|keys| update::Source::from_env()?.latest(&keys, update::TARGET));
+    let report = update::Report::new(running, latest);
+    if json {
+        writeln!(out, "{}", serde_json::to_string(&report).map_err(io::Error::other)?)?;
+    } else {
+        let ok = paint("ok", Style::new().fg_color(Some(Color::Ansi(AnsiColor::Green))), color);
+        writeln!(out, "{ok}    this binary is build {running}")?;
+        match (&report.latest, &report.error) {
+            (Some(release), _) => {
+                writeln!(
+                    out,
+                    concat!(
+                        "{}    the latest release is build {} (commit {}), signed by a committed key, ",
+                        "with a tarball for {}"
+                    ),
+                    ok,
+                    release.build,
+                    release.commit.get(..7).unwrap_or(&release.commit),
+                    update::TARGET
+                )?;
+                if report.newer {
+                    writeln!(out, "update check: build {} is newer than this binary", release.build)?;
+                } else {
+                    writeln!(out, "update check: nothing newer than this binary")?;
+                }
+            }
+            (None, error) => {
+                let fail = paint(
+                    "FAIL",
+                    Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red))).bold(),
+                    color,
+                );
+                writeln!(out, "{fail}  {}", error.as_deref().unwrap_or("no release"))?;
+                writeln!(out, "update check: no release passed the checks")?;
+            }
+        }
+    }
+    Ok(if report.latest.is_some() { EXIT_OK } else { EXIT_FAILURE })
 }
 
 /// The config and the features that are on, or the message that stops a command.
