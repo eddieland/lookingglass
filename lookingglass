@@ -42,7 +42,7 @@ cmd=${1:-help}
 # the ones it does not know; unset, LG_PORTED decides. Where the binary is missing, a ported command falls back to
 # the shell, while LG_IMPL=rust stops. A command is ported once a release with it is pinned and the box's config has
 # passed `config check` (design/rust.md, "The migration"); LG_IMPL=sh is the way back.
-LG_PORTED='status logs doctor'
+LG_PORTED='status logs doctor serve'
 case ${LG_IMPL:-} in
   '')
     case " $LG_PORTED " in
