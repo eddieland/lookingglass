@@ -284,14 +284,8 @@ fn release(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
         ));
         return;
     };
-    let release = env
-        .cache()
-        .join("release")
-        .join(format!(
-            "lookingglass-{}-{target}",
-            versions.get("LG_RELEASE_BUILD").unwrap_or_default()
-        ))
-        .join("lookingglass");
+    let pin = versions.get("LG_RELEASE_BUILD").unwrap_or_default();
+    let release = release_path(&env.cache(), pin, target);
     if !executable(&release) {
         report.fail(format!(
             "lookingglass build {build} is not installed: run ./lookingglass install"
@@ -316,6 +310,19 @@ fn release(report: &mut Report, env: &DoctorEnv, versions: &Versions) {
             versions.or_unknown("LG_RELEASE_COMMIT")
         ));
     }
+}
+
+/// Where the pinned release `build` goes in `cache`, as `lg_release_bin` names it.
+fn release_path(cache: &Path, build: &str, target: &str) -> PathBuf {
+    cache
+        .join("release")
+        .join(format!("lookingglass-{build}-{target}"))
+        .join("lookingglass")
+}
+
+/// The pinned release's binary for this machine, or `None` where no release is built.
+pub(crate) fn pinned_release(cache: &Path, build: u64) -> Option<PathBuf> {
+    Some(release_path(cache, &build.to_string(), release_target()?))
 }
 
 /// The release target this machine runs, as `lg_release_target` names it.
