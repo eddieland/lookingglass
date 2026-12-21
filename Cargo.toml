@@ -136,6 +136,8 @@ minisign-verify = "0.3.2"
 rustix = { version = "1.1.6", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.11.3", default-features = false }
+tar = { version = "0.4.47", default-features = false }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt", "net", "time", "macros", "signal", "sync", "fs", "io-util"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
@@ -144,5 +146,6 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 strip = true # Release binaries ship without symbols, which takes about a quarter off their size.
 
 [dev-dependencies]
+minisign = "0.11.0"
 tempfile = "3.27.0"
 # No LTO: the release profile stays quick to build until size or speed is shown to matter (design/rust.md).
