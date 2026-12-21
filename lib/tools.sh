@@ -190,9 +190,15 @@ _lg_release_ensure() {
     rm -rf "${_re_dir:?}/$_re_name" &&
     mv "$_re_tmp/$_re_name" "$_re_dir/$_re_name"; then
     rm -rf "$_re_tmp"
-    # Earlier builds: nothing runs from this directory yet, so nothing can still be using one.
-    find "$_re_dir" -mindepth 1 -maxdepth 1 -name 'lookingglass-*' ! -name "$_re_name" -exec rm -rf {} + \
-      2>/dev/null || :
+    # Earlier builds, except the one the service runs: it starts its builds from there until it is replaced.
+    _re_serve=$(cat "${LG_STATE:-$LG_ROOT/.run}/serve.pid" 2>/dev/null) || _re_serve=
+    [ -z "$_re_serve" ] || _re_serve=$(ps -p "$_re_serve" -o args= 2>/dev/null) || _re_serve=
+    for _re_old in "$_re_dir"/lookingglass-*; do
+      case $_re_serve in
+        "$_re_old/"*) continue ;;
+      esac
+      [ "$_re_old" = "$_re_dir/$_re_name" ] || rm -rf "$_re_old"
+    done
     lg_log "installed lookingglass build $LG_RELEASE_BUILD into $_re_dir"
     return 0
   fi
