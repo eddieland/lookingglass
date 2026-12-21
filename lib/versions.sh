@@ -18,10 +18,10 @@ LG_QUARTZ_SHA=4923affa7722dfc751f1074348e6dad214fe0c08
 # from the release's SHA256SUMS, whose minisign signature the release workflow checked (design/release.md). The
 # commit is the one the release names. scripts/release-pin.sh writes these four lines: after each release, the
 # workflow's `pin` job pushes a branch with them for a pull request.
-LG_RELEASE_BUILD=50
-LG_RELEASE_COMMIT=c2db1561d9f3c48215496dec0d8a30c3b44e33a8
-LG_RELEASE_SHA256_aarch64_apple_darwin=025d7647d090c7b74d59adba2a68a2b1507459b20288a11850e640bbd1b9bb1a
-LG_RELEASE_SHA256_x86_64_unknown_linux_musl=f9796da10ca2ab1bdc0677adde680e86d591c06edf4a1f513a8d0af26dcb8d0b
+LG_RELEASE_BUILD=53
+LG_RELEASE_COMMIT=939bcc153cb6667a36ed0ff6f3065693163f04de
+LG_RELEASE_SHA256_aarch64_apple_darwin=64b5d0dc423a59d72258bd75102978fd3f81b13c745fff96d7fd8e8751187389
+LG_RELEASE_SHA256_x86_64_unknown_linux_musl=3dc12e8b2570170dafe17be5fed9cb9fd5791d043e9f425c94cb4550d6610aff
 
 # The feature builds are separate processes and read the pins from the environment.
 export LG_NODE_VERSION LG_QUARTZ_TAG LG_QUARTZ_SHA
