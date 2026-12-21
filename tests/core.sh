@@ -472,6 +472,79 @@ check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
 check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
 check_fails "version is not ported: it is not a shell command" "$LG" version
 
+# ---- applied releases: the shim's choice and its crash guard (lib/release.sh) ------------------------------------
+
+rels=$T_TMP/releases
+# applied_stub BUILD: a release that prints its build and its arguments.
+applied_stub() {
+  mkdir -p "$rels/$1/share/lib"
+  cp "$T_ROOT/lib/versions.sh" "$rels/$1/share/lib/"
+  printf '#!/bin/sh\necho "applied %s: $*"\n' "$1" >"$rels/$1/lookingglass"
+  chmod 755 "$rels/$1/lookingglass"
+}
+# shim ARGS…: the shim with those releases, and the answer of whichever binary it runs.
+shim() {
+  LG_RELEASES=$rels "$LG" "$@" 2>"$T_TMP/shim.err"
+}
+# Far above any pin.
+applied_stub 900001
+applied_stub 900002
+ln -s 900002 "$rels/current"
+is "$(shim logs)" "applied 900002: logs" "an applied release newer than the pin runs the ported commands"
+is "$(shim build alpha)" "applied 900002: build alpha" "  and build, whose features are its own"
+is "$(shim update check)" "applied 900002: update check" "  and update"
+check "  but LG_IMPL=sh still runs the shell" env LG_RELEASES="$rels" LG_IMPL=sh "$LG" help
+
+is "$(
+  shim serve
+  shim serve
+  shim serve
+  shim serve
+)" "$(for _n in 1 2 3 4; do echo "applied 900002: serve"; done)" \
+  "with no flip on record, starts are not counted"
+echo "900002 $(($(date +%s) - 601))" >"$rels/flipped"
+is "$(
+  shim serve
+  shim serve
+  shim serve
+)" "$(for _n in 1 2 3; do echo "applied 900002: serve"; done)" \
+  "nor are starts more than 10 minutes after it"
+echo "900002 $(date +%s)" >"$rels/flipped"
+is "$(
+  shim serve
+  shim logs
+  shim serve
+)" "$(printf 'applied 900002: %s\n' serve logs serve)" \
+  "two starts soon after a flip are allowed, and other commands are no starts"
+is "$(shim serve)" "applied 900001: serve" "the third goes back to the release before"
+check "  says so" grep -q "going back to build 900001" "$T_TMP/shim.err"
+check "  marks the release" test -e "$rels/900002.rejected"
+is "$(readlink "$rels/current")" 900001 "  and moves current"
+is "$(
+  shim serve
+  shim serve
+  shim serve
+)" "$(for _n in 1 2 3; do echo "applied 900001: serve"; done)" \
+  "the release gone back to is not counted out in turn"
+
+ln -sfn 900002 "$rels/current"
+rm -f "$rels/900002.rejected"
+: >"$rels/900001.tried"
+echo "900002 $(date +%s)" >"$rels/flipped"
+printf 'start\nstart\n' >"$rels/starts"
+(LG_ROOT=$T_ROOT LG_RELEASES=$rels && . "$T_ROOT/lib/release.sh" && lg_release_guard) 2>/dev/null
+check_fails "with only a marked release before it, going back is to the pin" test -L "$rels/current"
+
+ln -sfn 1 "$rels/current"
+applied_stub 1
+check_fails "an applied release older than the pin is left alone" grep -q applied <<LOGS
+$(shim help)$(LG_RELEASES=$rels sh -c '. "$1/lib/util.sh"; . "$1/lib/versions.sh"; . "$1/lib/release.sh"
+  lg_release_current | sed "s/^/applied /"' sh "$T_ROOT")
+LOGS
+ln -sfn ../../etc "$rels/current"
+is "$(LG_RELEASES=$rels sh -c '. "$1/lib/versions.sh"; . "$1/lib/release.sh"; lg_release_current' sh "$T_ROOT")" "" \
+  "a current that is not a build number is ignored"
+
 # ---- feature.toml beside each manifest -------------------------------------------------------------------------
 
 # manifest_view MANIFEST VAR=VALUE…: the manifest's keys as the core reads them, with only those variables set.

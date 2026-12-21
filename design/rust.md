@@ -217,7 +217,7 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
   box is still Eddie's, and until it passes the docs say "expected, not proven".
 
-**What PR 15 has built so far.** PR 15 lands in parts; these are the first three.
+**What PR 15 has built so far.** PR 15 landed in four parts.
 
 - `update check` reads the latest release without downloading it or changing anything. `releases/latest`
   redirects to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature
@@ -245,9 +245,21 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   checkout that pins it. An applied release whose `share/` is missing or from another build refuses to serve, so
   its selfcheck fails and nothing changes. `update apply` also has the new release install the Node it pins before
   the handover, through `lg_tools_node` in its own `lib/tools.sh`.
-- **An applied release does not last yet.** The shim still starts the pinned one, so a restart goes back to it. So
-  `update` is not routed, and the box should not use `apply` before `current` exists.
-- Not yet: `update rollback`, `current`, pruning old releases, the markers and the shim's guard.
+- **`current`** is a symlink in `releases/`, whose layout is at the top of `src/releases.rs`. The shim starts that
+  release only while its build is greater than the pin's, so a pull that moves the pin past it takes over. While it
+  stands in, the shim also sends it `build` and `update`, since the shell's build would use the checkout's features.
+- **Becoming current.** A release is marked tried just before the exec, and becomes current 60 s after its probe
+  passes. That clears the mark and drops all older releases but the one to go back to. If it dies first, launchd
+  starts the old one and the mark stays. A clean stop inside the 60 s clears the mark: it was not the release's fault.
+- **The guard** is in `lib/release.sh`, since a binary that crashes cannot be asked to put itself right. The third start
+  within 10 minutes of becoming current marks the release rejected and goes back to the newest unmarked release above
+  the pin, else to the pin. A clean stop clears the count, so restarting by hand is no crash loop.
+- **`update rollback`** marks the running release rejected and moves `current` before it hands over, so a restart
+  starts the earlier release even if the handover is refused. `update apply` refuses a tried or rejected build unless
+  given `--retry`.
+- **Known gaps.** A release that hangs so badly that it never runs its own probe is not caught: nothing outside it is
+  watching. `.run/` has no `layout` number yet; the first change of a file's meaning must add it. `update` is routed
+  once a release with `rollback` is pinned.
 
 ## Distribution and trust
 

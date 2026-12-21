@@ -38,6 +38,7 @@ use crate::build::{self, log};
 use crate::config::Config;
 use crate::feature::Feature;
 use crate::process;
+use crate::releases::{Mark, Releases};
 use crate::web;
 
 /// How often the scheduler looks at its builds and the clock.
@@ -62,6 +63,9 @@ pub struct Setup {
     /// The environment the builds see on top of this process's: [`crate::cli`]'s `build_env`.
     pub env: Vec<(OsString, OsString)>,
 }
+
+/// How long a release that was handed over to must run, once it has passed its probe, before it becomes `current`.
+const SETTLE: Duration = Duration::from_secs(60);
 
 /// Runs until a stop signal (exit 0) or until it cannot serve (exit 1).
 pub fn run(config: &Config, features: &[Feature], setup: &Setup) -> u8 {
@@ -107,21 +111,7 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
         }
     };
     let handed_over = web::handed_over();
-    let inherited = match web::Bound::inherited(&listen) {
-        Ok(Some(bound)) if bound.is_at(&listen) => Some(bound),
-        Ok(Some(bound)) => {
-            log("the listener handed over is not where the config says to listen: binding afresh");
-            bound.close();
-            None
-        }
-        Ok(None) => None,
-        Err(error) => {
-            log(&format!(
-                "the listener handed over cannot be used ({error}): binding afresh"
-            ));
-            None
-        }
-    };
+    let inherited = inherited(&listen);
     // Watched from here on, so a signal during the start is kept and acted on once it is done.
     let mut signals = match web::Signals::new() {
         Ok(signals) => signals,
@@ -161,15 +151,27 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
     let mut server = Server::start(config, features, bound);
     let mut jobs = Jobs::new(features, setup, state);
     let mut probing = handed_over;
+    // Set while this is an applied release that is not `current` yet: when it may become it.
+    let applied = Releases::of(&setup.exe);
+    let mut settled: Option<Instant> = None;
     let probe = self_probe(&listen, config, features);
     tokio::pin!(probe);
     loop {
         let signal = tokio::select! {
             signal = signals.next() => signal,
             () = jobs.schedule() => "",
+            () = until(settled), if settled.is_some() => {
+                settled = None;
+                make_current(applied.as_ref());
+                continue;
+            }
             passed = &mut probe, if probing => {
                 probing = false;
                 if passed {
+                    settled = applied
+                        .as_ref()
+                        .filter(|(releases, build)| releases.current() != Some(*build))
+                        .map(|_| Instant::now() + settle());
                     continue;
                 }
                 log("stopping: the process a handover started must pass its probe");
@@ -195,7 +197,64 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
         if let Some(bound) = server.finish().await {
             bound.close();
         }
+        stopped_cleanly(applied.as_ref());
         return 0;
+    }
+}
+
+/// The listener an earlier version handed over, if it is where the config says to listen.
+fn inherited(listen: &web::Listen) -> Option<web::Bound> {
+    match web::Bound::inherited(listen) {
+        Ok(Some(bound)) if bound.is_at(listen) => Some(bound),
+        Ok(Some(bound)) => {
+            log("the listener handed over is not where the config says to listen: binding afresh");
+            bound.close();
+            None
+        }
+        Ok(None) => None,
+        Err(error) => {
+            log(&format!(
+                "the listener handed over cannot be used ({error}): binding afresh"
+            ));
+            None
+        }
+    }
+}
+
+/// Makes the applied release this process is the one a restart starts.
+fn make_current(applied: Option<&(Releases, u64)>) {
+    let Some((releases, build)) = applied else {
+        return;
+    };
+    match releases.flip(*build, now()) {
+        Ok(()) => log(&format!("build {build} is current: a restart starts it from now on")),
+        Err(error) => log(&format!("build {build} cannot be made current: {error}")),
+    }
+}
+
+/// Stopped, not crashed: neither the shim's count nor the mark may hold it against the applied release this is.
+fn stopped_cleanly(applied: Option<&(Releases, u64)>) {
+    if let Some((releases, build)) = applied {
+        releases.stopped_cleanly();
+        if releases.mark_of(*build) == Some(Mark::Tried) {
+            releases.unmark(*build);
+        }
+    }
+}
+
+/// [`SETTLE`], or the seconds in `LG_SETTLE`, for the tests.
+fn settle() -> Duration {
+    std::env::var("LG_SETTLE")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(SETTLE, Duration::from_secs)
+}
+
+/// Waits for `at`; for ever if there is none.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -330,6 +389,15 @@ async fn handover(
             return refuse(server, &format!("the listener cannot be handed over: {error}"));
         }
     };
+    // Before the exec: if the new process dies at once, the old version that comes back must not retry it.
+    let applied = Releases::of(&candidate).filter(|(releases, build)| releases.current() != Some(*build));
+    if let Some((releases, build)) = &applied
+        && let Err(error) = releases.mark(*build, Mark::Tried)
+    {
+        bound.close_on_exec();
+        let server = Server::start(config, features, bound);
+        return refuse(server, &format!("cannot mark build {build} as tried: {error}"));
+    }
     log(&format!("exec {} serve", candidate.display()));
     {
         use std::io::Write as _;
@@ -342,6 +410,9 @@ async fn handover(
         .env("LG_RELEASE_BIN", &candidate)
         .exec();
     // Still here: the exec failed, and this process serves on.
+    if let Some((releases, build)) = &applied {
+        let _ignored = releases.mark(*build, Mark::Rejected);
+    }
     bound.close_on_exec();
     let server = Server::start(config, features, bound);
     refuse(server, &format!("cannot exec {}: {error}", candidate.display()))

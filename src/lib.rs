@@ -16,6 +16,7 @@ pub mod doctor;
 pub mod feature;
 pub mod probe;
 pub mod process;
+pub mod releases;
 pub mod render;
 pub mod serve;
 pub mod service;

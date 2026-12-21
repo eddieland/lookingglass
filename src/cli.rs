@@ -16,6 +16,7 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use crate::color::{ColorWhen, paint};
 use crate::config::{self, Level, Places};
 use crate::feature;
+use crate::releases::{Mark, Releases};
 use crate::version::BuildInfo;
 
 /// The exit code for success.
@@ -127,8 +128,16 @@ pub enum UpdateCommand {
     /// downloading the release or changing anything. Exit 1 if no release passes.
     Check,
     /// Download the latest release if it is newer than the running service, check it, and hand the service over to
-    /// it without downtime, as `reload` does. Exit 1 if it is refused; nothing newer is not a failure.
-    Apply,
+    /// it without downtime, as `reload` does. Exit 1 if it is refused; nothing newer is not a failure. It becomes
+    /// the release a restart starts once it has run for a minute.
+    Apply {
+        /// Apply it even if it was tried or rejected before.
+        #[arg(long)]
+        retry: bool,
+    },
+    /// Hand the service over to the release before the one it runs, and do not apply that one again by itself.
+    /// With no earlier applied release left, that is the pinned one.
+    Rollback,
 }
 
 /// `lookingglass debug …`.
@@ -191,11 +200,14 @@ where
         Some(Command::Serve) => return serve(places, err),
         Some(Command::Reload) => return coded(reload(places, out, err), err),
         Some(Command::Selfcheck) => return selfcheck(places, out, err),
-        Some(Command::Update(UpdateCommand::Apply)) if cli.json => {
-            let error = Cli::command().error(ErrorKind::ArgumentConflict, "update apply has no --json");
+        Some(Command::Update(UpdateCommand::Apply { .. } | UpdateCommand::Rollback)) if cli.json => {
+            let error = Cli::command().error(ErrorKind::ArgumentConflict, "only update check has --json");
             return report(&error, cli.color, environment, out, err);
         }
-        Some(Command::Update(UpdateCommand::Apply)) => return coded(update_apply(places, out, err), err),
+        Some(Command::Update(UpdateCommand::Apply { retry })) => {
+            return coded(update_apply(places, retry, out, err), err);
+        }
+        Some(Command::Update(UpdateCommand::Rollback)) => return coded(update_rollback(places, out, err), err),
         Some(Command::Update(UpdateCommand::Check)) => return coded(update_check(cli.json, color, out), err),
         Some(Command::Render {
             template,
@@ -598,7 +610,7 @@ fn reload(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Resu
 
 /// `lookingglass update apply`: the latest release, if it is newer than the build `serve` runs, unpacked under
 /// `releases/` and handed over to.
-fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+fn update_apply(places: &Places, retry: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
     use crate::update;
     let config = match config::load(places) {
         Ok(config) => config,
@@ -609,12 +621,7 @@ fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io
         Ok(pid) => pid,
         Err(message) => return Ok(fail(err, &message)),
     };
-    // Asked before anything is downloaded: the pid file is the service account's alone.
-    if std::fs::OpenOptions::new()
-        .append(true)
-        .open(state.join("serve.pid"))
-        .is_err()
-    {
+    if !is_service_account(state) {
         return Ok(fail(err, "only the account that runs the service can update it"));
     }
     // The build the service runs, not this binary's: the shim runs the pinned release, which an applied one is
@@ -643,7 +650,25 @@ fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io
         )?;
         return Ok(EXIT_OK);
     }
-    let binary = match source.stage(&release, &places.root().join("releases")) {
+    let releases = releases(places);
+    match releases.mark_of(release.build) {
+        Some(_) if retry => releases.unmark(release.build),
+        Some(mark) => {
+            let why = match mark {
+                Mark::Tried => "was tried and did not keep running",
+                Mark::Rejected => "was rejected: it kept crashing, could not be run or was rolled back",
+            };
+            return Ok(fail(
+                err,
+                &format!(
+                    "build {} {why}; `update apply --retry` applies it anyway",
+                    release.build
+                ),
+            ));
+        }
+        None => {}
+    }
+    let binary = match source.stage(&release, releases.dir()) {
         Ok(binary) => binary,
         Err(error) => return Ok(fail(err, &error.to_string())),
     };
@@ -652,6 +677,79 @@ fn update_apply(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io
         return Ok(fail(err, &message));
     }
     hand_over(state, &pid, &binary, out, err)
+}
+
+/// `lookingglass update rollback`: rejects the applied release `serve` runs, points `current` at the one before it, or
+/// at none for the pinned release, and hands over to that. Nothing is downloaded.
+fn update_rollback(places: &Places, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<u8> {
+    let config = match config::load(places) {
+        Ok(config) => config,
+        Err(error) => return Ok(fail(err, &error.to_string())),
+    };
+    let state = config.state();
+    let pid = match running_serve(state, "roll back") {
+        Ok(pid) => pid,
+        Err(message) => return Ok(fail(err, &message)),
+    };
+    if !is_service_account(state) {
+        return Ok(fail(err, "only the account that runs the service can roll it back"));
+    }
+    let Some((releases, running)) = crate::serve::program(&pid).and_then(|program| Releases::of(&program)) else {
+        return Ok(fail(
+            err,
+            "serve runs the pinned release, not an applied one: there is nothing to roll back",
+        ));
+    };
+    // The pin is the checkout's, not the one in this release's own share/.
+    let versions = crate::doctor::Versions::read(&places.root());
+    let pin = versions
+        .get("LG_RELEASE_BUILD")
+        .and_then(|build| build.parse().ok())
+        .unwrap_or(0);
+    let before = releases.before(running, pin);
+    let target = before.map_or_else(
+        || crate::doctor::pinned_release(&cache_path(places), pin),
+        |build| Some(releases.binary(build)),
+    );
+    let Some(target) = target.filter(|target| crate::process::executable(target)) else {
+        return Ok(fail(
+            err,
+            &format!("there is no release to go back to: build {pin}, the pinned one, is not installed"),
+        ));
+    };
+    // First, so that whatever becomes of the handover, a restart starts the earlier release.
+    if let Err(error) = releases
+        .mark(running, Mark::Rejected)
+        .and_then(|()| releases.point(before))
+    {
+        return Ok(fail(
+            err,
+            &format!("cannot write in {}: {error}", releases.dir().display()),
+        ));
+    }
+    writeln!(
+        out,
+        "build {running} is rejected; going back to build {}",
+        before.unwrap_or(pin)
+    )?;
+    hand_over(state, &pid, &target, out, err)
+}
+
+/// `LG_RELEASES`, or `releases/` in the checkout.
+fn releases(places: &Places) -> Releases {
+    Releases::new(
+        std::env::var_os("LG_RELEASES")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| places.root().join("releases"), std::path::PathBuf::from),
+    )
+}
+
+/// Whether this account runs the service: its pid file is that account's alone to write.
+fn is_service_account(state: &std::path::Path) -> bool {
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(state.join("serve.pid"))
+        .is_ok()
 }
 
 /// The pid of the `serve` that owns `state`, if it runs and hands over on HUP; else why it cannot be asked to.
