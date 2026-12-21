@@ -111,8 +111,10 @@ mod loopback {
         assert_eq!(value["schema"], 1);
         assert_eq!(value["latest"]["build"], 53);
         assert_eq!(value["latest"]["commit"], "939bcc153cb6667a36ed0ff6f3065693163f04de");
-        // A test binary is build 0 or a development build below 53.
-        assert_eq!(value["newer"], true);
+        // This binary's number depends on the checkout: 0 with uncommitted changes, else its count of commits. The unit
+        // tests cover both answers.
+        let running = value["running"].as_u64().expect("a build number");
+        assert_eq!(value["newer"], 53 > running, "running build {running}");
         let requests = server.requests.lock().expect("lock");
         assert_eq!(requests.len(), 6, "three requests a check: {requests:?}");
         for head in requests.iter() {
