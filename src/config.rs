@@ -27,6 +27,7 @@ const KEYS: &[(&str, &str)] = &[
     ("LISTEN", "auto"),
     ("AUTO_UPDATE", "off"),
     ("SERVICES", ""),
+    ("WATCH_FILE", ""),
     ("SOCKET_PATH", "~/.local/state/lookingglass/caddy.sock"),
     ("PORT", "8484"),
     ("TS_HTTPS_PORT", "443"),
