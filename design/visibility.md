@@ -214,17 +214,18 @@ Proposed addition to AGENTS.md, after the status-page rule (accepted on 2026-12-
 | - | -------------------------------- | ----------------------------------------------------------- | -------------------------- |
 | 1 | Power and sleep                  | Is it on the charger? Did it sleep? (It was on battery when scouted, and the portal did not say so) | more rows on `/status` |
 | 2 | Service health per LaunchDaemon  | Is everything that should run running? Did something crash-loop? | more rows on `/status` |
-| 3 | Backup freshness                 | When was the last good backup? It is the only backup on the box | more rows on `/status`  |
 | 4 | Digest pipeline                  | Did mail triage and the news digest run? Booleans, times and totals only | more rows on `/status` |
-| 5 | Agent gateway                    | Is the bot connected? One word mapped from a local health call | more rows on `/status`   |
-| 6 | Scheduled jobs                   | Did the morning jobs run, and when is the next?             | own page (`/jobs`), later  |
 | 7 | Requirement checks               | Is the box still set up correctly? Counts and the file's age, no ids | later                |
 | 8 | "Needs attention" and a timeline | What changed since I last looked?                           | later                      |
 
-Rows 2 to 5 wait on the spike (is each source readable by the portal account?). Row 2 also needs a small contract
-choice, since one collector prints one row today. Row 6 waits for a steadier source than parsing a command's text,
-and row 7 for something to run the check on a schedule. Vault sync is already shipped as an optional collector and
-only needs turning on.
+Rows 2 and 4 wait on the spike (is each source readable by the portal account?). Row 2 also needs a small contract
+choice, since one collector prints one row today. Row 7 waits for something to run the check on a schedule. Vault sync
+is already shipped as an optional collector and only needs turning on.
+
+**Dropped: backup freshness (3), the agent gateway (5) and scheduled jobs (6).** They belong to Hermes, the agent on the
+same box: the backup is one of its cron jobs, and its web app shows its jobs, connections, sessions and inbox. The portal
+does not repeat what Hermes shows (Eddie, 2026-12-22). It shows what Hermes does not see: the vault, the box, services
+under launchd (the mail and news digests among them), Claude Code sessions and OpenTofu.
 
 ## OpenTofu state and plans
 
