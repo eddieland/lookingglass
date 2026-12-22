@@ -80,6 +80,7 @@ not yet proven on the box.
 | `SESSIONS_INTERVAL` | `15` | Seconds between `sessions.json` refreshes, 10 at least |
 | `TOFU_DROP_DIR` | empty | The directory an exporter writes OpenTofu summaries into, one subdirectory per root. Empty: there is no `/tofu`. Restart after setting it |
 | `TOFU_INTERVAL` | `60` | Seconds between rebuilds of `/tofu` (never under 10) |
+| `AUTO_UPDATE` | `off` | `notify` looks for a newer signed release every five minutes and shows it on `/status`; `apply` also installs it. Leave `apply` off until the supervised trial in design/rust.md has passed |
 
 The Rust core will read this file as data, never as shell: one `KEY=value` a line, the value one word, `"double
 quoted"` (no `$`, backtick or backslash) or `'single quoted'`, a leading `~/` for the home directory, and comments

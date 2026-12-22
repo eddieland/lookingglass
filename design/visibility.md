@@ -508,9 +508,10 @@ What the Rust server (design/http.md) adds, behind the same auth as every page:
 
 | Route or record                  | What it may hold                                                                 |
 | -------------------------------- | -------------------------------------------------------------------------------- |
-| `/api/v1/portal.json`            | The version (package, build, commit), `unix` or `tcp`, `update: off`, and per feature its name, state, the times of its last good build and last attempt, a count with its unit, and a failure reason as one of `timeout`, `exit`, `no_output`, `publish` or `unknown`. Never a path, a URL or error text: a unit that is not a short lowercase word is dropped |
+| `/api/v1/portal.json`            | The version (package, build, commit), `unix` or `tcp`, `AUTO_UPDATE`'s word and, unless it is off, what the update timer last found (a fixed word, two times and a build number), and per feature its name, state, the times of its last good build and last attempt, a count with its unit, and a failure reason as one of `timeout`, `exit`, `no_output`, `publish` or `unknown`. Never a path, a URL or error text: a unit that is not a short lowercase word is dropped |
 | `/api/v1/<name>.json`            | Feature `<name>`'s own `<name>.json` from its build, unchanged (`status`, `tofu`, `sessions`), under that feature's rules above |
 | `/api/v1/events`                 | Server-sent events (design/live.md): per feature its name, state and the times of its last good build and last attempt, when the state file or `current` changes, and the same for every feature on connect. Less than `portal.json`: no count, unit or reason. Its access log line is written when the stream opens, with size 0 |
+| `/status`'s Version and Updates rows | The build that serves; a fixed word for what the update timer last found, and when it looked. Why a look failed is in the service log alone |
 | The access log's `login`         | The `Tailscale-User-Login` header as received, allowed or not, JSON-escaped and bounded by the 16 KB header limit: what tells a wrong allow list from an attack. No other header is logged |
 
 ## Not in this round

@@ -418,12 +418,26 @@ struct Staging(PathBuf);
 impl Staging {
     /// A new one in `releases`, on the same file system, so that the last step is a rename.
     fn new(releases: &Path) -> io::Result<Self> {
+        sweep(releases);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         let dir = releases.join(format!(".staging.{}.{nanos}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         Ok(Self(dir))
+    }
+}
+
+/// Removes the staging directories that a process killed an hour or more ago left behind.
+fn sweep(releases: &Path) {
+    for entry in fs::read_dir(releases).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if old && entry.file_name().to_string_lossy().starts_with(".staging.") {
+            let _ignored = fs::remove_dir_all(entry.path());
+        }
     }
 }
 

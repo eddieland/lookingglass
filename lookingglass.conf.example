@@ -48,6 +48,11 @@ VAULT_SYNC_WARN_HOURS=24
 # For status-file: a STATUS.md-style file whose open "- [ ]" items are counted (counts and timestamps only).
 STATUS_FILE=
 
+# Updating itself (design/rust.md, "The timer"). off: never looks. notify: asks this repository's releases page every
+# five minutes and says on /status when a newer signed release exists. apply: also installs it and hands over
+# without downtime. Leave apply off until the supervised trial in design/rust.md has passed on this box.
+AUTO_UPDATE=off
+
 # /sessions: the Claude sessions on this box and their process trees (design/visibility.md).
 # The local accounts to list, space-separated, in the order the page shows them. Empty means the account the
 # service runs as. Only that account's sessions show working or idle, a model and counts; every other account

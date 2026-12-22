@@ -25,6 +25,7 @@ const KEYS: &[(&str, &str)] = &[
     ("VAULT_PATH", "~/vault"),
     ("EXCLUDE", "digests/ .obsidian/ .trash/ templates/"),
     ("LISTEN", "auto"),
+    ("AUTO_UPDATE", "off"),
     ("SOCKET_PATH", "~/.local/state/lookingglass/caddy.sock"),
     ("PORT", "8484"),
     ("TS_HTTPS_PORT", "443"),
@@ -468,6 +469,13 @@ fn validate(values: &mut BTreeMap<&'static str, String>, conf: &str, state: &str
             format!("LISTEN must be auto, unix or tcp in {conf} (got '{listen}')"),
         );
     }
+    let update = get(values, "AUTO_UPDATE");
+    if !matches!(update.as_str(), "off" | "notify" | "apply") {
+        fail(
+            "AUTO_UPDATE",
+            format!("AUTO_UPDATE must be off, notify or apply in {conf} (got '{update}')"),
+        );
+    }
     for key in [
         "PORT",
         "TS_HTTPS_PORT",
@@ -763,6 +771,10 @@ mod tests {
             ("TS_HTTPS_PORT=abc", "TS_HTTPS_PORT must be a positive whole number"),
             ("STATUS_INTERVAL=", "STATUS_INTERVAL must be a positive whole number"),
             ("DISK_FAIL_PERCENT=5.5", "positive whole number"),
+            (
+                "AUTO_UPDATE=yes",
+                "AUTO_UPDATE must be off, notify or apply in /c/lookingglass.conf (got 'yes')",
+            ),
             (
                 "LISTEN=udp",
                 "LISTEN must be auto, unix or tcp in /c/lookingglass.conf (got 'udp')",

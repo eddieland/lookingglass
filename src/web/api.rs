@@ -8,6 +8,7 @@
 use serde::Serialize;
 
 use crate::status::{self, Build};
+use crate::updater::{Mode, Shown};
 use crate::version::BuildInfo;
 
 /// The words a failed build's reason may be; anything else the state file says is `unknown`.
@@ -22,8 +23,10 @@ pub struct Portal {
     pub version: Version,
     /// `unix` or `tcp`.
     pub transport: &'static str,
-    /// Whether the portal updates itself: `off` until design/rust.md's PR 16.
+    /// Whether the portal updates itself: `off`, `notify` or `apply`.
     pub update: &'static str,
+    /// What the update timer last found; absent while it is off.
+    pub update_check: Option<Shown>,
     /// Each feature that is on, in name order.
     pub features: Vec<Feature>,
 }
@@ -85,7 +88,13 @@ fn is_word(text: &str) -> bool {
 }
 
 /// The portal document for this state directory, transport and features.
-pub fn portal(state: &std::path::Path, transport: &'static str, names: &[String], info: &BuildInfo) -> Portal {
+pub fn portal(
+    state: &std::path::Path,
+    transport: &'static str,
+    update: Mode,
+    names: &[String],
+    info: &BuildInfo,
+) -> Portal {
     Portal {
         schema: 1,
         version: Version {
@@ -94,7 +103,8 @@ pub fn portal(state: &std::path::Path, transport: &'static str, names: &[String]
             commit: info.commit,
         },
         transport,
-        update: "off",
+        update: update.word(),
+        update_check: (update != Mode::Off).then(|| Shown::read(state)),
         features: names
             .iter()
             .map(|name| Feature::from_build(status::build_of(state, name)))
@@ -125,10 +135,11 @@ mod tests {
         )
         .expect("written");
         let names = ["a", "b", "c", "d"].map(str::to_owned);
-        let portal = portal(dir.path(), "unix", &names, &BuildInfo::current());
+        let portal = portal(dir.path(), "unix", Mode::Off, &names, &BuildInfo::current());
         let json = serde_json::to_value(&portal).expect("JSON");
         assert_eq!(json["schema"], 1, "schema");
-        assert_eq!(json["update"], "off", "no updates yet");
+        assert_eq!(json["update"], "off", "the timer is off");
+        assert!(json["update_check"].is_null(), "so it has found nothing");
         assert_eq!(json["features"][0]["reason"], "timeout", "a known word");
         assert_eq!(json["features"][1]["reason"], "unknown", "error text is never shown");
         assert!(
