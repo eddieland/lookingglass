@@ -39,24 +39,22 @@ Where a step needs root it prints the one command to run and carries on. [servic
 a Mac with nobody logged in (automatic login, or the manual LaunchDaemon), the folders macOS protects, and lingering on
 Linux.
 
-Day to day: `./lookingglass status`, `logs [-f]`, `restart`, `build [feature]`, `doctor`. To update:
-`git pull && ./lookingglass restart`. Runtime state and build output live in `.run/`.
+Day to day: `./lookingglass status`, `logs [-f]`, `build [feature]`, `doctor`. Runtime state and build output live in
+`.run/`.
 
-`git pull && ./lookingglass reload` updates without downtime: the running service checks the newly pinned release
-with `selfcheck`, then hands its open socket over to it (design/rust.md, "Update without downtime"). It needs no
-root, so it works under the LaunchDaemon, where `restart` refuses. It is expected to drop no request, and that is not
-yet proven on the box: until the supervised trial in design/rust.md has passed, `restart` stays the documented way.
+To update, set `AUTO_UPDATE=apply` once and leave it, or run `./lookingglass update apply`. Either installs the latest
+signed release and hands the running service's socket over to it, so no request is dropped and nothing needs root
+(design/rust.md, "Update without downtime"). After a minute of running well it is what a restart starts. If it then
+keeps crashing the box goes back by itself, and `update rollback` goes back by hand.
 
-`./lookingglass update check` says whether a newer signed release exists. `update apply` downloads it, checks its
-signature and hands over to it, with no pull and no pin. After a minute of running well it is what a restart starts;
-if it then keeps crashing, the box goes back by itself, and `update rollback` goes back by hand. An applied release
-brings its own features and pages, so a later `git pull` changes nothing until its pin is newer. Like `reload`, this is
-not yet proven on the box.
+An applied release brings its own features and pages, so a `git pull` changes nothing until the release it pins is
+newer. Without applied releases, `git pull && ./lookingglass reload` updates the same way from the checkout. `reload`
+is also how a config change takes effect; `restart` does too, with a gap, and refuses under the LaunchDaemon.
 
 ## Config
 
 `lookingglass.conf` is a shell file of `KEY=value` lines. It is gitignored;
-[`lookingglass.conf.example`](lookingglass.conf.example) is the reference. A change takes effect on `restart`.
+[`lookingglass.conf.example`](lookingglass.conf.example) is the reference. A change takes effect on `reload`.
 
 | Key | Default | Meaning |
 | :-- | :-- | :-- |
@@ -80,7 +78,7 @@ not yet proven on the box.
 | `SESSIONS_INTERVAL` | `15` | Seconds between `sessions.json` refreshes, 10 at least |
 | `TOFU_DROP_DIR` | empty | The directory an exporter writes OpenTofu summaries into, one subdirectory per root. Empty: there is no `/tofu`. Restart after setting it |
 | `TOFU_INTERVAL` | `60` | Seconds between rebuilds of `/tofu` (never under 10) |
-| `AUTO_UPDATE` | `off` | `notify` looks for a newer signed release every five minutes and shows it on `/status`; `apply` also installs it. Leave `apply` off until the supervised trial in design/rust.md has passed |
+| `AUTO_UPDATE` | `off` | `notify` looks for a newer signed release every five minutes and shows it on `/status`; `apply` also installs it |
 
 The file is read as data, never as shell: one `KEY=value` a line, the value one word, `"double quoted"` (no `$`,
 backtick or backslash) or `'single quoted'`, a leading `~/` for the home directory, and comments on their own line

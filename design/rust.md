@@ -214,8 +214,8 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 - `tests/handover.rs` is the hammer: five handovers on a unix socket and five on TCP, each under four clients (two
   with a connection per request, two kept alive), and no request may fail. Locally on macOS, ten runs: about 720,000
   requests, none failed; a kept-alive client resent up to eight a run after the server closed its idle connection.
-  `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. The supervised trial on the
-  box is still Eddie's, and until it passes the docs say "expected, not proven".
+  `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. "The supervised trial,
+  2026-12-22" below has the box's results.
 
 **What PR 15 has built so far.** PR 15 landed in four parts.
 
@@ -265,8 +265,8 @@ there is no rate limit to count against. The first look comes one interval after
 only in what they do with a newer release, and `apply` goes through the same handover as `reload`. A release whose
 handover is refused is marked tried, so the timer does not offer it again every five minutes. While a release is on
 trial, the timer waits. A development build (build 0) never replaces itself. `<state>/update.state` holds a fixed
-word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` can be set, and
-stays off until the supervised trial has passed.
+word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` is on
+for Eddie's box since 2026-12-22.
 
 **As built in PR 17.** `install`, `uninstall`, `start`, `stop` and `restart` are ports of `lib/install.sh`,
 `lib/service.sh` and the changing half of `lib/tailscale.sh`: `src/install.rs`, `src/control.rs` and `src/handler.rs`.
@@ -281,6 +281,22 @@ feature scripts source: `util.sh`, `versions.sh`, `tools.sh`, `release.sh`, `fea
 reverted pin. `make test` builds the checkout's binary and runs every shell suite against it, which replaces
 `rust-ops`, `rust-http` and `rust-build-parity`. Comments in `src/` that name `lg_…` functions or other `lib/*.sh` files
 mean the shell core as it was at commit `e8f1ae2`, whose behaviour they were ported from.
+
+**The supervised trial, 2026-12-22.** Run on the box by an agent at Eddie's request, on a second copy of the service with
+its own state and a loopback port, under eight clients:
+
+| What                                            | Requests | Failed |
+| ----------------------------------------------- | -------- | ------ |
+| 25 reloads in a row                             | 760,574  | 0      |
+| `update apply` from GitHub, build 62 to 65      | 921,837  | 0      |
+| `update rollback`, 65 to 62                     | 154,772  | 0      |
+
+Three `kill -9`s after an update put the next start back on the earlier release. On the live service, under launchd and
+through the real `tailscale serve`, three reloads and one `update apply` (65 to 67) dropped none of about
+12,700 requests.
+
+**Not tested:** many handovers in a row under load through `tailscale serve`. Publishing the trial's port needs root on
+this box, and Eddie chose to go on without it. If a page ever fails during an update, look there first.
 
 ## Distribution and trust
 
