@@ -38,6 +38,8 @@ while IFS= read -r path; do
     lookingglass | lib/* | site/*) rust=true shell=true ;;
     # The binary renders the feature pages, and tests/render.rs reads them.
     features/*/page/*) rust=true shell=true ;;
+    # The binary compiles the unit files in (src/control.rs).
+    service/*.in) rust=true shell=true ;;
     # Shell only: the shell core, the features, the pages and what installs or configures them.
     install.sh | .nvmrc) shell=true ;;
     features/* | service/* | auth/*) shell=true ;;

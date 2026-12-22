@@ -15,7 +15,10 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::color::{ColorWhen, paint};
 use crate::config::{self, Level, Places};
+use crate::control::{Control, Template};
+use crate::doctor::DoctorEnv;
 use crate::feature;
+use crate::handler::Handler;
 use crate::releases::{Mark, Releases};
 use crate::version::BuildInfo;
 
@@ -94,6 +97,17 @@ pub enum Command {
     /// Serve the site this binary would serve, with the live config, on a private socket, and ask it the auth
     /// table and each route. Exit 1 on any FAIL.
     Selfcheck,
+    /// Set the box up: the config, the pinned Node, a first build, the service and tailscale serve. Safe to repeat, and
+    /// never uses sudo: a step that needs root is printed. Exit 1 unless everything is in place.
+    Install,
+    /// Remove the service and our tailscale serve handler. The checkout, the config, the state and the logs stay.
+    Uninstall,
+    /// Start the service.
+    Start,
+    /// Stop the service.
+    Stop,
+    /// Restart the service, unless its features would not load. `reload` does it without downtime.
+    Restart,
     /// Find and check new releases.
     #[command(subcommand)]
     Update(UpdateCommand),
@@ -149,6 +163,9 @@ pub enum DebugCommand {
         #[arg(long)]
         all: bool,
     },
+    /// The parts of `install`.
+    #[command(subcommand)]
+    Service(ServiceCommand),
     /// Build one feature as the scheduler does and print the result word; exit as `lg_feature_build` returns.
     BuildFeature {
         /// The feature.
@@ -157,6 +174,26 @@ pub enum DebugCommand {
         #[arg(long)]
         force: bool,
     },
+}
+
+/// The parts of `install`, for tests/ops.sh and service/README.md.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum ServiceCommand {
+    /// Write a unit file for this checkout and load nothing.
+    Render {
+        /// The file to write.
+        out: std::path::PathBuf,
+        /// Which one.
+        template: Template,
+    },
+    /// Write the unit file and start the service.
+    Install,
+    /// Stop the service and delete the unit file.
+    Remove,
+    /// Print the state and the pid.
+    State,
+    /// Set the tailscale serve handler up.
+    Handler,
 }
 
 /// What the process was started with, beyond its arguments. `main` reads it once, and tests make it up.
@@ -200,6 +237,10 @@ where
         Some(Command::Serve) => return serve(places, err),
         Some(Command::Reload) => return coded(reload(places, out, err), err),
         Some(Command::Selfcheck) => return selfcheck(places, out, err),
+        Some(Command::Install) => return install(places, out),
+        Some(Command::Uninstall) => return uninstall(places, out),
+        Some(Command::Start | Command::Stop | Command::Restart) => return control(places, cli.command.as_ref(), out),
+        Some(Command::Debug(DebugCommand::Service(command))) => return debug_service(places, &command, out),
         Some(Command::Update(UpdateCommand::Apply { .. } | UpdateCommand::Rollback)) if cli.json => {
             let error = Cli::command().error(ErrorKind::ArgumentConflict, "only update check has --json");
             return report(&error, cli.color, environment, out, err);
@@ -333,6 +374,133 @@ fn config_check(places: &Places, json: bool, color: bool, out: &mut dyn Write, e
         writeln!(out, "config check: {ok} ok, {warn} warn, {fail} FAIL")?;
     }
     Ok(if failed { EXIT_FAILURE } else { EXIT_OK })
+}
+
+/// Runs `act` with this checkout's service.
+fn with_control<T>(places: &Places, act: impl FnOnce(&Control<'_>, &DoctorEnv) -> T) -> T {
+    let root = places.root();
+    let env = DoctorEnv::from_process(root.clone());
+    let control = Control {
+        service: &places.service,
+        root: &root,
+        env: &env,
+    };
+    act(&control, &env)
+}
+
+const fn exit(done: bool) -> u8 {
+    if done { EXIT_OK } else { EXIT_FAILURE }
+}
+
+/// `lookingglass start`, `stop` and `restart`. Only `restart` reads the config: a service that crash-loops on a bad
+/// one must still be stoppable.
+fn control(places: &Places, command: Option<&Command>, out: &mut dyn Write) -> u8 {
+    with_control(places, |control, _| {
+        exit(
+            match command {
+                Some(Command::Start) => control.start(out),
+                Some(Command::Stop) => control.stop(out),
+                _ => control.restart(loaded(places).map(|_| ()), out),
+            }
+            .is_ok(),
+        )
+    })
+}
+
+/// `lookingglass debug service …`.
+fn debug_service(places: &Places, command: &ServiceCommand, out: &mut dyn Write) -> u8 {
+    with_control(places, |control, env| match command {
+        ServiceCommand::Render { out: file, template } => {
+            let Ok(text) = control.render(*template) else {
+                return EXIT_FAILURE;
+            };
+            match std::fs::write(file, text) {
+                Ok(()) => EXIT_OK,
+                Err(error) => {
+                    crate::build::log(&format!("cannot write {}: {error}", file.display()));
+                    EXIT_FAILURE
+                }
+            }
+        }
+        ServiceCommand::Install => exit(control.install().is_ok()),
+        ServiceCommand::Remove => exit(control.remove().is_ok()),
+        ServiceCommand::State => {
+            let (state, pid) = places.service.state();
+            let pid = pid.map_or_else(|| "-".to_owned(), |pid| pid.to_string());
+            let _ignored = writeln!(out, "{} {pid}", state.word());
+            EXIT_OK
+        }
+        ServiceCommand::Handler => match config::load(places) {
+            Ok(config) => Handler {
+                config: &config,
+                env,
+                control,
+            }
+            .setup(out)
+            .code(),
+            Err(error) => {
+                crate::build::log(&error.to_string());
+                EXIT_FAILURE
+            }
+        },
+    })
+}
+
+/// The steps of `install` that this module has the parts for.
+struct InstallSteps<'a> {
+    places: &'a Places,
+}
+
+impl InstallSteps<'_> {
+    /// The tests' stand-in for the steps that download and build: `LG_INSTALL_STEPS tools|build`.
+    fn stand_in(step: &str, out: &mut dyn Write) -> Option<bool> {
+        let program = std::env::var_os("LG_INSTALL_STEPS").filter(|v| !v.is_empty())?;
+        let ran = crate::process::run(program, &[step]);
+        let _ignored = write!(out, "{}", ran.as_ref().map_or("", |ran| &ran.stdout));
+        Some(ran.is_some_and(|ran| ran.success))
+    }
+}
+
+impl crate::install::Steps for InstallSteps<'_> {
+    fn tools(&self, out: &mut dyn Write) -> Result<(), String> {
+        if Self::stand_in("tools", out).is_some() {
+            return Ok(());
+        }
+        crate::update::fetch_node(&self.places.share_path(), &cache_path(self.places))?;
+        let _ignored = writeln!(out, "{}", BuildInfo::current().line(false));
+        let versions = crate::doctor::Versions::read(&self.places.share_path());
+        let _ignored = writeln!(out, "node {}", versions.get("LG_NODE_VERSION").unwrap_or("unknown"));
+        Ok(())
+    }
+
+    fn build(&self, out: &mut dyn Write) -> bool {
+        Self::stand_in("build", out)
+            .unwrap_or_else(|| matches!(build(self.places, &[], out, &mut io::stderr()), Ok(EXIT_OK)))
+    }
+
+    fn doctor(&self, out: &mut dyn Write) -> bool {
+        matches!(doctor(self.places, false, false, out, &mut io::stderr()), Ok(EXIT_OK))
+    }
+}
+
+/// `lookingglass install`.
+fn install(places: &Places, out: &mut dyn Write) -> u8 {
+    with_control(places, |control, env| {
+        exit(crate::install::install(
+            places,
+            env,
+            control,
+            &InstallSteps { places },
+            out,
+        ))
+    })
+}
+
+/// `lookingglass uninstall`.
+fn uninstall(places: &Places, out: &mut dyn Write) -> u8 {
+    with_control(places, |control, env| {
+        exit(crate::install::uninstall(places, env, control, out))
+    })
 }
 
 /// `lookingglass update check`: this binary's build, the latest release once it has passed the checks, and whether
@@ -675,7 +843,7 @@ fn update_apply(places: &Places, retry: bool, out: &mut dyn Write, err: &mut dyn
         Err(error) => return Ok(fail(err, &error.to_string())),
     };
     writeln!(out, "build {} is signed, checked and unpacked", release.build)?;
-    if let Err(message) = update::fetch_node(&binary, &cache_path(places)) {
+    if let Err(message) = update::fetch_node(&binary.with_file_name("share"), &cache_path(places)) {
         return Ok(fail(err, &message));
     }
     hand_over(state, &pid, &binary, out, err)
@@ -858,7 +1026,7 @@ fn doctor(places: &Places, json: bool, color: bool, out: &mut dyn Write, err: &m
             return Ok(EXIT_FAILURE);
         }
     };
-    let env = crate::doctor::DoctorEnv::from_process(places.root());
+    let env = DoctorEnv::from_process(places.root());
     let report = crate::doctor::run(&config, &features, &places.service, &env);
     if json {
         writeln!(out, "{}", serde_json::to_string(&report).map_err(io::Error::other)?)?;

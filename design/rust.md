@@ -268,6 +268,13 @@ trial, the timer waits. A development build (build 0) never replaces itself. `<s
 word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` can be set, and
 stays off until the supervised trial has passed.
 
+**As built in PR 17.** `install`, `uninstall`, `start`, `stop` and `restart` are ports of `lib/install.sh`,
+`lib/service.sh` and the changing half of `lib/tailscale.sh`: `src/install.rs`, `src/control.rs` and `src/handler.rs`.
+`make rust-ops` runs all of `tests/ops.sh` against them, on the same fakes. The unit templates are compiled in. The
+binary needs no Node to read tailscale's JSON, so `uninstall` can always tell whether a handler is ours. `debug
+service` exposes the parts the tests drive, and service/README.md's daemon step will use its `render`. The five
+commands are routed once a release that has them is pinned.
+
 ## Distribution and trust
 
 - **Build.** The template's `release.yml`, cut to `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`, with

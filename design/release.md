@@ -12,10 +12,10 @@ compiles the public key in and checks the signature on the box comes later (rust
 
 ## What a release is
 
-A push to `main` that changes `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `.cargo/` or `src/`
-starts the workflow: the paths `build.rs` counts as the binary's inputs. So does a change to what is packed beside
-the binary as `share/`: `features/`, `site/` and the `lib/` files that feature scripts source (`SHARE_PATHS` in
-`scripts/release-lib.sh`). A merge that touches none of them publishes nothing.
+A push to `main` that changes `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`, `.cargo/`, `src/` or a
+`service/*.in` template starts the workflow: the paths `build.rs` counts as the binary's inputs. So does a change to
+what is packed beside the binary as `share/`: `features/`, `site/` and the `lib/` files that feature scripts source
+(`SHARE_PATHS` in `scripts/release-lib.sh`). A merge that touches none of them publishes nothing.
 
 `lib/versions.sh` is packed and does not start the workflow, because every pin changes it. A new Node or
 Quartz pin merged alone therefore ships with the next release; run the workflow by hand to ship it sooner.

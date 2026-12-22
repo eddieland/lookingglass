@@ -102,7 +102,7 @@ rust-http: ## Run tests/core.sh and tests/smoke.sh with the checkout's HTTP serv
 	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/smoke.sh
 
 .PHONY: rust-ops
-rust-ops: ## Run tests/ops.sh with the binary's doctor in place of the shell's, each run compared whole with the shell's
+rust-ops: ## Run tests/ops.sh with the binary in place of the shell; each doctor run is compared whole with the shell's
 	cargo build --locked $(CARGO_TARGET)
 	LG_OPS_BIN="$(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass" tests/ops.sh
 

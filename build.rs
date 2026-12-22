@@ -29,13 +29,17 @@ mod stamp;
 
 /// What the binary is built from, as paths in the package directory. A change to one of them makes the checkout
 /// dirty, and cargo runs this script again, so the stamp is never older than the code it is compiled into.
-const INPUTS: [&str; 6] = [
+const INPUTS: [&str; 9] = [
     "Cargo.toml",
     "Cargo.lock",
     "build.rs",
     "src",
     "rust-toolchain.toml",
     ".cargo",
+    // Compiled in by src/control.rs.
+    "service/dev.eddie.lookingglass.plist.in",
+    "service/dev.eddie.lookingglass.daemon.plist.in",
+    "service/lookingglass.service.in",
 ];
 
 /// The name the compiler gets `true` or `false` under: whether the sources were modified. It cannot be given.

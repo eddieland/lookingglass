@@ -42,6 +42,7 @@ on:
       - rust-toolchain.toml
       - .cargo/**
       - src/**
+      - service/*.in
       - features/**
       - site/**
       - lib/util.sh

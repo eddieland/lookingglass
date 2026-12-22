@@ -528,18 +528,18 @@ fn share_matches(home: &Path) -> bool {
         .is_ok_and(|stamp| line.is_some_and(|line| line.success && line.text() == stamp.trim_end()))
 }
 
-/// Makes sure the Node that the release of `binary` pins is in `cache`, by its own `lg_tools_node` (lib/tools.sh).
+/// Makes sure the Node that `share` (a release's, or the checkout) pins is in `cache`, by its own `lg_tools_node`
+/// (lib/tools.sh).
 /// Its builds would fail without it, and the selfcheck does not build.
 ///
 /// # Errors
 ///
 /// If it cannot be had, with what the script said last.
-pub fn fetch_node(binary: &Path, cache: &Path) -> Result<(), String> {
-    let share = binary.with_file_name("share");
+pub fn fetch_node(share: &Path, cache: &Path) -> Result<(), String> {
     let script = r#"set -eu; for lib in util versions tools; do . "$LG_ROOT/lib/$lib.sh"; done; lg_tools_node"#;
     let output = Command::new("/bin/sh")
         .args(["-c", script])
-        .env("LG_ROOT", &share)
+        .env("LG_ROOT", share)
         .env("LG_CACHE", cache)
         .stdin(std::process::Stdio::null())
         .output()
