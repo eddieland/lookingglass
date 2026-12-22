@@ -88,6 +88,7 @@ while IFS='	' read -r n _ name; do
   if [ -s "$raw/$n.err" ]; then head -c 2000 "$raw/$n.err" >&2; fi
 done <"$raw/index"
 
+lg_features_load
 names=$(lg_features)
 for name in $names; do
   [ "$name" = "$self" ] && continue

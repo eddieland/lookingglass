@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for the portal's front end: lib/site.sh, the templates, the two assets and the status fixtures.
+# Tests for the portal's front end: the rendered pages, the templates, the two assets and the status fixtures.
 # The promises under test: a feature directory is all it takes to get a card and a bar link, user text never
 # becomes markup, nothing served names another host or carries inline script, and the 403 page stands alone.
 # Needs no browser. `tests/ui.sh --write-fixtures` regenerates tests/ui/fixtures.js from the JSON fixtures.
@@ -34,14 +34,13 @@ LG_ROOT=$ROOT
 export LG_ROOT
 # shellcheck source=lib/util.sh
 . "$ROOT/lib/util.sh"
-# shellcheck source=lib/config.sh
-. "$ROOT/lib/config.sh"
 # shellcheck source=lib/features.sh
 . "$ROOT/lib/features.sh"
 # shellcheck source=lib/site.sh
 . "$ROOT/lib/site.sh"
 
 t_tmpdir
+t_lg
 
 # has FILE TEXT / lacks FILE TEXT: fixed-string checks. count FILE TEXT prints the number of lines holding TEXT.
 # esc TEXT: TEXT as the pages escape it, for building what a check expects.
@@ -57,21 +56,12 @@ is() {
 
 # --- rendering through the binary ------------------------------------------------------------------------------
 
-# lib/site.sh renders with the lookingglass binary (src/render.rs): LG_SITE_BIN when the caller names one (`make
-# rust-http`), else the pinned release.
-if [ -z "${LG_SITE_BIN:-}" ]; then
-  . "$ROOT/lib/versions.sh"
-  . "$ROOT/lib/tools.sh"
-  lg_tools_ensure >/dev/null
-fi
-
 # Three stub features, so nothing here depends on what the real ones are. The middle one is the "third feature
 # appears with no other change" case, and its texts need escaping.
 STUBS=$T_TMP/features
-# stub NAME ROUTE TITLE SUMMARY [both]: a manifest for the shell, a feature.toml for the binary.
+# stub NAME ROUTE TITLE SUMMARY [both]: its feature.toml.
 stub() {
   mkdir -p "$STUBS/$1"
-  printf 'NAME=%s\nROUTE=%s\nBUILD=./build.sh\nINTERVAL=60\n' "$1" "$2" >"$STUBS/$1/manifest"
   {
     printf 'name = "%s"\nroute = "%s"\nbuild = "./build.sh"\ninterval = 60\n' "$1" "$2"
     printf "title = '%s'\nsummary = '%s'\n" "$3" "$4"
@@ -112,9 +102,9 @@ check_fails "an unknown value is an error, not an empty string" lg_site_render "
 printf '{%% include "../lib/site.sh" %%}\n' >"$T_TMP/escape.tmpl"
 check_fails "an include names a partial and nothing else" lg_site_render "$T_TMP/escape.tmpl" "$T_TMP/none.out"
 
-# --- lg_site_build with the stub features -----------------------------------------------------------------
+# --- "$LG" site with the stub features -----------------------------------------------------------------
 
-check "lg_site_build succeeds" lg_site_build
+check "the site renders" "$LG" site
 for f in index.html assets/lg.css assets/status.js assets/icon.png errors/403.html errors/404.html \
   errors/503.html; do
   check "site/$f exists and is not empty" test -s "$SITE/$f"
@@ -123,7 +113,7 @@ check "assets/lg.css is the source file" cmp -s "$ROOT/site/assets/lg.css" "$SIT
 check "assets/status.js is the source file" cmp -s "$ROOT/site/assets/status.js" "$SITE/assets/status.js"
 check "assets/icon.png is the source file" cmp -s "$ROOT/site/assets/icon.png" "$SITE/assets/icon.png"
 check "no scratch directory is left behind" sh -c '! ls -d "$1"/site.tmp.* 2>/dev/null | grep -q .' sh "$LG_STATE"
-check "lg_site_build can run again over its own output" lg_site_build
+check "and renders again over its own output" "$LG" site
 
 index=$SITE/index.html
 check "landing: card for notes links /notes/" has "$index" '<a class="lg-card" data-feature="notes" href="/notes/">'
@@ -134,7 +124,7 @@ check "landing: a SLASH=both feature links the bare route" has "$index" \
 is "landing: one card per feature" "$(count "$index" 'class="lg-card"')" 3
 check "landing: the third feature has a bar link" has "$index" '<a href="/gadgets/">Gadgets &amp; &lt;more&gt;</a>'
 check "landing: bar links follow SLASH too" has "$index" '<a href="/status">Status</a>'
-check "landing: manifest TITLE and SUMMARY are escaped" has "$index" \
+check "landing: a feature's title and summary are escaped" has "$index" \
   '<span class="n">Gadgets &amp; &lt;more&gt;</span><span class="s">A &quot;third&quot; feature</span>'
 check "landing: cards come in directory order" sh -c '
   [ "$(grep -o "data-feature=\"[a-z]*\"" "$1" | tr "\n" " ")" = \
@@ -226,7 +216,7 @@ check "lg.css turns motion off on request" has "$css" '@media (prefers-reduced-m
 is "lg.css has the one breakpoint" "$(grep -c '@media (min-width' "$css")" 1
 check "lg.css: the breakpoint is 600px" has "$css" '@media (min-width: 600px)'
 
-# --- the real manifests -------------------------------------------------------------------------------------
+# --- the real features --------------------------------------------------------------------------------------
 
 # With the features in the tree and a real config: one card and one bar link per feature directory.
 real=$(
@@ -234,15 +224,15 @@ real=$(
   t_conf STATUS_INTERVAL=60 >/dev/null
   LG_STATE=$T_TMP/state-real
   export LG_STATE
-  lg_load_config
-  lg_site_build || exit 1
+  t_load_config
+  "$LG" site || exit 1
   for name in $(lg_features); do
     grep -qF "data-feature=\"$name\"" "$LG_STATE/site/index.html" || exit 1
     grep -qF ">$(esc "$(lg_feature_get "$name" TITLE)")</a>" "$LG_STATE/site/index.html" || exit 1
   done
   grep -cF 'class="lg-card"' "$LG_STATE/site/index.html"
 ) 2>"$T_TMP/real.err" || real=failed
-is "the real manifests give one card and one bar link each" "$real" \
+is "the real features give one card and one bar link each" "$real" \
   "$(unset LG_FEATURES_DIR && lg_features | grep -c .)"
 
 # --- fixtures -------------------------------------------------------------------------------------------------
@@ -260,17 +250,8 @@ check "the gallery uses the shipped stylesheet" has "$ROOT/tests/ui/gallery.html
 check "the gallery frames run the shipped status.js" has "$ROOT/tests/ui/status.html" \
   'src="../../site/assets/status.js"'
 
-# The JSON needs a parser. Reuse the Node the caller resolved, else resolve it the way the CLI does.
-if [ -z "${LG_NODE:-}" ]; then
-  LG_CACHE=${LG_CACHE:-$ROOT/.cache}
-  LG_BIN=${LG_BIN:-$ROOT/.bin}
-  export LG_CACHE LG_BIN
-  # shellcheck source=lib/versions.sh
-  . "$ROOT/lib/versions.sh"
-  # shellcheck source=lib/tools.sh
-  . "$ROOT/lib/tools.sh"
-  lg_tools_ensure
-fi
+# The JSON needs a parser.
+t_tools
 
 # Schema 1, as design/plan.md and the contract give it: the keys, their types, and the aggregator's value rules.
 schema() {

@@ -12,26 +12,13 @@ LG_ROOT=$ROOT
 export LG_ROOT
 # shellcheck source=lib/util.sh
 . "$ROOT/lib/util.sh"
-# shellcheck source=lib/config.sh
-. "$ROOT/lib/config.sh"
 
 t_tmpdir
 t_conf STATUS_INTERVAL=45
-lg_load_config
+t_load_config
 
-# The aggregator needs the pinned Node. Reuse the one the caller resolved, else resolve it the way the CLI does.
-if [ -z "${LG_NODE:-}" ]; then
-  LG_STATE=${LG_STATE:-$T_TMP/state}
-  LG_CACHE=${LG_CACHE:-$ROOT/.cache}
-  LG_BIN=${LG_BIN:-$ROOT/.bin}
-  export LG_STATE LG_CACHE LG_BIN
-  # shellcheck source=lib/versions.sh
-  . "$ROOT/lib/versions.sh"
-  # shellcheck source=lib/tools.sh
-  . "$ROOT/lib/tools.sh"
-  lg_tools_ensure
-fi
-export LG_NODE
+# The aggregator needs the pinned Node.
+t_tools
 
 FIX=$ROOT/tests/fixtures/collectors
 MARK=FIXTURE-SECRET-MARKER
@@ -114,27 +101,23 @@ build() {
     "$FAKE/features/status/build.sh" "$_out" >"$T_TMP/build.log" 2>&1
 }
 
-# ---- manifest ----
-manifest() { (
-  # shellcheck source=/dev/null
-  . "$ROOT/features/status/manifest"
-  eval "printf '%s' \"\${$1:-}\""
-); }
-is "manifest: NAME" "$(manifest NAME)" \
+# ---- feature.toml ----
+resolved() { t_resolved status "$@"; }
+is "feature.toml: NAME" "$(resolved NAME)" \
   status
-is "manifest: ROUTE" "$(manifest ROUTE)" \
+is "feature.toml: ROUTE" "$(resolved ROUTE)" \
   /status
-is "manifest: INTERVAL follows STATUS_INTERVAL" "$(manifest INTERVAL)" \
+is "feature.toml: INTERVAL follows STATUS_INTERVAL" "$(resolved INTERVAL)" \
   45
-is "manifest: TITLE" "$(manifest TITLE)" \
+is "feature.toml: TITLE" "$(resolved TITLE)" \
   Status
-is "manifest: SUMMARY" "$(manifest SUMMARY)" \
+is "feature.toml: SUMMARY" "$(resolved SUMMARY)" \
   "Checks on this box"
-is "manifest: SLASH=both" "$(manifest SLASH)" \
+is "feature.toml: SLASH=both" "$(resolved SLASH)" \
   both
-is "manifest: ROOT_FILES" "$(manifest ROOT_FILES)" \
+is "feature.toml: ROOT_FILES" "$(resolved ROOT_FILES)" \
   status.json
-is "manifest: no FINGERPRINT" "$(manifest FINGERPRINT)" ""
+is "feature.toml: no FINGERPRINT" "$(resolved FINGERPRINT)" ""
 
 # ---- injected collectors through build.sh ----
 J=$T_TMP/out1/status.json

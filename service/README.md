@@ -41,7 +41,7 @@ rm -f ~/Library/LaunchAgents/dev.eddie.lookingglass.plist
 # 2. Render the daemon plist for this checkout and this user, and check it. Into the checkout's own .run/, never
 #    /tmp: there another local user could replace the file before root copies it.
 mkdir -p .run
-LG_IMPL=rust ./lookingglass debug service render .run/dev.eddie.lookingglass.daemon.plist daemon
+./lookingglass debug service render .run/dev.eddie.lookingglass.daemon.plist daemon
 plutil -lint .run/dev.eddie.lookingglass.daemon.plist
 
 # 3. Install and start it.

@@ -48,6 +48,20 @@ _lg_release_back() {
     "going back to build ${_rb_best:-$LG_RELEASE_BUILD}"
 }
 
+# lg_release_earlier: print the newest pinned release still in the cache, whichever build it is, or nothing.
+lg_release_earlier() {
+  _re_best='' _re_build=0
+  for _re_bin in "$LG_CACHE"/release/lookingglass-*-"$(lg_release_target)"/lookingglass; do
+    [ -x "$_re_bin" ] || continue
+    _re_n=${_re_bin%/lookingglass}
+    _re_n=${_re_n##*/lookingglass-}
+    _re_n=${_re_n%%-*}
+    _lg_release_number "$_re_n" && [ "$_re_n" -gt "$_re_build" ] || continue
+    _re_best=$_re_bin _re_build=$_re_n
+  done
+  printf '%s\n' "$_re_best"
+}
+
 # lg_release_guard: called before each start of serve. Counts it while `current` is new, and goes back at the third.
 # A clean stop clears the count (src/serve.rs), so restarting by hand is no crash loop.
 lg_release_guard() {

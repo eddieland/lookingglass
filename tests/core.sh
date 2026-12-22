@@ -1,12 +1,8 @@
 #!/bin/sh
-# Tests for the core package: helpers, config, pinned tools, the feature builder, the HTTP server and the
-# supervisor. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal site, so it does not
-# depend on the real features building. Runs the server (the pinned release's, or LG_HTTP_BIN) on a free
-# 127.0.0.1 port and on a socket in a temp dir.
-# LG_BUILD_BIN names a lookingglass binary to build with in place of the shell (`make rust-build`): the same
-# checks read either. LG_SERVE_BIN names one to run `serve` with (`make rust-serve`): the scheduler and the server
-# are then one process, so the checks of a separate server process become checks of the builds it leaves, and HUP
-# is its handover (LG_HANDOVER_DRAIN shortens the wait for running builds).
+# Tests for the core: the helpers feature scripts use, the config, the pinned tools, the launch shim, the feature
+# builder, the HTTP server and serve. It brings its own stub features (LG_FEATURES_DIR) and its own stub portal
+# site, so it does not depend on the real features building. Everything but the shim's own part runs LG_TEST_BIN
+# (tests/lib.sh), on a free 127.0.0.1 port and on a socket in a temp dir.
 # shellcheck disable=SC2030,SC2031  # some checks override LG_STATE or LG_FEATURES_DIR in a subshell on purpose
 set -u
 
@@ -15,29 +11,21 @@ set -u
 t_tmpdir
 LG_ROOT=$T_ROOT
 export LG_ROOT
-for lib in util config versions tools features serve; do
-  # shellcheck source=/dev/null
-  . "$T_ROOT/lib/$lib.sh"
-done
-
-LG="$T_ROOT/lookingglass"
+t_tools
+t_lg
+# The real starter, for its own checks.
+SHIM=$T_ROOT/lookingglass
 # The two policies the server sends (src/web): portal pages and features without their own, and the 403 page, whose
 # styles are inline because a denied visitor gets 403 for the stylesheet too.
 LG_PORTAL_CSP="default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 LG_DENIED_CSP="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; \
 frame-ancestors 'none'"
-# build_cli ARGS…: `lookingglass build`, by the shell or by LG_BUILD_BIN under the shim's umask. It execs, so a
-# signal to its pid reaches the builder itself.
+# build_cli ARGS...: `lookingglass build`. It execs, so a signal to its pid reaches the builder itself.
 build_cli() {
-  if [ -n "${LG_BUILD_BIN:-}" ]; then
-    beta_timeout_toml
-    umask 077
-    exec "$LG_BUILD_BIN" build "$@"
-  fi
+  beta_timeout_toml
   exec "$LG" build "$@"
 }
-# Beta's timeout is a switch the shell's manifest reads from a file; the binary reads feature.toml, so it is
-# written there as well.
+# Beta's timeout is a switch in a file, and the binary reads feature.toml: it is written there before each build.
 beta_timeout_toml() {
   _bt=$LG_FEATURES_DIR/beta/feature.toml
   [ -f "$_bt" ] || return 0
@@ -45,17 +33,15 @@ beta_timeout_toml() {
   printf 'timeout = %s\n' "$(cat "$LG_T/beta.timeout" 2>/dev/null || echo 900)" >>"$_bt.new"
   mv -f "$_bt.new" "$_bt"
 }
-if [ -n "${LG_BUILD_BIN:-}" ]; then
-  lg_feature_build() {
-    beta_timeout_toml
-    LG_BUILD_RESULT=$("$LG_BUILD_BIN" debug build-feature "$@")
-  }
-  # Only ever called with no feature: the whole build.
-  lg_cmd_build() {
-    beta_timeout_toml
-    "$LG_BUILD_BIN" build
-  }
-fi
+# build_one NAME [--force]: one build as the scheduler runs it; its word in LG_BUILD_RESULT.
+build_one() {
+  beta_timeout_toml
+  LG_BUILD_RESULT=$("$LG_TEST_BIN" debug build-feature "$@")
+}
+# state_get NAME KEY: one value from a feature's state file.
+state_get() {
+  sed -n "s/^$2=//p" "$LG_STATE/build/$1.state" 2>/dev/null | sed -n 1p
+}
 LOGIN='Tailscale-User-Login: someone@example.com'
 # The stub builds find their switches here.
 LG_T=$T_TMP
@@ -67,15 +53,6 @@ export LG_T
 # failure modes) and gamma (never builds).
 make_features() {
   mkdir -p "$1/alpha" "$1/beta" "$1/gamma" "$1/not-a-feature"
-  cat >"$1/alpha/manifest" <<'EOF'
-NAME=alpha
-ROUTE=/alpha
-BUILD=./build.sh
-INTERVAL=2
-TITLE=Alpha
-SUMMARY="First stub"
-FINGERPRINT="./fp.sh token"
-EOF
   cat >"$1/alpha/fp.sh" <<'EOF'
 #!/bin/sh
 cat "$LG_T/alpha.$1"
@@ -94,18 +71,6 @@ printf '<!doctype html><p>alpha own 404</p>\n' >"$out/404.html"
 printf 'name=%s\nmeta=%s\ncwd=%s\n' "$LG_FEATURE_NAME" "$LG_FEATURE_META" "$PWD" >"$out/env.txt"
 printf 'count=3\ncount_unit=pages\n' >"$LG_FEATURE_META"
 echo "alpha build $n done"
-EOF
-  cat >"$1/beta/manifest" <<'EOF'
-NAME=beta
-ROUTE=/beta
-BUILD=./build.sh
-INTERVAL=2
-TITLE=Beta
-SUMMARY="Second stub"
-SLASH=both
-ROOT_FILES=beta.json
-CSP="default-src 'self'; img-src 'self' data:"
-TIMEOUT=$(cat "$LG_T/beta.timeout" 2>/dev/null || echo 900)
 EOF
   cat >"$1/beta/build.sh" <<'EOF'
 #!/bin/sh
@@ -126,18 +91,8 @@ mkdir -p "$1"
 printf '<!doctype html><p>beta page</p>\n' >"$1/index.html"
 printf '{"schema":1}\n' >"$1/beta.json"
 EOF
-  cat >"$1/gamma/manifest" <<'EOF'
-NAME=gamma
-ROUTE=/gamma
-BUILD=./build.sh
-INTERVAL=3600
-TITLE=Gamma
-SUMMARY="Never builds"
-EOF
   printf '#!/bin/sh\nexit 1\n' >"$1/gamma/build.sh"
   chmod +x "$1"/*/build.sh "$1/alpha/fp.sh"
-  # The same three for the Rust core, which serves them with HTTP_BACKEND=rust. Beta's timeout is the shell's
-  # switch, which only the builder reads.
   cat >"$1/alpha/feature.toml" <<'EOF'
 name = "alpha"
 route = "/alpha"
@@ -169,7 +124,7 @@ EOF
   echo t1 >"$LG_T/alpha.token"
 }
 
-# A portal site as lib/site.sh would generate it, reduced to what the routes need.
+# A portal site as the binary would generate it, reduced to what the routes need.
 make_site() {
   mkdir -p "$LG_STATE/site/assets" "$LG_STATE/site/errors"
   printf '<!doctype html><title>stub portal</title>\n' >"$LG_STATE/site/index.html"
@@ -183,7 +138,7 @@ make_site() {
 http() {
   _h_path=$1
   shift
-  lg_curl_backend "$_h_path" -sS -o "$T_TMP/body" -D "$T_TMP/headers" -w '%{http_code}' "$@" 2>/dev/null
+  t_curl "$_h_path" -sS -o "$T_TMP/body" -D "$T_TMP/headers" -w '%{http_code}' "$@" 2>/dev/null
 }
 
 # expect DESC CODE PATH [CURL_ARG…]
@@ -215,7 +170,7 @@ wait_until() {
   done
 }
 
-answers() { lg_curl_backend / -s -o /dev/null; }
+answers() { t_curl / -s -o /dev/null; }
 gone() { ! kill -s 0 "$1" 2>/dev/null; }
 # slow_fp SECONDS / plain_fp: swap alpha's fingerprint command for one that says it started and then sleeps, and
 # back.
@@ -240,17 +195,12 @@ no_build_litter() {
 }
 # beta_building: beta's slow build has started writing its output.
 beta_building() { ls "$LG_STATE"/www/beta/tmp.*/partial.html; }
-state_is() { [ "$(lg_feature_state "$1" state)" = "$2" ]; }
-# One read of the file: serve removes it just before it stops the old server, and an empty read is not a new pid.
-new_server() {
-  _nc=$(cat "$LG_STATE/http.pid" 2>/dev/null) || return 1
-  [ -n "$_nc" ] && [ "$_nc" != "$1" ] && answers
-}
+state_is() { [ "$(state_get "$1" state)" = "$2" ]; }
 current_changed() { [ "$(readlink "$LG_STATE/www/$1/current")" != "$2" ]; }
 
 # ---- CLI -------------------------------------------------------------------------------------------------------
 
-check "help needs no config" env LG_CONF="$T_TMP/absent.conf" "$LG" help
+check "help needs no config" env LG_CONF="$T_TMP/absent.conf" "$LG" --help
 "$LG" no-such-command >/dev/null 2>&1
 is "$?" 64 "an unknown command exits 64"
 check_fails "a command without a config is fatal" env LG_CONF="$T_TMP/absent.conf" "$LG" build
@@ -295,17 +245,6 @@ echo more >"$T_TMP/fpv/keep/c.md"
 check_fails "lg_fingerprint: a change outside the excludes still shows" \
   test "$(lg_fingerprint "$T_TMP/fpv" digests/)" = "$fp1"
 
-mkdir -p "$T_TMP/pub"
-for v in 1 2 3 4; do
-  mkdir "$T_TMP/pub/new" && echo "v$v" >"$T_TMP/pub/new/index.html"
-  lg_publish "$T_TMP/pub" "$T_TMP/pub/new" 2 || fail "lg_publish $v"
-done
-is "$(cat "$T_TMP/pub/current/index.html")" v4 "lg_publish: current is the newest build"
-check "lg_publish: current is a relative symlink" test -L "$T_TMP/pub/current"
-is "$(find "$T_TMP/pub/versions" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 2 "lg_publish keeps two versions"
-is "$(find "$T_TMP/pub/versions" -mindepth 2 -maxdepth 2 -type d | wc -l | tr -d ' ')" 0 \
-  "lg_publish never moves a build inside the old one"
-
 mkdir -p "$T_TMP/fp/notes" "$T_TMP/fp/digests" "$T_TMP/fp/.git"
 echo a >"$T_TMP/fp/notes/a.md"
 fp1=$(lg_fingerprint "$T_TMP/fp" digests/)
@@ -328,17 +267,13 @@ case $(lg_disk "$HOME") in
   [0-9]*' '[0-9]*' '[0-9]*) ok "lg_disk prints percent, free and total" ;;
   *) fail "lg_disk prints percent, free and total" ;;
 esac
-(lg_self_pid >"$T_TMP/selfpid") &
-bg=$!
-wait "$bg"
-is "$(cat "$T_TMP/selfpid")" "$bg" "lg_self_pid is the pid of the calling subshell, not \$\$"
 
 # ---- config ----------------------------------------------------------------------------------------------------
 
-# conf_loads KEY=VALUE…: true when a config with these lines loads.
+# conf_loads KEY=VALUE...: true when a config with these lines passes.
 conf_loads() (
   t_conf "$@"
-  lg_load_config
+  "$LG" config check
 )
 check "a minimal config loads" conf_loads
 check_fails "a login with a brace is refused" conf_loads 'ALLOWED_LOGINS=a{b}@example.com'
@@ -353,34 +288,31 @@ check_fails "a SOCKET_PATH over 103 bytes is refused" conf_loads \
   "SOCKET_PATH=/tmp/$(printf '%0100d' 0).sock"
 check_fails "a brace in VAULT_PATH is refused" conf_loads 'VAULT_PATH=/tmp/{vault}'
 check_fails "a quote in SOCKET_PATH is refused" conf_loads 'SOCKET_PATH=/tmp/a"b.sock'
-is "$(
-  t_conf 'ALLOWED_LOGINS= a@example.com , b.c+d@sub-domain.example.org,' >/dev/null
-  lg_load_config
-  printf '%s|%s|%s' "$ALLOWED_LOGINS" "$TS_HTTPS_PORT" "$DISK_WARN_PERCENT"
-)" 'a@example.com,b.c+d@sub-domain.example.org|443|15' "logins are trimmed, new keys have defaults"
-is "$(
-  t_conf 'SITE_TITLE=Eddie'\''s "box" <1>' >/dev/null
-  lg_load_config 2>&1
-  printf '%s' "$SITE_TITLE"
-)" 'Eddie'\''s "box" <1>' "SITE_TITLE may be any text"
-# The features read their keys from the environment the core leaves, so the file must decide them: a value the
-# caller's environment already had never stands in for one the file leaves out.
-is "$(
-  t_conf TOFU_INTERVAL=30 'SESSIONS_USERS=a b' >/dev/null
-  TOFU_DROP_DIR=/stray SESSIONS_NAMES=on SESSIONS_INTERVAL=5 TOFU_INTERVAL=5
-  export TOFU_DROP_DIR SESSIONS_NAMES SESSIONS_INTERVAL TOFU_INTERVAL
-  lg_load_config
-  # shellcheck disable=SC2016  # expanded by the inner shell
-  sh -c 'printf "%s|%s|%s|%s|%s" "$TOFU_DROP_DIR" "$TOFU_INTERVAL" "$SESSIONS_USERS" "$SESSIONS_NAMES" \
-    "$SESSIONS_INTERVAL"'
-)" '|30|a b|off|15' "the feature keys are exported as the file sets them, with defaults, whatever the environment had"
+# What the binary hands to a build is the file's: a value the caller's environment has never stands in for a key the
+# file leaves out.
+envfeat=$T_TMP/envfeat
+mkdir -p "$envfeat/probe"
+printf 'name = "probe"\nroute = "/probe"\nbuild = "./build.sh"\ninterval = 60\ntitle = "P"\nsummary = "P"\n' \
+  >"$envfeat/probe/feature.toml"
+cat >"$envfeat/probe/build.sh" <<'EOF'
+#!/bin/sh
+mkdir -p "$1"
+printf '%s|%s|%s|%s|%s\n' "$TOFU_DROP_DIR" "$TOFU_INTERVAL" "$SESSIONS_USERS" "$SESSIONS_NAMES" "$SITE_TITLE" \
+  >"$1/index.html"
+EOF
+chmod 755 "$envfeat/probe/build.sh"
+t_conf TOFU_INTERVAL=30 'SESSIONS_USERS=a b' 'SITE_TITLE=The "box" & <1>'
+env LG_FEATURES_DIR="$envfeat" TOFU_DROP_DIR=/stray SESSIONS_NAMES=on TOFU_INTERVAL=5 "$LG" build probe >/dev/null 2>&1
+is "$(cat "$LG_STATE/www/probe/current/index.html")" '|30|a b|off|The "box" & <1>' \
+  "a build sees the config's keys as the file sets them, with defaults, whatever the environment had"
 
+transport() { "$LG" status 2>/dev/null | sed -n 's/^transport *\([a-z]*\).*/\1/p'; }
 t_conf LISTEN=auto
-lg_load_config
-is "$(lg_listen_mode)" unix "LISTEN=auto means unix by default"
+is "$(transport)" unix "LISTEN=auto means unix by default"
 mkdir -p "$LG_STATE" && echo tcp >"$LG_STATE/listen"
-is "$(lg_listen_mode)" tcp "LISTEN=auto follows \$LG_STATE/listen"
-is "$(LISTEN=unix lg_listen_mode)" unix "an explicit LISTEN wins over \$LG_STATE/listen"
+is "$(transport)" tcp "LISTEN=auto follows \$LG_STATE/listen"
+t_conf LISTEN=unix
+is "$(transport)" unix "an explicit LISTEN wins over \$LG_STATE/listen"
 rm -rf "$LG_STATE"
 
 # ---- pinned tools ----------------------------------------------------------------------------------------------
@@ -397,11 +329,11 @@ check_fails "verify: a wrong published checksum is refused" \
 check_fails "verify: a file missing from the published list is refused" \
   _lg_tools_verify "$T_TMP/abc" 256 "$sum" "$T_TMP/sums" abc.tar.gz
 check_fails "LG_OFFLINE=1 forbids the download of a missing tool" \
-  env LG_OFFLINE=1 LG_BIN="$T_TMP/nobin" LG_CACHE="$T_TMP/nocache" LG_FEATURES_DIR="$T_TMP/none" "$LG" build
+  env LG_OFFLINE=1 LG_BIN="$T_TMP/nobin" LG_CACHE="$T_TMP/nocache" LG_FEATURES_DIR="$T_TMP/none" "$SHIM" build
 check_fails "LG_OFFLINE=1 downloaded nothing" test -e "$T_TMP/nocache/release"
 
 t_conf
-lg_load_config
+t_load_config
 lg_tools_ensure
 check "lg_tools_ensure: the release is the pinned build" _lg_release_is_pinned "$LG_RELEASE_BIN"
 is "$(node -v 2>/dev/null)" "v$LG_NODE_VERSION" "lg_tools_ensure: the pinned Node is first on PATH"
@@ -450,34 +382,32 @@ else
     env LG_OFFLINE=1 LG_CACHE="$T_TMP/relcache" sh -c '. "$1/lib/util.sh"; . "$1/lib/versions.sh"
       . "$1/lib/tools.sh"; _lg_release_ensure' sh "$T_ROOT"
 
-  # The shim: LG_IMPL=rust sends a command to the pinned binary, LG_IMPL=sh and the empty ported list to shell.
-  case $(LG_IMPL=rust "$LG" version 2>&1) in
-    "lookingglass "*" build $LG_RELEASE_BUILD ("*) ok "LG_IMPL=rust runs the pinned binary" ;;
-    *) fail "LG_IMPL=rust runs the pinned binary" ;;
+  # The shim runs the pinned release, whatever the command, and hands its arguments and exit code through.
+  case $("$SHIM" version 2>&1) in
+    "lookingglass "*" build $LG_RELEASE_BUILD ("*) ok "the shim runs the pinned release" ;;
+    *) fail "the shim runs the pinned release" ;;
   esac
-  check_fails "LG_IMPL=rust and a missing binary stop" env LG_IMPL=rust LG_CACHE="$T_TMP/nocache" "$LG" version
+  "$SHIM" logs --json >"$T_TMP/shim.out" 2>&1
+  is "$?" 64 "  and its exit code is the binary's"
 
-  # A ported command runs the binary: only it refuses `logs --json` in these words, before reading any config.
-  "$LG" logs --json >"$T_TMP/ported.out" 2>&1
-  is "$?" 64 "a ported command (logs) runs the binary, which refuses --json as a usage error"
-  check "  in its own words" grep -q 'logs has no --json' "$T_TMP/ported.out"
-  env LG_IMPL=sh "$LG" logs --json >"$T_TMP/ported.out" 2>&1
-  check_fails "LG_IMPL=sh sends a ported command to the shell" grep -q 'logs has no --json' "$T_TMP/ported.out"
-  env LG_CACHE="$T_TMP/nocache" "$LG" logs --json >"$T_TMP/ported.out" 2>&1
-  check_fails "a ported command falls back to the shell when the binary is missing" \
-    grep -q 'logs has no --json' "$T_TMP/ported.out"
-  check "  and says so" grep -q "is not installed, so 'logs' runs as shell" "$T_TMP/ported.out"
-
-  # After a pull has moved the pin the binary is not there yet. serve, reload and update fetch it; offline they
-  # stop with the reason, and never run as shell.
+  # After a pull has moved the pin the binary is not there yet. Offline, each command stops with the reason.
   t_conf "VAULT_PATH=$T_TMP"
-  for _cmd in serve reload install "update check"; do
+  for _cmd in serve reload install build "update check" stop version; do
     # shellcheck disable=SC2086  # "update check" is two words
-    env LG_OFFLINE=1 LG_CACHE="$T_TMP/nocache" "$LG" $_cmd >"$T_TMP/ported.out" 2>&1
+    env LG_OFFLINE=1 LG_CACHE="$T_TMP/nocache" "$SHIM" $_cmd >"$T_TMP/shim.out" 2>&1
     is "$?" 1 "$_cmd with a moved pin fetches the release, or stops"
-    check "  with the reason" grep -q 'LG_OFFLINE=1 forbids the download' "$T_TMP/ported.out"
-    check_fails "  and does not run as shell" grep -q 'runs as shell' "$T_TMP/ported.out"
+    check "  with the reason" grep -q 'LG_OFFLINE=1 forbids the download' "$T_TMP/shim.out"
   done
+  # With an earlier build still there, the commands that must work offline use it. The others do not.
+  for _n in 7 12; do
+    _dir=$T_TMP/earlier/release/lookingglass-$_n-$(lg_release_target)
+    mkdir -p "$_dir"
+    printf '#!/bin/sh\necho "earlier %s: $*"\n' "$_n" >"$_dir/lookingglass"
+    chmod 755 "$_dir/lookingglass"
+  done
+  is "$(LG_OFFLINE=1 LG_CACHE=$T_TMP/earlier "$SHIM" stop 2>/dev/null)" "earlier 12: stop" \
+    "stop works offline with the newest earlier build"
+  check_fails "serve does not run an earlier build" env LG_OFFLINE=1 LG_CACHE="$T_TMP/earlier" "$SHIM" serve
 
   # The fetch drops earlier builds, but not the one the service runs. The download is the cached release, packed.
   fetched=$T_TMP/fetched
@@ -498,10 +428,6 @@ else
   check "  and installs the pinned one" \
     test -d "$fetched/cache/release/lookingglass-$LG_RELEASE_BUILD-$(lg_release_target)"
 fi
-check_fails "LG_IMPL takes sh, rust or nothing" env LG_IMPL=python "$LG" help
-check "LG_IMPL=sh runs the shell" env LG_IMPL=sh "$LG" help
-check_fails "version is not ported: it is not a shell command" "$LG" version
-
 # ---- applied releases: the shim's choice and its crash guard (lib/release.sh) ------------------------------------
 
 rels=$T_TMP/releases
@@ -514,16 +440,15 @@ applied_stub() {
 }
 # shim ARGS…: the shim with those releases, and the answer of whichever binary it runs.
 shim() {
-  LG_RELEASES=$rels "$LG" "$@" 2>"$T_TMP/shim.err"
+  LG_RELEASES=$rels "$SHIM" "$@" 2>"$T_TMP/shim.err"
 }
 # Far above any pin.
 applied_stub 900001
 applied_stub 900002
 ln -s 900002 "$rels/current"
-is "$(shim logs)" "applied 900002: logs" "an applied release newer than the pin runs the ported commands"
-is "$(shim build alpha)" "applied 900002: build alpha" "  and build, whose features are its own"
-is "$(shim update check)" "applied 900002: update check" "  and update"
-check "  but LG_IMPL=sh still runs the shell" env LG_RELEASES="$rels" LG_IMPL=sh "$LG" help
+is "$(shim logs)" "applied 900002: logs" "an applied release newer than the pin runs in its place"
+is "$(shim build alpha)" "applied 900002: build alpha" "  for build, whose features are its own"
+is "$(shim update check)" "applied 900002: update check" "  and for update"
 
 is "$(
   shim serve
@@ -575,122 +500,69 @@ ln -sfn ../../etc "$rels/current"
 is "$(LG_RELEASES=$rels sh -c '. "$1/lib/versions.sh"; . "$1/lib/release.sh"; lg_release_current' sh "$T_ROOT")" "" \
   "a current that is not a build number is ignored"
 
-# ---- feature.toml beside each manifest -------------------------------------------------------------------------
-
-# manifest_view MANIFEST VAR=VALUE…: the manifest's keys as the core reads them, with only those variables set.
-manifest_view() {
-  _mv=$1
-  shift
-  # shellcheck disable=SC2016  # expanded by the inner shell
-  env -i PATH="$PATH" "$@" sh -c '
-    NAME="" ROUTE="" BUILD="" INTERVAL="" TITLE="" SUMMARY="" CSP="" SLASH=redirect ROOT_FILES="" FINGERPRINT=""
-    TIMEOUT=900 ENABLED=""
-    . "$1" >/dev/null 2>&1
-    ENABLED=${ENABLED:-yes}
-    for k in NAME ROUTE BUILD INTERVAL TITLE SUMMARY CSP SLASH ROOT_FILES FINGERPRINT TIMEOUT ENABLED; do
-      eval "printf \"%s=%s\n\" \"\$k\" \"\$$k\""
-    done' sh "$_mv"
-}
-toml_view() {
-  _tv=$1
-  shift
-  env -i PATH="$PATH" "$@" "$LG_NODE" "$T_ROOT/tests/manifest-parity.mjs" "$_tv"
-}
-# The values lg_load_config exports, then the edges of each interval rule: empty, not a number, a leading zero,
-# under the minimum, and a key that turns a feature on.
-for scene in \
-  "NOTES_INTERVAL=900 STATUS_INTERVAL=60 SESSIONS_INTERVAL=15 TOFU_INTERVAL=60 TOFU_DROP_DIR=" \
-  "NOTES_INTERVAL=1200 STATUS_INTERVAL=30 SESSIONS_INTERVAL=5 TOFU_INTERVAL=abc TOFU_DROP_DIR=/x" \
-  "NOTES_INTERVAL=7 STATUS_INTERVAL=9 SESSIONS_INTERVAL= TOFU_INTERVAL=05 TOFU_DROP_DIR=/x" \
-  "NOTES_INTERVAL=900 STATUS_INTERVAL=60 SESSIONS_INTERVAL=40 TOFU_INTERVAL=300 TOFU_DROP_DIR=/drop"; do
-  for dir in "$T_ROOT"/features/*/; do
-    dir=${dir%/}
-    [ -f "$dir/manifest" ] || continue
-    if [ ! -f "$dir/feature.toml" ]; then
-      fail "${dir##*/}: a feature.toml beside the manifest"
-      continue
-    fi
-    # shellcheck disable=SC2086  # scene is a list of words
-    want=$(manifest_view "$dir/manifest" $scene)
-    # shellcheck disable=SC2086
-    got=$(toml_view "$dir/feature.toml" $scene 2>&1)
-    if [ "$got" = "$want" ]; then
-      ok "${dir##*/}: feature.toml and the manifest agree ($scene)"
-    else
-      fail "${dir##*/}: feature.toml and the manifest agree ($scene)"
-      printf '%s\n' "$want" >"$T_TMP/parity.want"
-      printf '%s\n' "$got" | diff "$T_TMP/parity.want" - | sed 's/^/      /'
-    fi
-  done
-done
-printf 'name = "x"\nsurprise = "y"\n' >"$T_TMP/bad.toml"
-check_fails "the parity reader refuses a key it does not know" toml_view "$T_TMP/bad.toml"
-printf 'name = "x"\nname = "y"\n' >"$T_TMP/bad.toml"
-check_fails "the parity reader refuses a key set twice" toml_view "$T_TMP/bad.toml"
-printf "name = 'x'\n" >"$T_TMP/bad.toml"
-check_fails "the parity reader refuses what its subset does not hold" toml_view "$T_TMP/bad.toml"
-
-# ---- manifests -------------------------------------------------------------------------------------------------
+# ---- features --------------------------------------------------------------------------------------------------
 
 LG_FEATURES_DIR=$T_TMP/features
 export LG_FEATURES_DIR
 make_features "$LG_FEATURES_DIR"
+t_conf
+t_load_config
+# shellcheck source=lib/features.sh
+. "$T_ROOT/lib/features.sh"
 
-is "$(lg_features | tr '\n' ' ')" "alpha beta gamma " "lg_features lists the directories that have a manifest"
+is "$(lg_features | tr '\n' ' ')" "alpha beta gamma " "lg_features lists the directories that have a feature.toml"
 is "$(lg_feature_get alpha ROUTE)" /alpha "lg_feature_get prints a value"
 is "$(lg_feature_get alpha SLASH)/$(lg_feature_get alpha TIMEOUT)/$(lg_feature_get alpha CSP)" redirect/900/ \
   "lg_feature_get: defaults for SLASH and TIMEOUT, empty for an unset key"
 is "$(lg_feature_get beta SUMMARY)" "Second stub" "lg_feature_get keeps blanks in a value"
-check_fails "lg_feature_get refuses an unknown key" lg_feature_get alpha PATH
 check_fails "lg_feature_get fails for a missing feature" lg_feature_get nope ROUTE
-check "the stub manifests are valid" lg_features_check
 
-# bad_manifest LINE…: true when a manifest that is valid except for these lines is refused.
-bad_manifest() (
+# refused KEY VALUE: true when a feature.toml that is valid except for this line is refused.
+refused() (
   LG_FEATURES_DIR=$T_TMP/bad
-  rm -rf "$LG_FEATURES_DIR"
   mkdir -p "$LG_FEATURES_DIR/demo"
   {
-    printf 'NAME=demo\nROUTE=/demo\nBUILD=./build.sh\nINTERVAL=60\nTITLE=Demo\nSUMMARY=Demo\n'
-    printf '%s\n' "$@"
-  } >"$LG_FEATURES_DIR/demo/manifest"
-  ! lg_feature_check demo
+    printf 'name = "demo"\nroute = "/demo"\nbuild = "./build.sh"\ninterval = 60\ntitle = "Demo"\nsummary = "Demo"\n' |
+      grep -v "^$1 = "
+    [ -z "$2" ] || printf '%s = %s\n' "$1" "$2"
+  } >"$LG_FEATURES_DIR/demo/feature.toml"
+  ! "$LG" debug features >/dev/null 2>&1
 )
-check_fails "a plain manifest passes the check" bad_manifest
-check "manifest: NAME must equal the directory" bad_manifest NAME=other
-check "manifest: ROUTE /assets is refused" bad_manifest ROUTE=/assets
-check "manifest: ROUTE with two segments is refused" bad_manifest ROUTE=/a/b
-check "manifest: ROUTE without a slash is refused" bad_manifest ROUTE=demo
-check "manifest: INTERVAL must be a number" bad_manifest INTERVAL=soon
-check "manifest: TITLE is required" bad_manifest TITLE=
-check "manifest: BUILD is required" bad_manifest BUILD=
-check "manifest: SLASH must be redirect or both" bad_manifest SLASH=never
-check "manifest: a brace in CSP is refused" bad_manifest 'CSP="default-src {x}"'
-check "manifest: a path in ROOT_FILES is refused" bad_manifest 'ROOT_FILES=../x.json'
-check "manifest: a glob in ROOT_FILES is refused" bad_manifest 'ROOT_FILES="*"'
-check "manifest: TIMEOUT must be a number" bad_manifest TIMEOUT=never
+check_fails "a plain feature.toml is taken" refused timeout 60
+check "feature.toml: name must equal the directory" refused name '"other"'
+check "feature.toml: route /assets is refused" refused route '"/assets"'
+check "feature.toml: a route with two segments is refused" refused route '"/a/b"'
+check "feature.toml: a route without a slash is refused" refused route '"demo"'
+check "feature.toml: interval must be a number" refused interval '"soon"'
+check "feature.toml: title is required" refused title ''
+check "feature.toml: build is required" refused build ''
+check "feature.toml: slash must be redirect or both" refused slash '"never"'
+check "feature.toml: a brace in csp is refused" refused csp '["default-src {x}"]'
+check "feature.toml: a path in root_files is refused" refused root_files '["../x.json"]'
+check "feature.toml: a glob in root_files is refused" refused root_files '["*"]'
+check "feature.toml: timeout must be a number" refused timeout '"never"'
 dup_route() (
   LG_FEATURES_DIR=$T_TMP/dup
   make_features "$LG_FEATURES_DIR"
-  sed 's|^ROUTE=.*|ROUTE=/alpha|' "$LG_FEATURES_DIR/gamma/manifest" >"$LG_FEATURES_DIR/gamma/m" &&
-    mv "$LG_FEATURES_DIR/gamma/m" "$LG_FEATURES_DIR/gamma/manifest"
-  ! lg_features_check
+  sed 's|^route = .*|route = "/alpha"|' "$LG_FEATURES_DIR/gamma/feature.toml" >"$LG_FEATURES_DIR/gamma/f" &&
+    mv "$LG_FEATURES_DIR/gamma/f" "$LG_FEATURES_DIR/gamma/feature.toml"
+  ! "$LG" debug features >/dev/null 2>&1
 )
 check "two features on one route are refused" dup_route
 
 # ---- feature builds --------------------------------------------------------------------------------------------
 
-lg_feature_build alpha 2>"$T_TMP/err"
+build_one alpha 2>"$T_TMP/err"
 is "$?/$LG_BUILD_RESULT" 0/built "a first build succeeds"
 is "$(cat "$LG_STATE/www/alpha/current/index.html")" \
   '<!doctype html><title>alpha</title><p>alpha build 1</p>' "the build is published under current"
 is "$(readlink "$LG_STATE/www/alpha/current" | cut -d / -f 1)" versions "current is a relative symlink"
 is "$(sed -n 1p "$LG_STATE/www/alpha/current/env.txt")" name=alpha "BUILD sees LG_FEATURE_NAME"
 is "$(sed -n 3p "$LG_STATE/www/alpha/current/env.txt")" "cwd=$LG_FEATURES_DIR/alpha" "BUILD runs from its directory"
-is "$(lg_feature_state alpha state)|$(lg_feature_state alpha count)|$(lg_feature_state alpha count_unit)" \
+is "$(state_get alpha state)|$(state_get alpha count)|$(state_get alpha count_unit)" \
   'ok|3|pages' "the state file records ok and the count"
 is "$(grep -c '^[a-z_]*=' "$LG_STATE/build/alpha.state")" 6 "the state file has its six keys"
-case $(lg_feature_state alpha built_at) in
+case $(state_get alpha built_at) in
   20[0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-6][0-9]Z) ok "built_at is an ISO-8601 UTC time" ;;
   *) fail "built_at is an ISO-8601 UTC time" ;;
 esac
@@ -701,52 +573,52 @@ check_fails "the lock and the meta file are gone" ls "$LG_STATE/build/alpha.lock
 
 cp -p "$LG_STATE/build/alpha.state" "$T_TMP/state.before"
 cur=$(readlink "$LG_STATE/www/alpha/current")
-lg_feature_build alpha 2>>"$T_TMP/err"
+build_one alpha 2>>"$T_TMP/err"
 is "$?/$LG_BUILD_RESULT" 0/skipped "an unchanged fingerprint skips the build"
 is "$(readlink "$LG_STATE/www/alpha/current")" "$cur" "a skipped build publishes nothing"
 check "a skipped build rewrites nothing" test ! "$LG_STATE/build/alpha.state" -nt "$T_TMP/state.before"
 is "$(cat "$LG_T/alpha.n")" 1 "a skipped build does not run BUILD"
 echo t2 >"$LG_T/alpha.token"
-lg_feature_build alpha 2>>"$T_TMP/err"
+build_one alpha 2>>"$T_TMP/err"
 is "$LG_BUILD_RESULT/$(cat "$LG_T/alpha.n")/$(cat "$LG_STATE/build/alpha.fingerprint")" built/2/t2 \
   "a new fingerprint rebuilds"
-lg_feature_build alpha --force 2>>"$T_TMP/err"
+build_one alpha --force 2>>"$T_TMP/err"
 is "$LG_BUILD_RESULT/$(cat "$LG_T/alpha.n")" built/3 "--force rebuilds whatever the fingerprint says"
-lg_feature_build alpha --force 2>>"$T_TMP/err"
+build_one alpha --force 2>>"$T_TMP/err"
 is "$(find "$LG_STATE/www/alpha/versions" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 2 "two versions are kept"
 
-lg_feature_build beta 2>>"$T_TMP/err"
-is "$?/$LG_BUILD_RESULT/$(lg_feature_state beta count)" 0/built/ "a build without a count is fine"
-good=$(lg_feature_state beta built_at)
+build_one beta 2>>"$T_TMP/err"
+is "$?/$LG_BUILD_RESULT/$(state_get beta count)" 0/built/ "a build without a count is fine"
+good=$(state_get beta built_at)
 cur=$(readlink "$LG_STATE/www/beta/current")
 echo fail >"$LG_T/beta.mode"
-lg_feature_build beta 2>>"$T_TMP/err"
+build_one beta 2>>"$T_TMP/err"
 is "$?/$LG_BUILD_RESULT" 1/failed "a failing BUILD is reported"
-is "$(lg_feature_state beta state)/$(lg_feature_state beta reason)" fail/exit "state=fail, reason=exit"
-is "$(lg_feature_state beta built_at)" "$good" "built_at still names the last good build"
+is "$(state_get beta state)/$(state_get beta reason)" fail/exit "state=fail, reason=exit"
+is "$(state_get beta built_at)" "$good" "built_at still names the last good build"
 is "$(readlink "$LG_STATE/www/beta/current")" "$cur" "the last good build stays live"
 check "the failure is in the build log" grep -q 'failing on purpose' "$LG_STATE/build/beta.log"
 echo empty >"$LG_T/beta.mode"
-lg_feature_build beta 2>>"$T_TMP/err"
-is "$?/$(lg_feature_state beta reason)" 1/no_output "exit 0 without an index.html is reason=no_output"
+build_one beta 2>>"$T_TMP/err"
+is "$?/$(state_get beta reason)" 1/no_output "exit 0 without an index.html is reason=no_output"
 echo slow >"$LG_T/beta.mode"
 echo 1 >"$LG_T/beta.timeout"
 t0=$(lg_now)
-lg_feature_build beta 2>>"$T_TMP/err"
-is "$?/$(lg_feature_state beta reason)" 1/timeout "a build over its TIMEOUT is reason=timeout"
+build_one beta 2>>"$T_TMP/err"
+is "$?/$(state_get beta reason)" 1/timeout "a build over its TIMEOUT is reason=timeout"
 check "the timeout is enforced" test "$(($(lg_now) - t0))" -le 6
 check_fails "the timed-out build's processes are gone" pgrep -f 'sleep 3117'
 is "$(find "$LG_STATE/www/beta" -maxdepth 1 -name 'tmp.*' | wc -l | tr -d ' ')" 0 "a failed build leaves no tmp dir"
 
 # Two builds of one feature must not overlap.
 echo 900 >"$LG_T/beta.timeout"
-(lg_feature_build beta 2>/dev/null) &
+(build_one beta 2>/dev/null) &
 slow=$!
 t_kill_later "$slow"
 if wait_until 5 test -f "$LG_STATE/build/beta.lock/pid"; then
-  lg_feature_build beta 2>>"$T_TMP/err"
+  build_one beta 2>>"$T_TMP/err"
   is "$?/$LG_BUILD_RESULT" 2/busy "a second build of the same feature is refused while one runs"
-  # The builder is the subshell itself, or (LG_BUILD_BIN) a process under it.
+  # The builder is a process under the subshell.
   case " $(lg_descendants "$slow" | tr '\n' ' ')" in
     *" $(cat "$LG_STATE/build/beta.lock/pid") "*) ok "the lock names the builder's own pid" ;;
     *) fail "the lock names the builder's own pid" ;;
@@ -758,15 +630,15 @@ lg_kill_tree KILL "$slow"
 wait "$slow" 2>/dev/null
 check "a killed build leaves its lock behind" test -d "$LG_STATE/build/beta.lock"
 echo ok >"$LG_T/beta.mode"
-lg_feature_build beta 2>"$T_TMP/err.lock"
-is "$?/$LG_BUILD_RESULT/$(lg_feature_state beta state)" 0/built/ok "a stale lock is detected and the build runs"
+build_one beta 2>"$T_TMP/err.lock"
+is "$?/$LG_BUILD_RESULT/$(state_get beta state)" 0/built/ok "a stale lock is detected and the build runs"
 check "the stale lock is mentioned" grep -q 'stale build lock' "$T_TMP/err.lock"
 
 # A FINGERPRINT command that fails gives no token, whatever it printed: the build runs every time.
 printf '#!/bin/sh\necho "find: /vault/x: Permission denied"\nexit 1\n' >"$LG_FEATURES_DIR/alpha/fp.sh"
-lg_feature_build alpha 2>>"$T_TMP/err"
+build_one alpha 2>>"$T_TMP/err"
 first=$LG_BUILD_RESULT
-lg_feature_build alpha 2>>"$T_TMP/err"
+build_one alpha 2>>"$T_TMP/err"
 is "$first/$LG_BUILD_RESULT" built/built "a failing FINGERPRINT command never skips the build"
 check_fails "its output is not recorded as a token" test -e "$LG_STATE/build/alpha.fingerprint"
 
@@ -786,7 +658,6 @@ else
 fi
 echo ok >"$LG_T/beta.mode"
 # The signal lands before the lock attempt (the fingerprint is still running), and the lock is another build's.
-# The shell acts on it once the fingerprint's command substitution returns, hence a short sleep.
 slow_fp 3
 mkdir -p "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
 echo "$$" >"$LG_STATE/build/alpha.lock/pid"
@@ -816,21 +687,21 @@ is "$(find "$T_TMP/private" ! -type l \( -perm -040 -o -perm -004 \) | wc -l | t
   "nothing under LG_STATE is readable by group or others"
 is "$(find "$LG_STATE" -maxdepth 0 \( -perm -040 -o -perm -004 \))" "" "an existing LG_STATE is tightened to 0700"
 
-out=$(lg_cmd_build 2>/dev/null)
+out=$(build_cli 2>/dev/null)
 is "$?" 1 "build returns 1 when a feature fails"
-# The shim sources lib/site.sh, so `lookingglass build` renders the portal first; the binary always does.
+# The portal's own pages come first.
 lines=$(printf '%s\n' "$out" | awk '{ print $1 "-" $2 }' | tr '\n' ' ')
-is "$lines" "${LG_BUILD_BIN:+ok-site }ok-alpha ok-beta FAIL-gamma " "build prints one line per feature"
+is "$lines" "ok-site ok-alpha ok-beta FAIL-gamma " "build prints one line per feature"
 out=$(build_cli alpha 2>/dev/null)
 is "$?/$out" "0/ok    alpha  3 pages" "lookingglass build <feature> builds one feature"
-check_fails "lookingglass build of an unknown feature fails" "${LG_BUILD_BIN:-$LG}" build nope
+check_fails "lookingglass build of an unknown feature fails" "$LG" build nope
 
 # ---- the HTTP server and its routes ------------------------------------------------------------------------------
 
 make_site
-# start_server: the server under test, LG_HTTP_BIN's or the pinned release's (it reads the config itself).
+# start_server: the server alone (it reads the config itself).
 start_server() {
-  "${LG_HTTP_BIN:-$LG_RELEASE_BIN}" http >"$T_TMP/server.log" 2>&1 &
+  "$LG_TEST_BIN" http >"$T_TMP/server.log" 2>&1 &
   server=$!
   t_kill_later "$server"
   wait_until 15 answers
@@ -841,7 +712,7 @@ stop_server() {
 }
 
 t_conf 'ALLOWED_LOGINS=someone@example.com,other.one+tag@sub-domain.example.org'
-lg_load_config
+t_load_config
 if start_server; then
   # Auth: exact match of one header value, nothing else.
   expect "auth: an allowed login gets 200" 200 / -H "$LOGIN"
@@ -936,13 +807,13 @@ if start_server; then
   expect "api: behind auth" 403 /api/v1/portal.json
   expect "api: the event stream, its headers" 200 /api/v1/events -I -H "$LOGIN"
   expect "api: the event stream is behind auth" 403 /api/v1/events
-  lg_curl_backend /api/v1/events -sN -H "$LOGIN" >"$T_TMP/events" 2>/dev/null &
+  t_curl /api/v1/events -sN -H "$LOGIN" >"$T_TMP/events" 2>/dev/null &
   events=$!
   t_kill_later "$events"
   if wait_until 5 grep -q '^event: hello' "$T_TMP/events"; then
     ok "events: a stream starts with a hello"
     check "events: the hello has every feature" grep -q '"feature":"gamma"' "$T_TMP/events"
-    lg_feature_build alpha --force 2>/dev/null
+    build_one alpha --force 2>/dev/null
     if wait_until 5 grep -q '^data: {"feature":"alpha","state":"ok"' "$T_TMP/events"; then
       ok "events: a published build is an event"
     else
@@ -1064,7 +935,7 @@ else
 fi
 
 t_conf LISTEN=unix
-lg_load_config
+t_load_config
 if start_server; then
   case $(ls -l "$SOCKET_PATH") in
     srw-------*) ok "unix: the socket is mode 0600" ;;
@@ -1089,20 +960,10 @@ leftovers() {
   # shellcheck disable=SC2009  # pgrep cannot print the full command line portably
   ps -A -o pid,args | grep -e "$T_TMP" -e 'sleep 3117' | grep -v -e grep -e "tests/core.sh" || :
 }
-# serve_cli: `lookingglass serve`, by LG_SERVE_BIN under the shim's umask, or else by the shell: the shim routes
-# serve to the pinned binary, which smoke.sh runs end to end, so LG_IMPL=sh keeps the fallback tested. It execs, so
-# the pid is the supervisor's.
+# serve_cli: `lookingglass serve`, with a short wait for running builds in a handover. It execs, so the pid is its own.
 serve_cli() {
-  if [ -n "${LG_SERVE_BIN:-}" ]; then
-    beta_timeout_toml
-    umask 077
-    exec env LG_HANDOVER_DRAIN=2 "$LG_SERVE_BIN" serve
-  fi
-  exec env LG_IMPL=sh "$LG" serve
-}
-# server_pid: the process that answers HTTP: the shell supervisor's child, or the Rust serve itself.
-server_pid() {
-  if [ -n "${LG_SERVE_BIN:-}" ]; then echo "$serve"; else cat "$LG_STATE/http.pid"; fi
+  beta_timeout_toml
+  exec env LG_HANDOVER_DRAIN=2 "$LG" serve
 }
 start_serve() {
   (serve_cli) >>"$T_TMP/serve.log" 2>&1 &
@@ -1112,7 +973,7 @@ start_serve() {
 }
 
 t_conf
-lg_load_config
+t_load_config
 rm -rf "$LG_STATE/www" "$LG_STATE/build"
 make_site
 echo ok >"$LG_T/beta.mode"
@@ -1125,7 +986,7 @@ if start_serve; then
   esac
   expect "serve: no login is 403" 403 /
   wait_until 15 state_is alpha ok && wait_until 15 state_is beta ok && wait_until 15 state_is gamma fail
-  is "$(lg_feature_state alpha state)/$(lg_feature_state beta state)/$(lg_feature_state gamma state)" \
+  is "$(state_get alpha state)/$(state_get beta state)/$(state_get gamma state)" \
     ok/ok/fail "serve: every feature is built at start, a failing one included"
   expect "serve: a built feature is served" 200 /alpha/page -H "$LOGIN"
   expect "serve: the failed feature is 503, the portal is up" 503 /gamma/ -H "$LOGIN"
@@ -1165,12 +1026,10 @@ if start_serve; then
   check "serve: the slow build still holds its lock" test -d "$LG_STATE/build/beta.lock"
 
   # TERM in the middle of a long build: everything stops, nothing is left.
-  server=$(server_pid)
   kill -s TERM "$serve"
   wait_until 20 gone "$serve"
   wait "$serve" 2>/dev/null
   is "$?" 0 "serve: TERM is a clean stop (exit 0)"
-  check "serve: the server is gone after TERM" gone "$server"
   is "$(leftovers)" "" "serve: no process is left after TERM"
   check_fails "serve: serve.pid is removed" test -e "$LG_STATE/serve.pid"
   check_fails "serve: nothing answers any more" answers
@@ -1187,43 +1046,28 @@ if start_serve; then
   ok "serve: a stale serve.pid is replaced"
   is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: the lock names the new supervisor"
   check "serve: the feature whose build was stopped builds again" wait_until 10 state_is beta ok
-  if [ -n "${LG_SERVE_BIN:-}" ]; then
-    # No server of its own to die: a plain stop, and the next case starts afresh.
-    kill -s TERM "$serve"
-    wait_until 20 gone "$serve"
-    wait "$serve" 2>/dev/null
-    is "$?" 0 "serve: TERM again is a clean stop"
-  else
-    server=$(server_pid)
-    kill -s KILL "$server"
-    wait_until 10 gone "$serve"
-    wait "$serve" 2>/dev/null
-    is "$?" 1 "serve: exits 1 when the server dies"
-  fi
-  is "$(leftovers)" "" "serve: no process is left after the server died"
-  check_fails "serve: serve.pid is removed after the server died" test -e "$LG_STATE/serve.pid"
+  kill -s TERM "$serve"
+  wait_until 20 gone "$serve"
+  wait "$serve" 2>/dev/null
+  is "$?" 0 "serve: TERM again is a clean stop"
+  is "$(leftovers)" "" "serve: no process is left after it"
+  check_fails "serve: serve.pid is removed again" test -e "$LG_STATE/serve.pid"
 else
   fail "serve: a stale serve.pid is replaced; see the log below"
   cat "$T_TMP/serve.log"
 fi
 
-# SIGKILL of the supervisor orphans its server (the shell's) or a running build (the Rust serve's); the next start
-# must stop it.
+# SIGKILL of serve orphans a running build; the next start must stop it.
 if start_serve; then
-  if [ -n "${LG_SERVE_BIN:-}" ]; then
-    echo slow >"$LG_T/beta.mode"
-    wait_until 15 beta_building || fail "serve: the slow build started before the SIGKILL"
-    orphan=$(pgrep -f 'sleep 3117' | head -n 1)
-  else
-    orphan=$(cat "$LG_STATE/http.pid")
-  fi
+  echo slow >"$LG_T/beta.mode"
+  wait_until 15 beta_building || fail "serve: the slow build started before the SIGKILL"
+  orphan=$(pgrep -f 'sleep 3117' | head -n 1)
   kill -s KILL "$serve"
   wait "$serve" 2>/dev/null
   t_kill_later "$orphan"
   check "serve: SIGKILL leaves it running" kill -s 0 "$orphan"
   echo ok >"$LG_T/beta.mode"
-  [ -n "${LG_SERVE_BIN:-}" ] || sleep 3 # let a build that was running finish
-  if start_serve && { [ -n "${LG_SERVE_BIN:-}" ] || wait_until 15 new_server "$orphan"; }; then
+  if start_serve; then
     check "serve: what SIGKILL orphaned is stopped by the next start" wait_until 15 gone "$orphan"
     # A scheduled job that is still in its fingerprint command holds no lock. A lock on its feature then belongs
     # to another build (a hand-run one), and the stop must leave it and its tmp dir alone.
@@ -1234,24 +1078,20 @@ if start_serve; then
     else
       fail "serve: the scheduled fingerprint command started"
     fi
-    if [ -n "${LG_SERVE_BIN:-}" ]; then
-      # The binary's HUP is the handover (src/serve.rs): the job still in its fingerprint command outlasts the
-      # drain, is cancelled, and the process carries on as the same pid.
-      rm -f "$LG_STATE/reload.result"
-      fp_sleep=$(pgrep -f 'sleep 3117' | head -n 1)
-      kill -s HUP "$serve"
-      check "serve: HUP hands over" wait_until 30 grep -q '^ok ' "$LG_STATE/reload.result"
-      check "serve: to the same pid" kill -s 0 "$serve"
-      is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: which still holds the lock"
-      check "serve: the cancelled job's fingerprint command is stopped" wait_until 10 gone "$fp_sleep"
-      expect "serve: and serves" 200 /alpha/ -H "$LOGIN"
-      kill -s TERM "$serve"
-    else
-      kill -s HUP "$serve"
-    fi
+    # HUP is the handover (src/serve.rs): the job still in its fingerprint command outlasts the
+    # drain, is cancelled, and the process carries on as the same pid.
+    rm -f "$LG_STATE/reload.result"
+    fp_sleep=$(pgrep -f 'sleep 3117' | head -n 1)
+    kill -s HUP "$serve"
+    check "serve: HUP hands over" wait_until 30 grep -q '^ok ' "$LG_STATE/reload.result"
+    check "serve: to the same pid" kill -s 0 "$serve"
+    is "$(cat "$LG_STATE/serve.pid")" "$serve" "serve: which still holds the lock"
+    check "serve: the cancelled job's fingerprint command is stopped" wait_until 10 gone "$fp_sleep"
+    expect "serve: and serves" 200 /alpha/ -H "$LOGIN"
+    kill -s TERM "$serve"
     wait_until 20 gone "$serve"
     wait "$serve" 2>/dev/null
-    is "$?" 0 "serve: HUP is a clean stop too"
+    is "$?" 0 "serve: and TERM after a handover is a clean stop"
     is "$(leftovers)" "" "serve: no process is left at the end"
     is "$(cat "$LG_STATE/build/alpha.lock/pid" 2>/dev/null)" "$$" "serve: a stop leaves another build's lock alone"
     check "serve: and its tmp dir" test -d "$LG_STATE/www/alpha/tmp.held"
@@ -1267,18 +1107,11 @@ rm -rf "$LG_STATE/build/alpha.lock" "$LG_STATE/www/alpha/tmp.held"
 plain_fp
 
 # A box without the release, offline so that nothing can be fetched in its place: serve says so and exits 1.
-mkdir -p "$T_TMP/cache-nobin"
-ln -s "${LG_CACHE:-$T_ROOT/.cache}/node" "$T_TMP/cache-nobin/node"
 t_conf
-lg_load_config
-: >"$T_TMP/serve.log"
-(
-  unset LG_HTTP_BIN LG_RELEASE_BIN LG_SITE_BIN
-  LG_OFFLINE=1 LG_CACHE=$T_TMP/cache-nobin exec "$LG" serve
-) >>"$T_TMP/serve.log" 2>&1
+t_load_config
+LG_OFFLINE=1 LG_CACHE=$T_TMP/cache-nobin "$SHIM" serve >"$T_TMP/serve.log" 2>&1
 is "$?" 1 "serve: without the release, exits 1"
-check "serve: and says which build it needs" grep -q "lookingglass build $LG_RELEASE_BUILD .* is not installed" \
-  "$T_TMP/serve.log"
+check "serve: and says why" grep -q "LG_OFFLINE=1 forbids the download" "$T_TMP/serve.log"
 check_fails "serve: nothing answers" answers
 check_fails "serve: and serve.pid is gone" test -e "$LG_STATE/serve.pid"
 

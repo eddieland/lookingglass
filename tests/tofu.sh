@@ -12,24 +12,14 @@ LG_ROOT=$ROOT
 export LG_ROOT
 # shellcheck source=lib/util.sh
 . "$ROOT/lib/util.sh"
-# shellcheck source=lib/config.sh
-. "$ROOT/lib/config.sh"
 
 t_tmpdir
 t_conf
-lg_load_config
+t_load_config
 
-# The collector needs the pinned Node and the routes need the release's server. Reuse what the caller resolved,
-# else resolve them the way the CLI does.
-LG_CACHE=${LG_CACHE:-$ROOT/.cache}
-LG_BIN=${LG_BIN:-$ROOT/.bin}
-export LG_STATE LG_CACHE LG_BIN
-# shellcheck source=lib/versions.sh
-. "$ROOT/lib/versions.sh"
-# shellcheck source=lib/tools.sh
-. "$ROOT/lib/tools.sh"
-lg_tools_ensure
-export LG_NODE
+# The collector needs the pinned Node.
+t_tools
+t_lg
 
 FIX=$ROOT/tests/fixtures/tofu
 F=$ROOT/features/tofu
@@ -96,42 +86,26 @@ mkrun() {
   ' "$1/$2/runs/$3.json" "$2" "$3" "$_mr"
 }
 
-# ---- manifest ----
-# manifest KEY [VAR=VALUE…]: the manifest's value of KEY with those variables, and no other of the feature's keys,
-# in the environment: the core exports them from lookingglass.conf.
-manifest() {
-  _key=$1
-  shift
-  # shellcheck disable=SC2016  # expanded by the inner shell
-  env -u TOFU_DROP_DIR -u TOFU_INTERVAL "$@" F="$F" KEY="$_key" sh -c \
-    '. "$F/manifest"; eval "printf \"%s\" \"\${$KEY:-}\""'
+# ---- feature.toml ----
+resolved() { t_resolved tofu "$@"; }
+# listed [LINE...]: the features that are on under that config.
+listed() {
+  resolved NAME "$@" >/dev/null
+  LG_CONF=$T_TMP/resolved.conf "$LG" debug features | sed -n 's/^NAME=//p' | tr '\n' ' '
 }
-is "manifest: NAME" "$(manifest NAME)" tofu
-is "manifest: ROUTE" "$(manifest ROUTE)" /tofu
-is "manifest: SLASH=both" "$(manifest SLASH)" both
-is "manifest: ROOT_FILES" "$(manifest ROOT_FILES)" tofu.json
-is "manifest: no FINGERPRINT" "$(manifest FINGERPRINT)" ""
-is "manifest: no CSP of its own, so the portal's policy applies" "$(manifest CSP)" ""
-is "manifest: INTERVAL defaults to 60" "$(manifest INTERVAL)" 60
-is "manifest: INTERVAL follows TOFU_INTERVAL in the config" "$(manifest INTERVAL TOFU_INTERVAL=300)" 300
-is "manifest: an INTERVAL under 10 s is 10" "$(manifest INTERVAL TOFU_INTERVAL=3)" 10
-is "manifest: an INTERVAL that is not a number is 60" "$(manifest INTERVAL "TOFU_INTERVAL=1; rm")" 60
-is "manifest: off while TOFU_DROP_DIR is empty" "$(manifest ENABLED)" no
-is "manifest: on once it is set" "$(manifest ENABLED TOFU_DROP_DIR=/x TOFU_INTERVAL=30)" yes
-# shellcheck source=lib/features.sh
-. "$ROOT/lib/features.sh"
-is "a feature that is off is not listed: no link, no card, no route, no build" \
-  "$(lg_features | tr '\n' ' ')" "notes sessions status "
-cp "$LG_CONF" "$T_TMP/on.conf"
-echo "TOFU_DROP_DIR=/x" >>"$T_TMP/on.conf"
-# shellcheck disable=SC2016
-is "and is listed once the config sets its key" \
-  "$(LG_CONF=$T_TMP/on.conf "${SH:-sh}" -c '. "$1/lib/util.sh"; . "$1/lib/config.sh"; . "$1/lib/features.sh"
-    lg_load_config; lg_features' sh "$ROOT" | tr '\n' ' ')" "notes sessions status tofu "
-# shellcheck disable=SC2016
-is "also for a process that has only the environment the core left, under dash or sh" \
-  "$(env -i PATH="$PATH" LG_ROOT="$ROOT" TOFU_DROP_DIR=/x "${SH:-sh}" -c \
-    '. "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/features.sh"; lg_features' | tr '\n' ' ')" "notes sessions status tofu "
+is "feature.toml: route" "$(resolved ROUTE)" /tofu
+is "feature.toml: both spellings are served" "$(resolved SLASH)" both
+is "feature.toml: tofu.json at the root too" "$(resolved ROOT_FILES)" tofu.json
+is "feature.toml: no fingerprint" "$(resolved FINGERPRINT)" ""
+is "feature.toml: no CSP of its own, so the portal's policy applies" "$(resolved CSP)" ""
+is "feature.toml: every 60 s by default" "$(resolved INTERVAL)" 60
+is "feature.toml: TOFU_INTERVAL in the config decides" "$(resolved INTERVAL TOFU_INTERVAL=300)" 300
+is "feature.toml: an interval under 10 s is 10" "$(resolved INTERVAL TOFU_INTERVAL=3)" 10
+is "feature.toml: an interval that is not a number is 60" "$(resolved INTERVAL TOFU_INTERVAL=soon)" 60
+is "feature.toml: off while TOFU_DROP_DIR is empty" "$(resolved ENABLED)" no
+is "feature.toml: on once it is set" "$(resolved ENABLED TOFU_DROP_DIR=/x)" yes
+is "a feature that is off is not listed: no link, no card, no route, no build" "$(listed)" "notes sessions status "
+is "and is listed once the config sets its key" "$(listed TOFU_DROP_DIR=/x)" "notes sessions status tofu "
 
 # ---- the exporter's fixtures ----
 O=$T_TMP/fix
@@ -691,32 +665,29 @@ check "it opens one event stream, the portal's" sh -c \
 LG_FEATURES_DIR=$FAKE/features
 export LG_FEATURES_DIR
 # Not set up: the feature is off, so the portal has no card, no link and no route for it.
-check "lookingglass build without TOFU_DROP_DIR exits 0" "$ROOT/lookingglass" build
+check "lookingglass build without TOFU_DROP_DIR exits 0" "$LG" build
 check_fails "the landing page has no OpenTofu card or link" grep -qi 'tofu' "$LG_STATE/site/index.html"
 check_fails "nothing was built for it" test -e "$LG_STATE/www/tofu"
-check_fails "and it is not a feature, so the server has no route for it" sh -c '
-  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"
-  lg_load_config && lg_features | grep -qx tofu'
+check_fails "and it is not a feature, so the server has no route for it" \
+  sh -c '"$1" debug features | grep -qx NAME=tofu' sh "$LG"
 t_conf "TOFU_DROP_DIR=$FIX/drop" OPTIONAL_COLLECTORS=tofu STATUS_INTERVAL=2
-lg_load_config
+t_load_config
 LOGIN='Tailscale-User-Login: someone@example.com'
 req() {
   _rq_path=$1
   shift
-  lg_curl_backend "$_rq_path" -s -o "$T_TMP/body" -D "$T_TMP/head" -w '%{http_code}' "$@" 2>/dev/null
+  t_curl "$_rq_path" -s -o "$T_TMP/body" -D "$T_TMP/head" -w '%{http_code}' "$@" 2>/dev/null
 }
 head_has() { tr -d '\r' <"$T_TMP/head" | grep -qi -e "$1"; }
-check "lookingglass build with the tofu feature exits 0" "$ROOT/lookingglass" build
+check "lookingglass build with the tofu feature exits 0" "$LG" build
 check "the landing page has the card" grep -q 'data-feature="tofu" href="/tofu"' "$LG_STATE/site/index.html"
 check "with its line" grep -q 'State, plans and drift' "$LG_STATE/site/index.html"
-check "it is a feature, so the server routes it" sh -c '
-  . "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/config.sh"; . "$LG_ROOT/lib/features.sh"
-  lg_load_config && lg_features | grep -qx tofu'
-check "a second build" "$ROOT/lookingglass" build tofu
+check "it is a feature, so the server routes it" sh -c '"$1" debug features | grep -qx NAME=tofu' sh "$LG"
+check "a second build" "$LG" build tofu
 is "links every run file from the first instead of writing it again" \
   "$(find "$LG_STATE/www/tofu/versions" -name '*-*-*.json' -links 1 | grep -c .)" 0
 eq "tofu.json: the status check is on" "$LG_STATE/www/tofu/current/tofu.json" 'd.status_check' true
-"$ROOT/lookingglass" serve >"$T_TMP/serve.log" 2>&1 &
+"$LG" serve >"$T_TMP/serve.log" 2>&1 &
 t_kill_later $!
 n=0
 until [ "$(req /)" = 403 ] || [ "$n" -ge 60 ]; do
