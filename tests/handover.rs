@@ -9,6 +9,7 @@ mod hammer {
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
     use std::os::unix::fs::PermissionsExt as _;
     use std::os::unix::net::UnixStream;
+    use std::os::unix::process::CommandExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::sync::Arc;
@@ -664,5 +665,117 @@ mod hammer {
         stop(serve, &lg);
         assert_eq!(fs::metadata(&file).expect("still there").len(), 4001);
         assert!(!lg.root().join("lookingglass.log.1").exists());
+    }
+
+    /// A box whose updates are watched with little patience, as `serve_settling`.
+    fn serve_watched(lg: &Box_, settle: &str) -> Child {
+        let log = fs::File::create(lg.root().join("serve.log")).expect("the log");
+        lg.command(&["serve"])
+            .env("LG_SETTLE", settle)
+            .env("LG_WATCH_PATIENCE", "2")
+            .stdout(Stdio::null())
+            .stderr(log)
+            // A group of its own, as under launchd: one test stops it with SIGSTOP, which must not touch the group
+            // that the test runner, or a CI job, runs in.
+            .process_group(0)
+            .spawn()
+            .expect("serve starts")
+    }
+
+    /// Whether a watcher of this box's releases runs.
+    fn watched(lg: &Box_) -> bool {
+        let ps = Command::new("ps")
+            .args(["-A", "-o", "args="])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&ps.stdout)
+            .lines()
+            .any(|line| line.contains("watch-update") && line.contains(&lg.root().display().to_string()))
+    }
+
+    fn gone_within(serve: &mut Child, seconds: u64, lg: &Box_) -> std::process::ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            if let Some(status) = serve.try_wait().expect("waited") {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "it is stopped; the log:\n{}", lg.log());
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn a_release_that_freezes_at_once_is_killed_and_rejected() {
+        let lg = Box_::unix();
+        let mut serve = serve_watched(&lg, "600");
+        wait_for_answers(&Target::Unix(lg.socket()), &lg);
+        let binary = release(&lg, 900_001);
+        // Passes its selfcheck, then never answers.
+        fs::write(
+            &binary,
+            "#!/bin/sh\n[ \"$1\" = serve ] || exit 0\nwhile :; do sleep 1; done\n",
+        )
+        .expect("a release that freezes");
+        name_candidate(&lg, &binary);
+        signal("HUP", serve.id());
+        let status = gone_within(&mut serve, 30, &lg);
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(9),
+            "{}",
+            lg.log()
+        );
+        assert!(lg.root().join("releases/900001.rejected").exists());
+        assert_eq!(current(&lg), None, "a restart starts the version before it");
+        assert!(lg.log().contains("build 900001 has not answered for"), "{}", lg.log());
+        // What the service manager does next.
+        let serve = lg.serve();
+        wait_for_answers(&Target::Unix(lg.socket()), &lg);
+        stop(serve, &lg);
+    }
+
+    #[test]
+    fn a_release_that_freezes_after_its_probe_is_killed_too() {
+        let lg = Box_::unix();
+        let mut serve = serve_watched(&lg, "600");
+        wait_for_answers(&Target::Unix(lg.socket()), &lg);
+        name_candidate(&lg, &release(&lg, 900_001));
+        let outcome = lg.hup(serve.id());
+        assert!(outcome.starts_with("ok "), "{outcome}; the log:\n{}", lg.log());
+        thread::sleep(Duration::from_secs(4));
+        assert!(
+            serve.try_wait().expect("waited").is_none(),
+            "a healthy one is left alone; the log:\n{}",
+            lg.log()
+        );
+        assert!(watched(&lg), "and still watched");
+        signal("STOP", serve.id());
+        // A request to a stopped process takes its full 5 s to fail, three times.
+        gone_within(&mut serve, 40, &lg);
+        assert!(lg.root().join("releases/900001.rejected").exists());
+    }
+
+    #[test]
+    fn the_watch_ends_when_the_release_is_current_or_the_service_stops() {
+        let lg = Box_::unix();
+        let serve = serve_watched(&lg, "1");
+        wait_for_answers(&Target::Unix(lg.socket()), &lg);
+        name_candidate(&lg, &release(&lg, 900_001));
+        assert!(lg.hup(serve.id()).starts_with("ok "));
+        wait_for_current(&lg, "900001");
+        let ends = |what: &str| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while watched(&lg) {
+                assert!(Instant::now() < deadline, "{what}");
+                thread::sleep(Duration::from_millis(100));
+            }
+        };
+        ends("the watch ends once it is current");
+        // The next one is stopped while it is on trial.
+        name_candidate(&lg, &release(&lg, 900_002));
+        assert!(lg.hup(serve.id()).starts_with("ok "));
+        stop(serve, &lg);
+        ends("the watch ends with the service");
+        assert!(!lg.root().join("releases/900002.rejected").exists());
     }
 }

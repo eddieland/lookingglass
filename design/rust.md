@@ -257,8 +257,11 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 - **`update rollback`** marks the running release rejected and moves `current` before it hands over, so a restart
   starts the earlier release even if the handover is refused. `update apply` refuses a tried or rejected build unless
   given `--retry`.
-- **Known gaps.** A release that hangs so badly that it never runs its own probe is not caught: nothing outside it is
-  watching. `.run/` has no `layout` number yet; the first change of a file's meaning must add it.
+- **The watch.** A release that freezes cannot say so, so the old version leaves a watcher behind before the exec
+  (`src/watcher.rs`), which runs the old version's own code. If the live address gives no answer for 45 s before the
+  release is current, it marks the release rejected and kills the service, and the service manager starts the release
+  before it. A freeze after that first minute is not caught.
+- **Known gap.** `.run/` has no `layout` number yet; the first change of a file's meaning must add it.
 
 **As built in PR 16.** The timer is in `src/updater.rs`. It reads the releases page's redirect and not the API, so
 there is no rate limit to count against. The first look comes one interval after a start. `notify` and `apply` differ
