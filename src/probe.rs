@@ -87,6 +87,15 @@ pub async fn ask(listen: &Listen, config: &Config, features: &[Feature]) -> Vec<
     checks
 }
 
+/// Whether the server at `listen` answers an allowed login's request for `/` at all.
+pub async fn answers(listen: &Listen, config: &Config) -> bool {
+    let login = config
+        .allowed_logins()
+        .find(|login| !login.is_empty())
+        .unwrap_or_default();
+    status(listen, "GET", "/", &[("Tailscale-User-Login", login)]).await == Some(200)
+}
+
 async fn judge(
     listen: &Listen,
     method: &str,

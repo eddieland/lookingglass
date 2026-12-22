@@ -217,7 +217,7 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
             } else {
                 "got SIGHUP, handing over"
             });
-            match handover(config, features, state, &mut jobs, server, &mut signals).await {
+            match handover(config, features, &setup.exe, &mut jobs, server, &mut signals).await {
                 Handover::Refused(serving) => {
                     server = serving;
                     if let Some(build) = offered {
@@ -414,11 +414,12 @@ enum Handover {
 async fn handover(
     config: &Config,
     features: &[Feature],
-    state: &Path,
+    exe: &Path,
     jobs: &mut Jobs<'_>,
     server: Server,
     signals: &mut web::Signals,
 ) -> Handover {
+    let state = config.state();
     let refuse = |server, reason: &str| {
         log(&format!("handover refused: {reason}"));
         replace(&state.join("reload.result"), &format!("refused: {reason}\n"));
@@ -458,6 +459,18 @@ async fn handover(
         bound.close();
         return Handover::Stop(0);
     }
+    // Before the exec: if the new process dies at once, the old version that comes back must not retry it.
+    let applied = Releases::of(&candidate).filter(|(releases, build)| releases.current() != Some(*build));
+    if let Some((releases, build)) = &applied {
+        if let Err(error) = releases.mark(*build, Mark::Tried) {
+            let server = Server::start(config, features, bound);
+            return refuse(server, &format!("cannot mark build {build} as tried: {error}"));
+        }
+        // Also before the listener is made to survive an exec: the watcher must not hold it.
+        if let Err(error) = crate::watcher::start(exe, &candidate) {
+            log(&format!("nothing watches this update: {error}"));
+        }
+    }
     let variables = match bound.keep_across_exec() {
         Ok(variables) => variables,
         Err(error) => {
@@ -465,15 +478,6 @@ async fn handover(
             return refuse(server, &format!("the listener cannot be handed over: {error}"));
         }
     };
-    // Before the exec: if the new process dies at once, the old version that comes back must not retry it.
-    let applied = Releases::of(&candidate).filter(|(releases, build)| releases.current() != Some(*build));
-    if let Some((releases, build)) = &applied
-        && let Err(error) = releases.mark(*build, Mark::Tried)
-    {
-        bound.close_on_exec();
-        let server = Server::start(config, features, bound);
-        return refuse(server, &format!("cannot mark build {build} as tried: {error}"));
-    }
     log(&format!("exec {} serve", candidate.display()));
     {
         use std::io::Write as _;
@@ -678,6 +682,11 @@ pub fn hands_over_on_hup(pid: &str) -> bool {
             .is_some_and(|name| name.to_string_lossy().ends_with("sh"));
         args.contains("lookingglass serve") && !shell
     })
+}
+
+/// Whether `pid` is `binary serve`.
+pub fn runs(pid: &str, binary: &Path) -> bool {
+    args_of(pid).is_some_and(|args| args.ends_with(&format!("{} serve", binary.display())))
 }
 
 /// The program `pid` runs, by its absolute path. `None` when it is gone or was started by another kind of path.

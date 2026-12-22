@@ -167,6 +167,13 @@ pub enum DebugCommand {
     /// The parts of `install`.
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// Watch the service while an update settles, and stop it if it freezes: `serve` starts this before a handover.
+    WatchUpdate {
+        /// The service.
+        pid: String,
+        /// The release it is about to run.
+        binary: std::path::PathBuf,
+    },
     /// Build one feature as the scheduler does and print the result word; exit as `lg_feature_build` returns.
     BuildFeature {
         /// The feature.
@@ -272,6 +279,12 @@ where
         }
         Some(Command::Debug(DebugCommand::Features { all })) => {
             return coded(debug_features(places, all, cli.json, out, err), err);
+        }
+        Some(Command::Debug(DebugCommand::WatchUpdate { pid, binary })) => {
+            return match config::load(places) {
+                Ok(config) => crate::watcher::run(&config, &pid, &binary),
+                Err(error) => fail(err, &error.to_string()),
+            };
         }
         Some(Command::Debug(DebugCommand::BuildFeature { name, force })) => {
             return coded(build_feature(places, &name, force, out, err), err);
