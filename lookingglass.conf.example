@@ -50,7 +50,7 @@ STATUS_FILE=
 
 # Updating itself (design/rust.md, "The timer"). off: never looks. notify: asks this repository's releases page every
 # five minutes and says on /status when a newer signed release exists. apply: also installs it and hands over
-# without downtime. Leave apply off until the supervised trial in design/rust.md has passed on this box.
+# without downtime.
 AUTO_UPDATE=off
 
 # /sessions: the Claude sessions on this box and their process trees (design/visibility.md).
