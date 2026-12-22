@@ -46,7 +46,7 @@ cmd=${1:-help}
 #
 # An applied release newer than the pin (`update apply`, lib/release.sh) stands in for the pinned one. It also takes
 # `build`: the shell's would use this checkout's features and not the release's own.
-LG_PORTED='status logs doctor serve reload selfcheck update'
+LG_PORTED='install uninstall start stop restart status logs doctor serve reload selfcheck update'
 [ "$cmd" != serve ] || [ "${LG_IMPL:-}" = sh ] || lg_release_guard
 lg_applied=$(lg_release_current)
 [ -z "$lg_applied" ] || LG_PORTED="$LG_PORTED build"
@@ -69,14 +69,15 @@ if [ "$lg_impl" = rust ] && [ -n "$lg_applied" ]; then
   exec "$LG_RELEASES/$lg_applied/lookingglass" "$@"
 fi
 if [ "$lg_impl" = rust ]; then
-  # Before asking whether the binary is there: after a pull has moved the pin it is not, and these three need it.
+  # Before asking whether the binary is there: after a pull has moved the pin it is not, and these need it. The
+  # commands left out must work with no network, so they fall back to the shell.
   # serve's builds also need the pinned Node, which the binary does not fetch.
   case $cmd in
     serve | reload)
       lg_load_config
       lg_tools_ensure
       ;;
-    update) _lg_release_ensure || exit 1 ;;
+    install | update) _lg_release_ensure || exit 1 ;;
   esac
   lg_rust=$(lg_release_bin)
   if [ -n "$lg_rust" ] && [ -x "$lg_rust" ]; then
