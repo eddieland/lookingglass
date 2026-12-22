@@ -260,6 +260,14 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
 - **Known gaps.** A release that hangs so badly that it never runs its own probe is not caught: nothing outside it is
   watching. `.run/` has no `layout` number yet; the first change of a file's meaning must add it.
 
+**As built in PR 16.** The timer is in `src/updater.rs`. It reads the releases page's redirect and not the API, so
+there is no rate limit to count against. The first look comes one interval after a start. `notify` and `apply` differ
+only in what they do with a newer release, and `apply` goes through the same handover as `reload`. A release whose
+handover is refused is marked tried, so the timer does not offer it again every five minutes. While a release is on
+trial, the timer waits. A development build (build 0) never replaces itself. `<state>/update.state` holds a fixed
+word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` can be set, and
+stays off until the supervised trial has passed.
+
 ## Distribution and trust
 
 - **Build.** The template's `release.yml`, cut to `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`, with

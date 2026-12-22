@@ -35,6 +35,8 @@ phone).
 - Never enable `tailscale funnel`. The HTTP server never listens on `0.0.0.0` or a public interface.
 - Every route is read-only. No endpoint may change state or trigger an action. A future action endpoint needs a design
   note in this repo and an auth review before any code.
+- The service may replace itself with a verified release, on a timer or a signal. No route may trigger or influence
+  an update.
 - The status page never shows content from mail, news digests or notes: only states, timestamps and counts.
 - Pages beyond the status page may show names, and each follows [design/visibility.md](design/visibility.md).
   `/sessions`: fixed words, times, counts, allow-listed names and, when `SESSIONS_NAMES` is on, a shape-checked

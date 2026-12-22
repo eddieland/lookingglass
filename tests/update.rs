@@ -19,7 +19,9 @@ mod loopback {
     use std::sync::{Arc, Mutex};
     use std::thread;
 
+    use lookingglass::releases::{Mark, Releases};
     use lookingglass::update::{self, Error, Source};
+    use lookingglass::updater::{self, Found, Mode};
     use sha2::{Digest as _, Sha256};
 
     const SUMS_53: &str = include_str!("fixtures/release-53/SHA256SUMS");
@@ -199,9 +201,13 @@ mod loopback {
         assert!(stdout(&output).contains("LG_UPDATE_URL may only be http://127.0.0.1:<port>"));
     }
 
-    const TARGET: &str = "aarch64-apple-darwin";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-    const NAME: &str = "lookingglass-60-aarch64-apple-darwin";
+    /// The top directory of build 60's tarball for this machine.
+    fn name() -> String {
+        update::tarball(60, update::TARGET)
+            .trim_end_matches(".tar.gz")
+            .to_owned()
+    }
 
     /// A stand-in for a release's binary, which reports `build` and `commit`.
     fn program(build: u64, commit: &str, dirty: bool) -> String {
@@ -237,16 +243,21 @@ mod loopback {
     fn good() -> Vec<u8> {
         let binary = program(60, COMMIT, false);
         tarball(&[
-            (&format!("{NAME}/"), tar::EntryType::Directory, 0o755, ""),
-            (&format!("{NAME}/lookingglass"), tar::EntryType::Regular, 0o755, &binary),
+            (&format!("{}/", name()), tar::EntryType::Directory, 0o755, ""),
             (
-                &format!("{NAME}/share/VERSION"),
+                &format!("{}/lookingglass", name()),
+                tar::EntryType::Regular,
+                0o755,
+                &binary,
+            ),
+            (
+                &format!("{}/share/VERSION", name()),
                 tar::EntryType::Regular,
                 0o644,
                 &stamp(&binary),
             ),
             (
-                &format!("{NAME}/share/page.html"),
+                &format!("{}/share/page.html", name()),
                 tar::EntryType::Regular,
                 0o666,
                 "page",
@@ -254,27 +265,33 @@ mod loopback {
         ])
     }
 
-    /// Publishes `sent` as build 60, with `signed`'s checksum signed by a new key, and stages it into `releases`.
-    fn stage(signed: &[u8], sent: &[u8], releases: &Path) -> Result<PathBuf, Error> {
+    /// Publishes `sent` as build 60, with `signed`'s checksum signed by a new key.
+    fn publish(signed: &[u8], sent: &[u8]) -> (Server, Source, minisign_verify::PublicKey) {
         let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).expect("a key");
         let digest = Sha256::digest(signed).iter().fold(String::new(), |mut hex, byte| {
             write!(hex, "{byte:02x}").expect("a string takes it");
             hex
         });
-        let sums = format!("{digest}  {NAME}.tar.gz\n");
+        let sums = format!("{digest}  {}\n", update::tarball(60, update::TARGET));
         let comment = format!("lookingglass build=60 commit={COMMIT}");
         let signature = minisign::sign(Some(&pair.pk), &pair.sk, sums.as_bytes(), Some(&comment), None)
             .expect("a signature")
             .into_string();
         let mut routes = Server::routes(60, &sums, &signature);
         routes.insert(
-            format!("/download/build-60/{NAME}.tar.gz"),
+            format!("/download/build-60/{}", update::tarball(60, update::TARGET)),
             ("200 OK", String::new(), sent.to_vec()),
         );
         let server = Server::start(routes);
         let source = Source::loopback(&server.url).expect("a loopback URL");
         let key = minisign_verify::PublicKey::from_base64(&pair.pk.to_base64()).expect("the key");
-        let release = source.latest(&[key], TARGET).expect("the release is signed");
+        (server, source, key)
+    }
+
+    /// [`publish`], then stages the release into `releases`.
+    fn stage(signed: &[u8], sent: &[u8], releases: &Path) -> Result<PathBuf, Error> {
+        let (_server, source, key) = publish(signed, sent);
+        let release = source.latest(&[key], update::TARGET).expect("the release is signed");
         source.stage(&release, releases)
     }
 
@@ -317,7 +334,7 @@ mod loopback {
         served.push(0);
         assert_eq!(
             stage(&good(), &served, dir.path()),
-            Err(Error::BadChecksum(format!("{NAME}.tar.gz")))
+            Err(Error::BadChecksum(format!("{}.tar.gz", name())))
         );
         nothing_in(dir.path());
     }
@@ -328,8 +345,8 @@ mod loopback {
         let root = tempfile::tempdir().expect("a directory");
         let releases = root.path().join("releases");
         let absolute = root.path().join("absolute").display().to_string();
-        let inside = format!("{NAME}/link");
-        let climbs = format!("{NAME}/../../escaped");
+        let inside = format!("{}/link", name());
+        let climbs = format!("{}/../../escaped", name());
         for (name, kind) in [
             (inside.as_str(), tar::EntryType::Symlink),
             (inside.as_str(), tar::EntryType::Link),
@@ -364,10 +381,15 @@ mod loopback {
             program(60, COMMIT, true),
             "#!/bin/sh\nexit 1\n".to_owned(),
         ] {
-            let bytes = tarball(&[(&format!("{NAME}/lookingglass"), tar::EntryType::Regular, 0o755, &body)]);
+            let bytes = tarball(&[(
+                &format!("{}/lookingglass", name()),
+                tar::EntryType::Regular,
+                0o755,
+                &body,
+            )]);
             assert_eq!(
                 stage(&bytes, &bytes, dir.path()),
-                Err(Error::BadBinary(format!("{NAME}.tar.gz"))),
+                Err(Error::BadBinary(format!("{}.tar.gz", name()))),
                 "{body}"
             );
             nothing_in(dir.path());
@@ -378,8 +400,8 @@ mod loopback {
     fn a_release_without_its_own_share_is_refused() {
         let dir = tempfile::tempdir().expect("a directory");
         let binary = program(60, COMMIT, false);
-        let program_at = format!("{NAME}/lookingglass");
-        let stamp_at = format!("{NAME}/share/VERSION");
+        let program_at = format!("{}/lookingglass", name());
+        let stamp_at = format!("{}/share/VERSION", name());
         let regular = tar::EntryType::Regular;
         let without = tarball(&[(&program_at, regular, 0o755, &binary)]);
         let another = tarball(&[
@@ -389,7 +411,7 @@ mod loopback {
         for bytes in [without, another] {
             assert_eq!(
                 stage(&bytes, &bytes, dir.path()),
-                Err(Error::BadShare(format!("{NAME}.tar.gz")))
+                Err(Error::BadShare(format!("{}.tar.gz", name())))
             );
             nothing_in(dir.path());
         }
@@ -463,5 +485,109 @@ mod loopback {
             !String::from_utf8_lossy(&said.stderr).contains("not from this build"),
             "{said:?}"
         );
+    }
+
+    #[test]
+    fn a_look_applies_only_a_newer_unmarked_release_and_only_when_told_to() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let releases = Releases::new(dir.path().join("releases"));
+        let (_server, source, key) = publish(&good(), &good());
+        let keys = [key];
+        let look = |running, mode| updater::look(&source, &keys, running, mode, &releases, |_| Ok(()));
+        assert_eq!(look(60, Mode::Apply), Found::Current(60));
+        assert_eq!(look(61, Mode::Apply), Found::Current(60), "never backwards");
+        assert_eq!(look(59, Mode::Notify), Found::Available(60));
+        assert_eq!(look(0, Mode::Apply), Found::Available(60), "a development build stays");
+        nothing_in(releases.dir());
+        fs::create_dir_all(releases.dir()).expect("releases");
+        for mark in [Mark::Tried, Mark::Rejected] {
+            releases.mark(60, mark).expect("marked");
+            assert_eq!(look(59, Mode::Apply), Found::Held(60));
+            releases.unmark(60);
+        }
+        nothing_in(releases.dir());
+        let no_node = updater::look(
+            &source,
+            &keys,
+            59,
+            Mode::Apply,
+            &releases,
+            |_| Err("no Node".to_owned()),
+        );
+        assert_eq!(no_node, Found::Failed("no Node".to_owned()));
+        assert_eq!(look(59, Mode::Apply), Found::Staged(60, releases.binary(60)));
+        let other = updater::look(
+            &source,
+            &update::keys().expect("the committed keys"),
+            59,
+            Mode::Apply,
+            &releases,
+            |_| Ok(()),
+        );
+        assert!(matches!(other, Found::Failed(_)), "signed by another key: {other:?}");
+    }
+
+    /// Runs `serve` with `AUTO_UPDATE=mode` and a look every second for `seconds`, and returns its portal.json.
+    fn portal_after(server: &Server, mode: &str, until: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path();
+        for name in ["vault", "features"] {
+            fs::create_dir(root.join(name)).expect(name);
+        }
+        let conf = format!(
+            "ALLOWED_LOGINS=a@example.com\nVAULT_PATH={0}/vault\nLISTEN=unix\nSOCKET_PATH={0}/s\nAUTO_UPDATE={mode}\n",
+            root.display()
+        );
+        fs::write(root.join("lookingglass.conf"), conf).expect("the config");
+        let mut serve = Command::new(env!("CARGO_BIN_EXE_lookingglass"))
+            .arg("serve")
+            .env("LG_ROOT", env!("CARGO_MANIFEST_DIR"))
+            .env("LG_CONF", root.join("lookingglass.conf"))
+            .env("LG_STATE", root.join("state"))
+            .env("LG_FEATURES_DIR", root.join("features"))
+            .env("LG_RELEASES", root.join("releases"))
+            .env("LG_UPDATE_URL", &server.url)
+            .env("LG_UPDATE_EVERY", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("serve starts");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let portal = loop {
+            thread::sleep(std::time::Duration::from_millis(200));
+            let output = Command::new("curl")
+                .args(["-s", "-H", "Tailscale-User-Login: a@example.com", "--unix-socket"])
+                .arg(root.join("s"))
+                .arg("http://x/api/v1/portal.json")
+                .output()
+                .expect("curl runs");
+            let portal = serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
+            if until(&portal) || std::time::Instant::now() > deadline {
+                break portal;
+            }
+        };
+        serve.kill().expect("killed");
+        serve.wait().expect("waited");
+        portal
+    }
+
+    #[test]
+    fn serve_looks_when_told_to_and_makes_no_request_when_off() {
+        let server = Server::release(53, SUMS_53, SIG_53);
+        let started = std::time::Instant::now();
+        let portal = portal_after(&server, "off", |portal| {
+            portal.is_object() && started.elapsed() > std::time::Duration::from_secs(3)
+        });
+        assert_eq!(portal["update"], "off");
+        assert!(portal["update_check"].is_null());
+        assert!(server.requests.lock().expect("lock").is_empty(), "off asks nobody");
+
+        let portal = portal_after(&server, "notify", |portal| {
+            portal["update_check"]["checked_at"].is_string()
+        });
+        assert_eq!(portal["update"], "notify");
+        assert_eq!(portal["update_check"]["latest"], 53, "{portal}");
+        let word = portal["update_check"]["state"].as_str().unwrap_or_default().to_owned();
+        assert!(["current", "available"].contains(&word.as_str()), "{portal}");
     }
 }

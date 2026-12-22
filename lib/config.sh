@@ -46,6 +46,7 @@ lg_load_config() {
   VAULT_PATH=$HOME/vault
   EXCLUDE="digests/ .obsidian/ .trash/ templates/"
   LISTEN=auto
+  AUTO_UPDATE=off
   SOCKET_PATH=$HOME/.local/state/lookingglass/caddy.sock
   PORT=8484
   TS_HTTPS_PORT=443
@@ -102,6 +103,10 @@ lg_load_config() {
     auto | unix | tcp) ;;
     *) lg_die "LISTEN must be auto, unix or tcp in $LG_CONF (got '$LISTEN')" ;;
   esac
+  case $AUTO_UPDATE in
+    off | notify | apply) ;;
+    *) lg_die "AUTO_UPDATE must be off, notify or apply in $LG_CONF (got '$AUTO_UPDATE')" ;;
+  esac
   _lg_conf_int PORT "$PORT"
   _lg_conf_int TS_HTTPS_PORT "$TS_HTTPS_PORT"
   [ "$PORT" -le 65535 ] || lg_die "PORT must be at most 65535 in $LG_CONF (got '$PORT')"
@@ -124,7 +129,8 @@ lg_load_config() {
     lg_die "SOCKET_PATH in $LG_CONF is longer than 103 bytes, the limit for a unix socket"
 
   export LG_CONF LG_STATE LG_CACHE LG_BIN ALLOWED_LOGINS VAULT_PATH EXCLUDE LISTEN SOCKET_PATH PORT \
-    TS_HTTPS_PORT NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE DISK_WARN_PERCENT DISK_FAIL_PERCENT VAULT_SYNC_WARN_HOURS \
+    AUTO_UPDATE TS_HTTPS_PORT \
+    NOTES_INTERVAL STATUS_INTERVAL SITE_TITLE DISK_WARN_PERCENT DISK_FAIL_PERCENT VAULT_SYNC_WARN_HOURS \
     OPTIONAL_COLLECTORS STATUS_FILE SESSIONS_USERS SESSIONS_NAMES SESSIONS_INTERVAL TOFU_DROP_DIR TOFU_INTERVAL
 }
 

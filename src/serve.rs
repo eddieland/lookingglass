@@ -39,6 +39,7 @@ use crate::config::Config;
 use crate::feature::Feature;
 use crate::process;
 use crate::releases::{Mark, Releases};
+use crate::updater::{Found, Mode, Record, Timer};
 use crate::web;
 
 /// How often the scheduler looks at its builds and the clock.
@@ -62,6 +63,10 @@ pub struct Setup {
     pub exe: PathBuf,
     /// The environment the builds see on top of this process's: [`crate::cli`]'s `build_env`.
     pub env: Vec<(OsString, OsString)>,
+    /// Where applied releases go.
+    pub releases: Releases,
+    /// Where Node is, for a release that pins another one.
+    pub cache: PathBuf,
 }
 
 /// How long a release that was handed over to must run, once it has passed its probe, before it becomes `current`.
@@ -101,26 +106,22 @@ pub fn run(config: &Config, features: &[Feature], setup: &Setup) -> u8 {
     code
 }
 
-async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Path) -> u8 {
+/// Makes everything ready and listens: where, the listener, the signals, and whether an earlier version handed over.
+async fn start(
+    config: &Config,
+    features: &[Feature],
+    setup: &Setup,
+    state: &Path,
+) -> Result<(web::Listen, web::Bound, web::Signals, bool), String> {
     // First, before any thread starts: listenfd takes its variables out of the environment.
-    let listen = match web::Listen::from_config(config) {
-        Ok(listen) => listen,
-        Err(message) => {
-            log(&message);
-            return 1;
-        }
-    };
+    let listen = web::Listen::from_config(config)?;
     let handed_over = web::handed_over();
     let inherited = inherited(&listen);
     // Watched from here on, so a signal during the start is kept and acted on once it is done.
-    let mut signals = match web::Signals::new() {
-        Ok(signals) => signals,
-        Err(error) => {
-            log(&format!("cannot watch for signals: {error}"));
-            return 1;
-        }
-    };
+    let signals = web::Signals::new().map_err(|error| format!("cannot watch for signals: {error}"))?;
     replace(&state.join("serve.started"), &format!("{}\n", now()));
+    let build = crate::version::BuildInfo::current().build;
+    replace(&state.join("serve.build"), &format!("{build}\n"));
     if let Err(error) = crate::render::site(&setup.root, state, config, features) {
         log(&format!(
             "the portal site could not be built; serving what is already there: {error}"
@@ -130,13 +131,7 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
 
     let bound = match inherited {
         Some(bound) => bound,
-        None => match bind(&listen).await {
-            Ok(bound) => bound,
-            Err(message) => {
-                log(&message);
-                return 1;
-            }
-        },
+        None => bind(&listen).await?,
     };
     let how = if handed_over { "handed over" } else { "serving" };
     match &listen {
@@ -147,19 +142,51 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
         )),
         web::Listen::Tcp(port) => log(&format!("{how} on 127.0.0.1:{port} (pid {})", std::process::id())),
     }
+    Ok((listen, bound, signals, handed_over))
+}
 
+async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Path) -> u8 {
+    let (listen, bound, mut signals, handed_over) = match start(config, features, setup, state).await {
+        Ok(started) => started,
+        Err(message) => {
+            log(&message);
+            return 1;
+        }
+    };
     let mut server = Server::start(config, features, bound);
     let mut jobs = Jobs::new(features, setup, state);
     let mut probing = handed_over;
     // Set while this is an applied release that is not `current` yet: when it may become it.
     let applied = Releases::of(&setup.exe);
     let mut settled: Option<Instant> = None;
+    let mut timer = Timer::new(config, setup.releases.clone(), setup.cache.clone());
+    if timer.mode() != Mode::Off {
+        log(&format!(
+            "AUTO_UPDATE={}: looking for newer releases",
+            timer.mode().word()
+        ));
+    }
+    let mut looking = Box::pin(timer.next());
+    // The release the timer has just named in `reload.candidate`.
+    let mut offered: Option<u64> = None;
     let probe = self_probe(&listen, config, features);
     tokio::pin!(probe);
     loop {
         let signal = tokio::select! {
             signal = signals.next() => signal,
             () = jobs.schedule() => "",
+            // Not while this process is on trial itself: it must become current, or not, first.
+            found = &mut looking, if !probing && settled.is_none() => {
+                drop(looking);
+                timer.record(state, &found);
+                looking = Box::pin(timer.next());
+                let Found::Staged(build, binary) = found else {
+                    continue;
+                };
+                replace(&state.join("reload.candidate"), &format!("{}\n", binary.display()));
+                offered = Some(build);
+                "HUP"
+            }
             () = until(settled), if settled.is_some() => {
                 settled = None;
                 make_current(applied.as_ref());
@@ -168,10 +195,7 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
             passed = &mut probe, if probing => {
                 probing = false;
                 if passed {
-                    settled = applied
-                        .as_ref()
-                        .filter(|(releases, build)| releases.current() != Some(*build))
-                        .map(|_| Instant::now() + settle());
+                    settled = begin_trial(applied.as_ref(), state);
                     continue;
                 }
                 log("stopping: the process a handover started must pass its probe");
@@ -183,10 +207,19 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
             }
         };
         if signal == "HUP" {
-            log("got SIGHUP, handing over");
+            let offered = offered.take();
+            log(if offered.is_some() {
+                "handing over to the new release"
+            } else {
+                "got SIGHUP, handing over"
+            });
             match handover(config, features, state, &mut jobs, server, &mut signals).await {
                 Handover::Refused(serving) => {
                     server = serving;
+                    if let Some(build) = offered {
+                        // Not again in five minutes: `update apply --retry` is the way to insist.
+                        let _ignored = setup.releases.mark(build, Mark::Tried);
+                    }
                     continue;
                 }
                 Handover::Stop(code) => return code,
@@ -219,6 +252,16 @@ fn inherited(listen: &web::Listen) -> Option<web::Bound> {
             None
         }
     }
+}
+
+/// The probe has passed. If this is an applied release that is not `current` yet: when it may become it.
+fn begin_trial(applied: Option<&(Releases, u64)>, state: &Path) -> Option<Instant> {
+    let (releases, build) = applied?;
+    if releases.current() == Some(*build) {
+        return None;
+    }
+    Record::applied(state);
+    Some(Instant::now() + settle())
 }
 
 /// Makes the applied release this process is the one a restart starts.
@@ -568,7 +611,7 @@ fn write_new(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Writes `file` through a temporary file and one rename.
-fn replace(file: &Path, text: &str) {
+pub(crate) fn replace(file: &Path, text: &str) {
     let temporary = file.with_extension(format!("tmp.{}", std::process::id()));
     if fs::write(&temporary, text).is_ok() && fs::rename(&temporary, file).is_err() {
         let _ignored = fs::remove_file(&temporary);

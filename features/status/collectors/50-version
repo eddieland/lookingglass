@@ -1,0 +1,12 @@
+#!/bin/sh
+# Which build serves the portal? serve writes its number under $LG_STATE as it starts.
+set -eu
+: "${LG_STATE:?}"
+
+build=
+if [ -r "$LG_STATE/serve.build" ]; then read -r build <"$LG_STATE/serve.build" || :; fi
+case $build in
+'' | *[!0-9]* | ????????????*) value='"unknown"' ;;
+*) value="$build,\"unit\":\"build\"" ;;
+esac
+printf '{"id":"version","group":"portal","label":"Version","state":"ok","value":%s}\n' "$value"

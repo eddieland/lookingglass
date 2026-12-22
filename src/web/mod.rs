@@ -78,6 +78,7 @@ struct Mount {
 pub struct Site {
     state: PathBuf,
     transport: &'static str,
+    update: crate::updater::Mode,
     mounts: Vec<Mount>,
     auth: Box<dyn Auth>,
     events: events::Hub,
@@ -124,12 +125,14 @@ const ERROR: Policy<'static> = Policy {
 impl Site {
     /// The site for this config and these features (the ones that are on).
     pub fn new(config: &Config, features: &[Feature]) -> Self {
-        Self::with_auth(
+        let mut site = Self::with_auth(
             config.state(),
             crate::status::listen_mode(config),
             features,
             Box::new(TailscaleHeader::new(config.allowed_logins())),
-        )
+        );
+        site.update = crate::updater::Mode::of(config);
+        site
     }
 
     /// The site with another auth check. `transport` is what `/api/v1/portal.json` reports.
@@ -157,6 +160,7 @@ impl Site {
         Self {
             state: state.to_path_buf(),
             transport,
+            update: crate::updater::Mode::Off,
             mounts,
             auth,
             events: events::Hub::new(state, names),
@@ -276,6 +280,7 @@ impl Site {
             let portal = api::portal(
                 &self.state,
                 self.transport,
+                self.update,
                 &names,
                 &crate::version::BuildInfo::current(),
             );

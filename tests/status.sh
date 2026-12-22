@@ -379,6 +379,30 @@ echo "12; rm -rf $MARK" >"$LG_STATE/serve.pid"
 is "service: a pid file that is not a number is stopped" "$("$C/40-service")" \
   '{"id":"service","group":"portal","label":"Service","state":"fail","value":"stopped"}'
 
+row_version='{"id":"version","group":"portal","label":"Version","state":"ok","value":'
+rm -f "$LG_STATE/serve.build"
+is "version: unknown before serve has said" "$("$C/50-version")" "$row_version\"unknown\"}"
+echo 62 >"$LG_STATE/serve.build"
+is "version: the build that serves" "$("$C/50-version")" "$row_version"'62,"unit":"build"}'
+echo '62","x":"' >"$LG_STATE/serve.build"
+is "version: anything but a number is unknown" "$("$C/50-version")" "$row_version\"unknown\"}"
+
+row_update='{"id":"update","group":"portal","label":"Updates","state":'
+is "update: off by default" "$("$C/60-update")" "$row_update"'"ok","value":"off"}'
+is "update: waiting before the first look" "$(AUTO_UPDATE=notify "$C/60-update")" "$row_update"'"ok","value":"waiting"}'
+for _pair in current:ok:current available:ok:available applying:ok:applying held:warn:held failed:warn:check_failed; do
+  IFS=: read -r _word _state _value <<PAIR
+$_pair
+PAIR
+  printf 'state=%s\nchecked_at=2026-12-21T23:54:50Z\nlatest=70\napplied_at=\n' "$_word" >"$LG_STATE/update.state"
+  is "update: $_word" "$(AUTO_UPDATE=apply "$C/60-update")" \
+    "$row_update\"$_state\",\"value\":\"$_value\",\"at\":\"2026-12-21T23:54:50Z\"}"
+done
+printf 'state=/home/x"\nchecked_at=","y":"\n' >"$LG_STATE/update.state"
+is "update: nothing from the file but its words and a time" "$(AUTO_UPDATE=apply "$C/60-update")" \
+  "$row_update"'"ok","value":"waiting"}'
+rm -f "$LG_STATE/update.state" "$LG_STATE/serve.build"
+
 SF=$FIX/status-file/STATUS.md
 like "status-file: counts the open items" "$(STATUS_FILE=$SF "$O/status-file")" \
   '{"id":"status_file","group":"optional","label":"Status file","state":"ok","value":3,"unit":"open","at":"*Z"}'
@@ -422,8 +446,9 @@ fi
 J=$T_TMP/out5/status.json
 check "build with the real collectors exits 0" \
   build "$T_TMP/out5" OPTIONAL_COLLECTORS="vault-git status-file" VAULT_PATH="$V" STATUS_FILE="$SF"
-eq "all six checks, in order" "$J" 'd.checks.map((x) => x.id + ":" + x.group).join()' \
-  "uptime:box,disk:box,tailscale:box,service:portal,vault_git:optional,status_file:optional"
+ids_box=uptime:box,disk:box,tailscale:box
+eq "every check, in order" "$J" 'd.checks.map((x) => x.id + ":" + x.group).join()' \
+  "$ids_box,service:portal,version:portal,update:portal,vault_git:optional,status_file:optional"
 eq "none of them is unknown" "$J" 'd.checks.filter((x) => x.state === "unknown").length' 0
 eq "status file: the count and nothing else" "$J" '[c("status_file").value, c("status_file").unit].join()' "3,open"
 eq "tailscale: a word from the list" "$J" 'c("tailscale").value' connected
@@ -431,13 +456,13 @@ eq "uptime: a number of seconds" "$J" 'Number.isInteger(c("uptime").value) + c("
 check "no text from the status file, the vault or tailscale in status.json" no_marker "$J"
 check "nor in the page" no_marker "$T_TMP/out5/index.html"
 check "nor in the remembered state" no_marker "$LG_STATE/status/last_ok.json"
-check "meta: nine rows" grep -qx 'count=9' "$T_TMP/meta"
+check "meta: eleven rows" grep -qx 'count=11' "$T_TMP/meta"
 if command -v dash >/dev/null 2>&1; then
   check "build.sh runs under dash" env LG_ROOT="$FAKE" LG_FEATURES_DIR="$FAKE/features" \
     LG_FEATURE_NAME=status OPTIONAL_COLLECTORS=status-file \
     STATUS_FILE="$SF" dash "$FAKE/features/status/build.sh" "$T_TMP/out6"
   eq "and gives the same checks" "$T_TMP/out6/status.json" 'd.checks.map((x) => x.id).join()' \
-    "uptime,disk,tailscale,service,status_file"
+    "uptime,disk,tailscale,service,version,update,status_file"
   # dash keeps errexit on inside lg_timeout's watchdog, which once turned every timeout into reason exit.
   check "build.sh with a slow collector runs under dash" env LG_ROOT="$FAKE" LG_FEATURES_DIR="$FAKE/features" \
     LG_FEATURE_NAME=status LG_COLLECTORS_DIR="$INJ" LG_COLLECTOR_TIMEOUT=1 OPTIONAL_COLLECTORS= \

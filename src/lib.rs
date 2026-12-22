@@ -26,5 +26,6 @@ mod stamp;
 pub mod status;
 pub mod tailscale;
 pub mod update;
+pub mod updater;
 pub mod version;
 pub mod web;

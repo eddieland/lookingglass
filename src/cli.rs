@@ -577,6 +577,8 @@ fn serve(places: &Places, err: &mut dyn Write) -> u8 {
         root: places.share_path(),
         exe,
         env: build_env(places, &config),
+        releases: releases(places),
+        cache: cache_path(places),
     };
     crate::serve::run(&config, &features, &setup)
 }
