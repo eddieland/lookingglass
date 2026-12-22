@@ -748,6 +748,7 @@ fn serve(places: &Places, err: &mut dyn Write) -> u8 {
         env: build_env(places, &config),
         releases: releases(places),
         cache: cache_path(places),
+        log: (places.service.kind() == crate::service::Kind::Launchd).then(|| places.service.log_file()),
     };
     crate::serve::run(&config, &features, &setup)
 }

@@ -223,7 +223,8 @@ pub fn logs(
             }
             if follow {
                 let mut tail = Command::new("tail");
-                tail.args(["-n", &LOG_LINES.to_string(), "-f"]).arg(&file);
+                // -F: by name, so it goes on with the new file when `serve` rotates the log.
+                tail.args(["-n", &LOG_LINES.to_string(), "-F"]).arg(&file);
                 return run_inherited(&mut tail, err);
             }
             out.write_all(last_lines(&fs::read(&file)?, LOG_LINES))?;

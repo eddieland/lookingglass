@@ -37,6 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::build::{self, log};
 use crate::config::Config;
 use crate::feature::Feature;
+use crate::logfile;
 use crate::process;
 use crate::releases::{Mark, Releases};
 use crate::updater::{Found, Mode, Record, Timer};
@@ -67,6 +68,8 @@ pub struct Setup {
     pub releases: Releases,
     /// Where Node is, for a release that pins another one.
     pub cache: PathBuf,
+    /// The log that launchd writes, where launchd is the service manager.
+    pub log: Option<PathBuf>,
 }
 
 /// How long a release that was handed over to must run, once it has passed its probe, before it becomes `current`.
@@ -175,6 +178,7 @@ async fn serve(config: &Config, features: &[Feature], setup: &Setup, state: &Pat
         let signal = tokio::select! {
             signal = signals.next() => signal,
             () = jobs.schedule() => "",
+            () = tend_log(setup.log.as_deref()) => "",
             // Not while this process is on trial itself: it must become current, or not, first.
             found = &mut looking, if !probing && settled.is_none() => {
                 drop(looking);
@@ -291,6 +295,35 @@ fn settle() -> Duration {
         .ok()
         .and_then(|seconds| seconds.parse().ok())
         .map_or(SETTLE, Duration::from_secs)
+}
+
+/// Keeps the service log private and small, looking once a minute; never returns.
+///
+/// `LG_LOG_MAX` is the size in bytes, for the tests.
+#[expect(
+    clippy::infinite_loop,
+    reason = "it ends when the select on the stop signal drops it"
+)]
+async fn tend_log(log_file: Option<&Path>) {
+    let Some(file) = log_file else {
+        return std::future::pending().await;
+    };
+    let max = std::env::var("LG_LOG_MAX")
+        .ok()
+        .and_then(|bytes| bytes.parse().ok())
+        .unwrap_or(logfile::MAX);
+    let mut failed = false;
+    loop {
+        match logfile::tend(file, max) {
+            Ok(true) => log("the log was over its size: the one before is beside this one, as .log.1"),
+            Err(error) if !failed => {
+                failed = true;
+                log(&format!("the log cannot be rotated: {error}"));
+            }
+            Ok(false) | Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
 }
 
 /// Waits for `at`; for ever if there is none.
