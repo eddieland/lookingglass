@@ -157,7 +157,8 @@ pub enum UpdateCommand {
 /// `lookingglass debug …`.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DebugCommand {
-    /// Print each feature as its feature.toml resolves against the config, in the shell manifest's terms.
+    /// Print each feature as its feature.toml resolves against the config, as KEY=value lines: lib/features.sh reads
+    /// them.
     Features {
         /// Also the features this box has not set up.
         #[arg(long)]
@@ -708,7 +709,7 @@ fn build(places: &Places, names: &[String], out: &mut dyn Write, err: &mut dyn W
                 config.state().join("build").join(format!("{name}.log")).display()
             )?,
             crate::build::Outcome::Busy => writeln!(out, "{:<5} {name}  another build is running", "FAIL")?,
-            crate::build::Outcome::Invalid => writeln!(out, "{:<5} {name}  invalid or missing manifest", "FAIL")?,
+            crate::build::Outcome::Invalid => writeln!(out, "{:<5} {name}  invalid or missing feature.toml", "FAIL")?,
         }
         failed |= outcome.code() != 0;
     }

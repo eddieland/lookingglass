@@ -1,12 +1,12 @@
-# The feature for the Rust core (design/rust.md). Until the shell core goes, ./manifest says the same for the shell,
-# and tests/core.sh checks that the two resolve to the same values (tests/manifest-parity.mjs).
+# A feature: the directory and this file are all it takes. `build` is run from this directory as `$build <outdir>`
+# and writes the finished site there. It goes live only when the build exits 0, so a failed one keeps the last good.
 #
-#   name, route, build, title, summary  required strings, as in the manifest
+#   name, route, build, title, summary  required strings; name is the directory's
 #   interval     seconds: a whole number, or { key = "<config key>", default = <n>, min = <n> } to follow a key of
 #                lookingglass.conf: the default when the key is empty or not a whole number above 0, the minimum
 #                when it is lower (min is optional)
 #   enabled_if   a config key: the feature is off (no link, card, route or build) while that key is empty
-#   fingerprint  a command that prints one token for the build's inputs
+#   fingerprint  a command that prints one token for the build's inputs: the scheduler rebuilds only when it changes
 #   slash        "redirect" (the default) or "both"
 #   root_files   file names the build writes that are also served at the root
 #   timeout      seconds a build may run; 900 when absent
@@ -22,7 +22,12 @@ title = "Notes"
 summary = "The vault, built by Quartz"
 fingerprint = "./fingerprint.sh"
 timeout = 900
-# ./manifest says what forces each loosening.
+# The tightest policy Quartz v4.5.2 works under, measured in a browser. What forces each loosening:
+#   script-src 'unsafe-inline'  every page has an inline script that fetches the search index by a relative path
+#   script-src 'unsafe-eval'    the explorer builds its sort and filter functions with new Function()
+#   style-src 'unsafe-inline'   syntax highlighting and MathJax write style="" attributes
+#   img-src data:               callout icons are data: SVG masks
+# Nothing loads from another host, so an image or frame a note embeds from elsewhere is blocked, not fetched.
 csp = [
     "default-src 'none'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval'",

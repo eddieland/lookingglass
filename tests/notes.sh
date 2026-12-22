@@ -11,16 +11,14 @@ export LG_ROOT
 . "$ROOT/tests/lib.sh"
 # shellcheck source=lib/util.sh
 . "$ROOT/lib/util.sh"
-# shellcheck source=lib/config.sh
-. "$ROOT/lib/config.sh"
-# shellcheck source=lib/versions.sh
-. "$ROOT/lib/versions.sh"
 
 t_tmpdir
 t_conf NOTES_INTERVAL=900
-lg_load_config
-LG_CACHE=${LG_CACHE:-$ROOT/.cache}
-export LG_CACHE
+t_load_config
+t_tools
+t_lg
+# shellcheck source=lib/features.sh
+. "$ROOT/lib/features.sh"
 
 feature=$ROOT/features/notes
 fixture=$ROOT/tests/fixture-vault
@@ -56,27 +54,22 @@ empty() {
   [ -z "$("$@" 2>&1)" ]
 }
 
-# --- manifest ---------------------------------------------------------------------------------------------------
-manifest() {
-  (
-    # shellcheck source=/dev/null
-    . "$feature/manifest"
-    eval "printf '%s\n' \"\$$1\""
-  )
+# --- feature.toml -----------------------------------------------------------------------------------------------
+resolved() {
+  lg_feature_get notes "$1"
 }
-check "manifest NAME is notes" same "$(manifest NAME)" notes
-check "manifest TITLE is Notes" same "$(manifest TITLE)" Notes
-check "manifest SUMMARY" same "$(manifest SUMMARY)" "The vault, built by Quartz"
-check "manifest INTERVAL follows NOTES_INTERVAL" same "$(manifest INTERVAL)" "$NOTES_INTERVAL"
-csp=$(manifest CSP)
+check "feature.toml: title" same "$(resolved TITLE)" Notes
+check "feature.toml: summary" same "$(resolved SUMMARY)" "The vault, built by Quartz"
+check "feature.toml: the interval follows NOTES_INTERVAL" same "$(resolved INTERVAL)" "$NOTES_INTERVAL"
+csp=$(resolved CSP)
 case $csp in
-  "default-src 'none'; "*"; base-uri 'none'; form-action 'none'") ok "manifest CSP starts from default-src 'none'" ;;
-  *) fail "manifest CSP starts from default-src 'none'" ;;
+  "default-src 'none'; "*"; base-uri 'none'; form-action 'none'") ok "the CSP starts from default-src 'none'" ;;
+  *) fail "the CSP starts from default-src 'none'" ;;
 esac
 # The CSP goes into a header as it is and must name no host.
 case $csp in
-  *\"* | *\`* | *\{* | *\}* | *\\* | *http* | *\** | *//*) fail "manifest CSP is plain and names no host" ;;
-  *) ok "manifest CSP is plain and names no host" ;;
+  *\"* | *\`* | *\{* | *\}* | *\\* | *http* | *\** | *//*) fail "the CSP is plain and names no host" ;;
+  *) ok "the CSP is plain and names no host" ;;
 esac
 check "build.sh is executable" test -x "$feature/build.sh"
 check "fingerprint.sh is executable" test -x "$feature/fingerprint.sh"
@@ -97,13 +90,14 @@ bar_is() {
   same "$(printf '%s' "$1" | awk '{ print gsub(/[|]1[|]/, "") }')" 1 || return 1
   same "$(printf '%s' "$1" | tr -cd '\n|' | wc -c | tr -d ' ')" "$((3 * features))"
 }
-# Counted the way the portal lists them: a feature whose manifest says ENABLED=no has no link.
-features=$(LG_ROOT=$ROOT sh -c '. "$LG_ROOT/lib/util.sh"; . "$LG_ROOT/lib/features.sh"; lg_features' | wc -l)
+# Counted the way the portal lists them: a feature this box has not set up has no link.
+features=$(lg_features | wc -l)
 features=$((features))
 check "bar.sh lists every feature, notes marked current" bar_is "$(bar_lines)" "/status|Status"
 mkdir "$T_TMP/features"
 cp -R "$ROOT/features/." "$T_TMP/features/"
-sed 's/^TITLE=.*/TITLE="Health \& <checks>"/' "$ROOT/features/status/manifest" >"$T_TMP/features/status/manifest"
+sed 's/^title = .*/title = "Health \& <checks>"/' "$ROOT/features/status/feature.toml" \
+  >"$T_TMP/features/status/feature.toml"
 check "bar.sh follows the features directory in use" \
   bar_is "$(LG_FEATURES_DIR=$T_TMP/features bar_lines)" "/status|Health & <checks>"
 
@@ -254,20 +248,6 @@ check_fails "fingerprint fails when bar.sh fails" bad_fingerprint
 check "  and prints no token" same "$(bad_fingerprint 2>/dev/null)" ""
 VAULT_PATH=$fixture
 export VAULT_PATH
-
-# --- Node ---------------------------------------------------------------------------------------------------------
-# The core's lg_tools_ensure provides the pinned Node (and sets LG_NODE). Without the core, take LG_NODE as given.
-if [ -f "$ROOT/lib/tools.sh" ]; then
-  # shellcheck source=lib/tools.sh
-  . "$ROOT/lib/tools.sh"
-  lg_tools_ensure
-fi
-if [ -z "${LG_NODE:-}" ] || [ ! -x "$LG_NODE" ]; then
-  fail "no Node to build with (lg_tools_ensure did not provide LG_NODE)"
-  t_summary
-  exit $?
-fi
-export LG_NODE
 
 # --- failures that must not publish ---------------------------------------------------------------------------------
 check_fails "build fails when the vault is missing" build "$T_TMP/no-such-vault" "$T_TMP/out-missing"

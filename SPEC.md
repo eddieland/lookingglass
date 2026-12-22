@@ -15,8 +15,8 @@ running. The repo is private and personal, so documentation stays lean; install 
   static files for `/notes`. Node LTS pinned via `.nvmrc`, with a user-level Node (fnm or nvm) installed if needed.
 - **Status page**: static HTML plus a `status.json` regenerated on an interval by small collector scripts. No
   application server.
-- Rust for the CLI and the service, replacing the shell core step by step ([design/rust.md](design/rust.md)); POSIX
-  shell for feature build scripts. No Docker requirement.
+- Rust for the CLI and the service ([design/rust.md](design/rust.md)); POSIX shell for the launch shim and the feature
+  build scripts. No Docker requirement.
 
 ## Architecture
 
@@ -26,8 +26,7 @@ running. The repo is private and personal, so documentation stays lean; install 
   loudly if Funnel is enabled for this port.
 - Routes: `/` is the landing page (cards linking to each feature), `/notes/*` is the Quartz build, `/status` plus
   `/status.json` is the status page.
-- Each feature lives in `features/<name>/` with a small manifest (name, route, build command, interval), and a
-  `feature.toml` that says the same for the Rust core until the manifests go (design/rust.md). Adding a
+- Each feature lives in `features/<name>/` with a small `feature.toml` (name, route, build command, interval). Adding a
   feature means adding a directory; the core is not edited. A failing feature build must not take down the portal or
   the other features: keep the last good build and show the failure on the status page.
 
@@ -138,9 +137,9 @@ Where these differ from the text above, these are what shipped.
   'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. Every other portal page keeps
   `default-src 'self'`.
 - **Notes need a looser policy.** Quartz v4.5.2 does not run under `default-src 'self'`: its pages have an inline
-  script, the explorer uses `new Function()`, and syntax highlighting and MathJax write `style` attributes. The notes
-  manifest therefore sets `script-src 'self' 'unsafe-inline' 'unsafe-eval'` and `style-src 'self' 'unsafe-inline'`,
-  still with no other host allowed. A manifest `CSP` key carries this; `X-Frame-Options` follows the policy's
+  script, the explorer uses `new Function()`, and syntax highlighting and MathJax write `style` attributes. The notes'
+  `feature.toml` therefore sets `script-src 'self' 'unsafe-inline' 'unsafe-eval'` and `style-src 'self' 'unsafe-inline'`,
+  still with no other host allowed. Its `csp` key carries this; `X-Frame-Options` follows the policy's
   `frame-ancestors`.
 - **Notes carry the portal's bar and never have an empty home page.** The Quartz layout adds the same bar as `/` and
   `/status` to every notes page (`SITE_TITLE` and one link per feature, passed in by the build), and the notes sit
@@ -155,15 +154,16 @@ Where these differ from the text above, these are what shipped.
   lists every feature but status itself, each with `name, route, title, state, built_at, attempted_at, count,
   count_unit, reason`; feature states count toward `counts` and the roll-up; a feature never built is `unknown` with
   reason `not_built`; a build failure reason is `exit`, `timeout`, `no_output` or `publish`.
-- **Manifest keys** grew to `NAME ROUTE BUILD INTERVAL TITLE SUMMARY` plus the optional `FINGERPRINT TIMEOUT CSP
-  SLASH ROOT_FILES` (README, "Add a feature").
+- **The keys of `feature.toml`** are `name route build interval title summary` plus the optional `enabled_if
+  fingerprint timeout csp slash root_files` (README, "Add a feature").
 - **Runtime state** lives in `.run/` (`LG_STATE`), downloads in `.bin/` and `.cache/`. Builds go to
   `.run/www/<name>/versions/<id>/` behind a `current` symlink that is swapped with one rename; two versions are kept.
 - **The scheduler** gives every feature its own build slot: a feature never overlaps itself, but different features
   build side by side, so a slow or hung notes build does not make `/status` stale. Stopping the service mid-build
   removes that build's lock and half-built directory.
-- **An invalid manifest is fatal by design.** A missing key, or a route or root file claimed twice, stops `serve` and a
-  full `build` (a failing build does not). `restart` checks the manifests first and leaves a running service alone.
+- **An invalid `feature.toml` is fatal by design.** A missing key, or a route or root file claimed twice, stops
+  `serve` and a full `build` (a failing build does not). `restart` checks them first and leaves a running service
+  alone.
 - **State is private.** The CLI runs with umask 077 and keeps `.run/` and `.cache/` at mode 0700: they hold
   note text, and the box has other local accounts.
 - **`EXCLUDE` entries are globs** matched from the vault root, ignoring case on every filesystem, so `digests/` also

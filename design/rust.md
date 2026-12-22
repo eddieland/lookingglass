@@ -275,6 +275,13 @@ binary needs no Node to read tailscale's JSON, so `uninstall` can always tell wh
 service` exposes the parts the tests drive, and service/README.md's daemon step will use its `render`. The five
 commands are routed from build 65.
 
+**As built in PR 18.** The shell core and the manifests are gone. What is left of `lib/` is what the shim and the
+feature scripts source: `util.sh`, `versions.sh`, `tools.sh`, `release.sh`, `features.sh` (which asks the binary) and
+`site.sh`. `LG_IMPL` is gone with the code it chose; the way back is an earlier release, by `update rollback` or a
+reverted pin. `make test` builds the checkout's binary and runs every shell suite against it, which replaces
+`rust-ops`, `rust-http` and `rust-build-parity`. Comments in `src/` that name `lg_…` functions or other `lib/*.sh` files
+mean the shell core as it was at commit `e8f1ae2`, whose behaviour they were ported from.
+
 ## Distribution and trust
 
 - **Build.** The template's `release.yml`, cut to `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`, with

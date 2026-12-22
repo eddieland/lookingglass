@@ -4,7 +4,7 @@
 # pinned below: the only things to install are make and uv (https://docs.astral.sh/uv/).
 #
 # The rust-* targets are the Rust side (design/rust.md). They need rustup, which installs the toolchain that
-# rust-toolchain.toml pins on first use. `make check` does not run them yet: nothing in the portal uses the binary.
+# rust-toolchain.toml pins on first use. `make test` needs it too: the suites run the checkout's own binary.
 
 SHELLCHECK := uvx --from shellcheck-py==0.12.0.1 shellcheck
 SHFMT := uvx --from shfmt-py==4.3.0 shfmt
@@ -44,8 +44,9 @@ lint: ## Lint without changing a file: shfmt, shellcheck, rumdl, ec, actionlint,
 	$(ZIZMOR) --offline --quiet .
 
 .PHONY: test
-test: ## Run the smoke test (the first run downloads the pinned tools into .bin/ and .cache/)
-	tests/smoke.sh
+test: ## Build the binary and run every shell suite against it (the first run downloads the pinned tools into .cache/)
+	cargo build --locked $(CARGO_TARGET)
+	LG_TEST_BIN="$(RUST_DEBUG_BIN)" tests/smoke.sh
 
 .PHONY: test-changes
 test-changes: ## Check CI's path classifier (scripts/ci-changes.sh) against its expected answers
@@ -64,6 +65,8 @@ rust-%: export RUSTDOCFLAGS := -D warnings
 # RUST_TARGET=<triple> builds and tests for that target, as CI does for the two release targets. Empty: the host.
 RUST_TARGET ?=
 CARGO_TARGET := $(if $(RUST_TARGET),--target $(RUST_TARGET))
+# The debug binary that `make test` runs the suites with.
+RUST_DEBUG_BIN = $(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass
 
 .PHONY: rust-check
 rust-check: rust-fmt rust-clippy rust-doc rust-test rust-stamp ## The Rust checks: fmt, clippy, doc, test and stamp
@@ -91,26 +94,6 @@ rust-test: ## Run the Rust tests
 .PHONY: rust-stamp
 rust-stamp: ## Build throwaway checkouts and check the build number, commit and dirty mark each one reports
 	scripts/stamp-test.sh
-
-# The debug binary the suites below run in place of the shell or the pinned release.
-RUST_DEBUG_BIN = $(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass
-
-.PHONY: rust-http
-rust-http: ## Run tests/core.sh and tests/smoke.sh with the checkout's HTTP server in place of the pinned one
-	cargo build --locked $(CARGO_TARGET)
-	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
-	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/smoke.sh
-
-.PHONY: rust-ops
-rust-ops: ## Run tests/ops.sh with the binary in place of the shell; each doctor run is compared whole with the shell's
-	cargo build --locked $(CARGO_TARGET)
-	LG_OPS_BIN="$(CURDIR)/target/$(if $(RUST_TARGET),$(RUST_TARGET)/)debug/lookingglass" tests/ops.sh
-
-.PHONY: rust-build-parity
-rust-build-parity: ## Run tests/core.sh with the binary building the features and running serve
-	cargo build --locked $(CARGO_TARGET)
-	LG_SITE_BIN="$(RUST_DEBUG_BIN)" LG_BUILD_BIN="$(RUST_DEBUG_BIN)" LG_SERVE_BIN="$(RUST_DEBUG_BIN)" \
-		LG_HTTP_BIN="$(RUST_DEBUG_BIN)" sh tests/core.sh
 
 .PHONY: rust-deny
 rust-deny: ## Check advisories, licenses and crate sources with the pinned cargo-deny (downloaded into .bin/)

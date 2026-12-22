@@ -1,7 +1,7 @@
 #!/bin/sh
 # The smoke test CI runs (`make test`). Three parts:
 #
-#   1. skeleton: the CLI, the config loader, the manifests and the fixture vault
+#   1. skeleton: the CLI, the config, the features and the fixture vault
 #   2. the package tests: tests/core.sh, status.sh, sessions.sh, ui.sh, notes.sh, ops.sh and tofu.sh, each on its own
 #   3. end to end: `lookingglass build` and `lookingglass serve` against the fixture vault, once on a 127.0.0.1
 #      port and once on a unix socket, asking the running portal for what SPEC.md promises
@@ -14,13 +14,13 @@ set -u
 # shellcheck source=tests/lib.sh
 . "$(dirname -- "$0")/lib.sh"
 ROOT=$T_ROOT
-LG="$ROOT/lookingglass"
 SH=${LG_TEST_SH:-sh}
 ONLY=${LG_SMOKE_ONLY:-all}
 MARKER=FIXTURE-EXCLUDED-MARKER
 LOGIN='Tailscale-User-Login: someone@example.com'
 
 t_tmpdir
+t_lg
 # A unix socket path is limited to about 100 bytes and TMPDIR can be long, so the socket gets a short home.
 SOCK_DIR=$(mktemp -d /tmp/lgs.XXXXXX) || exit 1
 trap 'rm -rf "$SOCK_DIR"; _t_cleanup' EXIT
@@ -43,31 +43,25 @@ wait_for() {
 # ---- 1. skeleton -----------------------------------------------------------------------------------------------
 
 echo "# skeleton"
-check "help exits 0" "$LG" help
-check "help works with no config" env LG_CONF="$T_TMP/absent.conf" "$LG" help
+check "help exits 0" "$LG" --help
+check "help works with no config" env LG_CONF="$T_TMP/absent.conf" "$LG" --help
 "$LG" no-such-command >/dev/null 2>&1
 is "$?" 64 "unknown command is rejected"
 
 printf 'ALLOWED_LOGINS=\n' >"$T_TMP/empty.conf"
-printf 'ALLOWED_LOGINS=someone@example.com\nPORT=9999\n' >"$T_TMP/good.conf"
+printf 'ALLOWED_LOGINS=someone@example.com\nPORT=9999\nVAULT_PATH=%s\n' "$ROOT/tests/fixture-vault" >"$T_TMP/good.conf"
 load() {
-  # shellcheck disable=SC2016  # the inner shell expands these
-  LG_ROOT=$ROOT LG_CONF=$1 "$SH" -c '
-    . "$LG_ROOT/lib/config.sh"
-    lg_load_config
-    printf "%s %s %s %s %s\n" "$ALLOWED_LOGINS" "$PORT" "$NOTES_INTERVAL" "$LISTEN" "$TS_HTTPS_PORT"
-  '
+  LG_CONF=$1 "$LG" config check
 }
 check_fails "missing config is fatal" load "$T_TMP/absent.conf"
 check_fails "empty ALLOWED_LOGINS is fatal" load "$T_TMP/empty.conf"
-is "$(load "$T_TMP/good.conf" 2>/dev/null)" "someone@example.com 9999 900 auto 443" "config overrides and defaults load"
+check "a config with a login loads" load "$T_TMP/good.conf"
 check_fails "the example config does not pass as a real one" load "$ROOT/lookingglass.conf.example"
 check_fails "a command that needs the config refuses to run without one" \
   env LG_CONF="$T_TMP/absent.conf" LG_STATE="$T_TMP/none" "$LG" build
 
 # install on a fresh clone: it creates the config, asks for ALLOWED_LOGINS and stops before it touches anything.
-# The hooks point every service and tailscale call at nothing, in case it ever gets further than it should. It may
-# download the pinned release, which is what runs it.
+# The hooks point every service and tailscale call at nothing, in case it ever gets further than it should.
 printf '#!/bin/sh\nexit 1\n' >"$T_TMP/refuse"
 chmod +x "$T_TMP/refuse"
 fresh_install() {
@@ -86,9 +80,7 @@ check_fails "install installed no service file" test -e "$T_TMP/fresh-units"
 
 for dir in "$ROOT"/features/*/; do
   name=$(basename "$dir")
-  for key in NAME ROUTE BUILD INTERVAL TITLE SUMMARY; do
-    check "features/$name manifest has $key" grep -q "^$key=" "$dir/manifest"
-  done
+  check "features/$name has a feature.toml" test -f "$dir/feature.toml"
   check "features/$name build.sh is executable" test -x "$dir/build.sh"
 done
 
@@ -119,11 +111,7 @@ fi
 
 LG_ROOT=$ROOT
 export LG_ROOT
-for lib in util config versions tools; do
-  # shellcheck source=/dev/null
-  . "$ROOT/lib/$lib.sh"
-done
-lg_tools_ensure
+t_tools
 # The portal under test lists this account's real processes, and nothing more: no real session registry or
 # transcript is read, because the sessions feature is pointed at a directory that does not exist.
 LG_SESSIONS_CLAUDE_DIR=$T_TMP/no-claude
@@ -136,7 +124,7 @@ req() {
   shift
   : >"$T_TMP/body"
   : >"$T_TMP/head"
-  lg_curl_backend "$_rq_path" -s -o "$T_TMP/body" -D "$T_TMP/head" -w '%{http_code}' "$@" 2>/dev/null
+  t_curl "$_rq_path" -s -o "$T_TMP/body" -D "$T_TMP/head" -w '%{http_code}' "$@" 2>/dev/null
 }
 body_has() { grep -q -e "$1" "$T_TMP/body"; }
 head_has() { tr -d '\r' <"$T_TMP/head" | grep -qi -e "$1"; }
@@ -175,7 +163,7 @@ start_portal() {
     NOTES_INTERVAL=2 STATUS_INTERVAL=2 "SITE_TITLE=Smoke <$mode> & co"
   LG_STATE=$T_TMP/state-$mode
   export LG_STATE
-  lg_load_config
+  t_load_config
   WWW=$LG_STATE/www
 
   "$LG" build >"$T_TMP/build-$mode.log" 2>&1

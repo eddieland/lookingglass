@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds /tofu into <outdir>: collect.mjs reads the drop directory named by TOFU_DROP_DIR and writes tofu.json and
 # one file per run; the two page shells, the stylesheet and the script are copied next to them.
-# With TOFU_DROP_DIR empty the feature is off (the manifest says ENABLED=no) and the core never calls this. Asked
+# With TOFU_DROP_DIR empty the feature is off (`enabled_if` in feature.toml) and the core never calls this. Asked
 # for by name all the same (`lookingglass build tofu`), it builds one static notice, and tofu.json says so.
 set -eu
 
@@ -26,7 +26,7 @@ export LG_ROOT LG_STATE
 # The core exports both keys from lookingglass.conf.
 drop=${TOFU_DROP_DIR:-}
 interval=${TOFU_INTERVAL:-}
-# The manifest's rule, so that tofu.json and the scheduler agree.
+# feature.toml's rule, so that tofu.json and the scheduler agree.
 case ${interval:-60} in
   *[!0-9]* | 0*) interval=60 ;;
   ?) interval=10 ;;

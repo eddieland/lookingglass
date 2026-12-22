@@ -15,22 +15,13 @@ LG_ROOT=$ROOT
 export LG_ROOT
 # shellcheck source=lib/util.sh
 . "$ROOT/lib/util.sh"
-# shellcheck source=lib/config.sh
-. "$ROOT/lib/config.sh"
 
 t_tmpdir
 t_conf "SESSIONS_USERS=portal admin digest" "SESSIONS_NAMES=on"
-lg_load_config
+t_load_config
 
-# The sanitiser needs the pinned Node. Reuse the one the caller resolved, else resolve it the way the CLI does.
-if [ -z "${LG_NODE:-}" ]; then
-  # shellcheck source=lib/versions.sh
-  . "$ROOT/lib/versions.sh"
-  # shellcheck source=lib/tools.sh
-  . "$ROOT/lib/tools.sh"
-  lg_tools_ensure
-fi
-export LG_NODE
+# The sanitiser needs the pinned Node.
+t_tools
 
 FEATURE=$ROOT/features/sessions
 FIX=$ROOT/tests/fixtures/sessions
@@ -99,7 +90,7 @@ EOF
 chmod +x "$T_TMP/ps" "$T_TMP/id"
 
 # build OUTDIR [VAR=VALUE…]: run build.sh the way the core does, against the fixtures.
-# The feature's keys come from the environment lg_load_config left above (SESSIONS_USERS="portal admin digest",
+# The feature's keys come from the environment t_load_config left above (SESSIONS_USERS="portal admin digest",
 # SESSIONS_NAMES=on). An argument NOKEYS=1 drops all three first, as a config that sets none of them would.
 build() {
   _out=$1
@@ -193,21 +184,17 @@ printf '%s\n' "$MARK" >"$PROJECT_DIR/$UUID/subagents/workflows/wf_1/journal.json
 TZ=UTC0 touch -t 202612181859.30 "$PROJECT_DIR/$UUID/subagents/agent-a1.jsonl"
 TZ=UTC0 touch -t 202001010000 "$PROJECT_DIR/$UUID/subagents/workflows/wf_1/agent-b2.jsonl"
 
-# ---- manifest ----
-manifest() { (
-  # shellcheck source=/dev/null
-  . "$FEATURE/manifest"
-  eval "printf '%s' \"\${$1:-}\""
-); }
-is "manifest: NAME" "$(manifest NAME)" sessions
-is "manifest: ROUTE" "$(manifest ROUTE)" /sessions
-is "manifest: SLASH=both" "$(manifest SLASH)" both
-is "manifest: no ROOT_FILES, so no copy of the data at the root" "$(manifest ROOT_FILES)" ""
-is "manifest: no CSP of its own, so the portal's default-src 'self'" "$(manifest CSP)" ""
-is "manifest: INTERVAL is 15 when SESSIONS_INTERVAL is unset" "$(manifest INTERVAL)" 15
-is "manifest: INTERVAL follows SESSIONS_INTERVAL" "$(SESSIONS_INTERVAL=30 manifest INTERVAL)" 30
-is "manifest: INTERVAL is never under 10" "$(SESSIONS_INTERVAL=5 manifest INTERVAL)" 10
-is "manifest: INTERVAL ignores a value that is not a number" "$(SESSIONS_INTERVAL='5; id' manifest INTERVAL)" 15
+# ---- feature.toml ----
+resolved() { t_resolved sessions "$@"; }
+is "feature.toml: NAME" "$(resolved NAME)" sessions
+is "feature.toml: ROUTE" "$(resolved ROUTE)" /sessions
+is "feature.toml: SLASH=both" "$(resolved SLASH)" both
+is "feature.toml: no ROOT_FILES, so no copy of the data at the root" "$(resolved ROOT_FILES)" ""
+is "feature.toml: no CSP of its own, so the portal's default-src 'self'" "$(resolved CSP)" ""
+is "feature.toml: INTERVAL is 15 when SESSIONS_INTERVAL is unset" "$(resolved INTERVAL)" 15
+is "feature.toml: INTERVAL follows SESSIONS_INTERVAL" "$(resolved INTERVAL SESSIONS_INTERVAL=30)" 30
+is "feature.toml: INTERVAL is never under 10" "$(resolved INTERVAL SESSIONS_INTERVAL=5)" 10
+is "feature.toml: INTERVAL ignores a value that is not a number" "$(resolved INTERVAL SESSIONS_INTERVAL=soon)" 15
 
 # ---- the collector ----
 check_fails "collect-ps.sh never asks for a command line or the environment" sh -c \
@@ -488,7 +475,7 @@ cp "$LG_CONF" "$T_TMP/own.conf"
 printf "SESSIONS_USERS='admin'\nSESSIONS_NAMES='on'\n" >>"$T_TMP/own.conf"
 (
   LG_CONF=$T_TMP/own.conf
-  lg_load_config
+  t_load_config
   build "$T_TMP/out-conf" LG_STATE="$T_TMP/state-conf"
 )
 eq "the keys reach the build from lookingglass.conf, through the core" "$J" \

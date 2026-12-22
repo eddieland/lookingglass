@@ -49,7 +49,7 @@ core edit for the first pull request, and the default policy (`default-src 'self
 | `/sessions/session?id=<8 hex>`  | One session. A second static shell; the id is read from the query       |
 | `/sessions/sessions.json`       | The data, for the two pages and for agents. No copy at the root         |
 
-The bar link, the landing card ("3 sessions") and the feature row on `/status` come from the manifest. The id is
+The bar link, the landing card ("3 sessions") and the feature row on `/status` come from `feature.toml`. The id is
 checked against `^[a-f0-9]{8}$` in the browser and is never a file name or a selector.
 
 **List, on a phone, top to bottom:**
@@ -332,11 +332,10 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
   and a reason from a fixed list; no address and no value). The landing card follows that check (a check whose id
   is a feature's name is that feature's verdict: the one hook in `site/assets/status.js`). While the check is not
   turned on, `/tofu` says so in a notice.
-- **Not set up.** With `TOFU_DROP_DIR` empty the manifest says `ENABLED=no` and the feature is off: no link in the
-  bar, no card, no route, no build, no row on `/status`. This is the one hook in the core (`lg_features` leaves
-  out a manifest that says so).
-- **Config keys.** `TOFU_DROP_DIR` and `TOFU_INTERVAL` are read from the config file by the feature's own build
-  and manifest, since the core exports a fixed list of keys.
+- **Not set up.** With `TOFU_DROP_DIR` empty `enabled_if` in its `feature.toml` leaves the feature off: no link in the
+  bar, no card, no route, no build, no row on `/status`.
+- **Config keys.** `TOFU_DROP_DIR` and `TOFU_INTERVAL` are keys of `lookingglass.conf`, which `serve` hands to the
+  feature's build.
 
 ## Build plan
 

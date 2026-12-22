@@ -3,7 +3,8 @@
 # It prints `rust=true|false` and `shell=true|false`, the job outputs the other jobs' `if:` read.
 #
 #   rust   the Rust jobs (fmt, clippy, doc, test, cargo-deny): what the package and its checks are built from
-#   shell  the smoke test: the shell core, the features, the pages and the shell tests
+#   shell  the shell suites: the shim, the features, the pages and the shell tests. They run the binary the pull
+#          request builds, so CI runs them for `rust` too
 #
 # A family is skipped only for a path listed here as the other family's alone, or as documentation. A path nobody
 # has listed runs both, so a new kind of file is tested until someone says otherwise. When a Rust test or the
@@ -25,23 +26,16 @@ while IFS= read -r path; do
     # tests read them today, and the Rust tests do as each part is ported. This arm must stay above the next two.
     tests/*/*) rust=true shell=true ;;
     tests/*.rs) rust=true ;;
-    # `make rust-ops` runs tests/ops.sh, which sources tests/lib.sh, against the binary's doctor; `make rust-http`
-    # runs tests/core.sh, the raw requests it sends, and tests/smoke.sh against the binary's HTTP server, and
-    # `make rust-build-parity` tests/core.sh against its feature builder.
-    tests/ops.sh | tests/lib.sh | tests/core.sh | tests/http-raw.mjs | tests/smoke.sh) rust=true shell=true ;;
-    tests/*.sh) shell=true ;;
-    # Both: what the shell core and the Rust loaders each read (src/config.rs, src/feature.rs, tests/features.rs).
-    # These arms must stay above the shell-only ones.
-    lookingglass.conf.example | features/*/manifest | features/*/feature.toml) rust=true shell=true ;;
-    # tests/status.rs runs the shell CLI beside the binary and compares them, so the CLI and its core are both's.
-    # The binary renders the portal's pages (src/render.rs).
-    lookingglass | lib/* | site/*) rust=true shell=true ;;
+    tests/*.sh | tests/*.mjs) shell=true ;;
+    # Both: what Rust tests or the package read beside the shell suites. These arms must stay above the shell-only ones.
+    lookingglass.conf.example | features/*/feature.toml) rust=true shell=true ;;
+    lib/* | site/*) rust=true shell=true ;;
     # The binary renders the feature pages, and tests/render.rs reads them.
     features/*/page/*) rust=true shell=true ;;
     # The binary compiles the unit files in (src/control.rs).
     service/*.in) rust=true shell=true ;;
-    # Shell only: the shell core, the features, the pages and what installs or configures them.
-    install.sh | .nvmrc) shell=true ;;
+    # Shell only: the shim, the features, the pages and what installs or configures them.
+    lookingglass | install.sh | .nvmrc) shell=true ;;
     features/* | service/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
     README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;

@@ -1,6 +1,7 @@
 #!/bin/sh
-# lookingglass: the one entry point. See SPEC.md ("CLI") for what each subcommand must do.
-# The work is in lib/: this file finds the repo, sources the libraries and calls lg_cmd_<command>.
+# lookingglass: the launch shim (design/rust.md, "The launch shim"). It picks the binary and becomes it: the pinned
+# release, fetched when it is not there, or an applied one that is newer. The service manager runs this file by its
+# path, so it stays here, and it is shell because it has to work before there is a binary.
 set -eu
 # State, cache and build output hold note text: private to the service user, whatever umask the caller had.
 umask 077
@@ -11,103 +12,43 @@ LG_CACHE=${LG_CACHE:-$LG_ROOT/.cache}
 LG_BIN=${LG_BIN:-$LG_ROOT/.bin}
 LG_RELEASES=${LG_RELEASES:-$LG_ROOT/releases}
 export LG_ROOT LG_STATE LG_CACHE LG_BIN LG_RELEASES
+# The builds render with the binary that runs them, not with one the caller's environment names.
+unset LG_RELEASE_BIN
 
-for lg_lib in util config versions tools release features site serve service tailscale doctor install; do
-  if [ -f "$LG_ROOT/lib/$lg_lib.sh" ]; then
-    # shellcheck source=/dev/null
-    . "$LG_ROOT/lib/$lg_lib.sh"
-  fi
+for lg_lib in util versions tools release; do
+  # shellcheck source=/dev/null
+  . "$LG_ROOT/lib/$lg_lib.sh"
 done
-unset lg_lib
-
-usage() {
-  cat <<USAGE
-usage: lookingglass <command>
-
-  install            fetch pinned tools, build, install the service, configure tailscale serve
-  build [feature]    build every feature, or one
-  serve              run the HTTP server and the rebuild scheduler in the foreground
-  start|stop|restart control the service
-  status             show the service state
-  logs               show the service logs
-  doctor             verify the whole install
-  uninstall          remove the service and the tailscale serve config
-  help               show this text
-USAGE
-}
 
 cmd=${1:-help}
 
-# The launch shim (design/rust.md): a ported command goes to the pinned Rust binary, everything else to the shell
-# below. LG_IMPL=sh sends every command to the shell and LG_IMPL=rust every command to the binary, which refuses
-# the ones it does not know; unset, LG_PORTED decides. Where the binary is missing, a ported command falls back to
-# the shell, while LG_IMPL=rust stops. A command is ported once a release with it is pinned and the box's config has
-# passed `config check` (design/rust.md, "The migration"); LG_IMPL=sh is the way back.
-#
-# An applied release newer than the pin (`update apply`, lib/release.sh) stands in for the pinned one. It also takes
-# `build`: the shell's would use this checkout's features and not the release's own.
-LG_PORTED='install uninstall start stop restart status logs doctor serve reload selfcheck update'
-[ "$cmd" != serve ] || [ "${LG_IMPL:-}" = sh ] || lg_release_guard
+# An applied release newer than the pin (`update apply`, lib/release.sh) stands in for the pinned one.
+[ "$cmd" != serve ] || lg_release_guard
 lg_applied=$(lg_release_current)
-[ -z "$lg_applied" ] || LG_PORTED="$LG_PORTED build"
-case ${LG_IMPL:-} in
-  '')
-    case " $LG_PORTED " in
-      *" $cmd "*) lg_impl=rust ;;
-      *) lg_impl="sh" ;;
-    esac
-    ;;
-  sh | rust) lg_impl=$LG_IMPL ;;
-  *) lg_die "LG_IMPL is '$LG_IMPL', and it may only be sh, rust or unset" ;;
-esac
-if [ "$lg_impl" = rust ] && [ -n "$lg_applied" ]; then
-  if [ "$cmd" = serve ]; then
-    lg_release_node "$lg_applied"
-  fi
-  # Its builds render with it, not with a binary the caller's environment names.
-  unset LG_RELEASE_BIN
+if [ -n "$lg_applied" ]; then
+  [ "$cmd" != serve ] || lg_release_node "$lg_applied"
   exec "$LG_RELEASES/$lg_applied/lookingglass" "$@"
 fi
-if [ "$lg_impl" = rust ]; then
-  # Before asking whether the binary is there: after a pull has moved the pin it is not, and these need it. The
-  # commands left out must work with no network, so they fall back to the shell.
-  # serve's builds also need the pinned Node, which the binary does not fetch.
-  case $cmd in
-    serve | reload)
-      lg_load_config
-      lg_tools_ensure
-      ;;
-    install | update) _lg_release_ensure || exit 1 ;;
-  esac
-  lg_rust=$(lg_release_bin)
-  if [ -n "$lg_rust" ] && [ -x "$lg_rust" ]; then
-    exec "$lg_rust" "$@"
-  fi
-  [ -z "${LG_IMPL:-}" ] ||
-    lg_die "LG_IMPL=rust, and lookingglass build $LG_RELEASE_BUILD is not installed${lg_rust:+ at $lg_rust}:" \
-      "run ./lookingglass install"
-  lg_log "lookingglass build $LG_RELEASE_BUILD is not installed, so '$cmd' runs as shell"
-fi
-unset lg_impl lg_rust lg_applied
 
 case $cmd in
-  help | -h | --help)
-    usage
-    ;;
-  install | build | serve | start | stop | restart | status | logs | doctor | uninstall)
-    shift
-    command -v "lg_cmd_$cmd" >/dev/null 2>&1 ||
-      lg_die "'$cmd' is not available: no library under $LG_ROOT/lib defines lg_cmd_$cmd"
-    # install loads the config itself: on a fresh clone it first has to create one. stop and logs read no config
-    # value, and uninstall loads it tolerantly: a service that crash-loops on a bad config must still be stoppable.
-    case $cmd in
-      install | stop | logs | uninstall) ;;
-      *) lg_load_config ;;
-    esac
-    "lg_cmd_$cmd" "$@"
-    ;;
+  # The builds need the pinned Node too, which the binary does not fetch.
+  serve | reload | build) lg_tools_ensure ;;
+  # After a pull that moved the pin, these must run the new release.
+  install | update) _lg_release_ensure || exit 1 ;;
+  # The rest must work with no network, stopping a service above all: an earlier release does for them.
   *)
-    usage >&2
-    exit 64
+    lg_bin=$(lg_release_bin)
+    if [ ! -x "${lg_bin:-/}" ] || [ -d "${lg_bin:-/}" ]; then
+      (_lg_release_ensure) || {
+        lg_earlier=$(lg_release_earlier)
+        [ -n "$lg_earlier" ] || exit 1
+        lg_log "using an earlier build, $lg_earlier"
+        exec "$lg_earlier" "$@"
+      }
+    fi
     ;;
 esac
+unset LG_RELEASE_BIN
+lg_bin=$(lg_release_bin)
+[ -n "$lg_bin" ] || lg_die "no lookingglass release is built for $(uname -s) $(uname -m)"
+exec "$lg_bin" "$@"

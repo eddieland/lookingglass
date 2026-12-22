@@ -26,8 +26,9 @@ for path in Cargo.toml Cargo.lock build.rs src/cli.rs src/a/b.rs tests/version.r
 done
 
 # Shell only.
-for path in install.sh .nvmrc features/tofu/build.sh features/notes/theme/x.scss \
-  service/README.md auth/x tests/tofu.sh; do
+for path in lookingglass install.sh .nvmrc features/tofu/build.sh features/notes/theme/x.scss \
+  service/README.md auth/x tests/tofu.sh tests/ops.sh tests/lib.sh tests/core.sh tests/smoke.sh \
+  tests/http-raw.mjs; do
   expect false true "$path"
 done
 
@@ -42,9 +43,8 @@ done
 for path in Makefile .github/workflows/ci.yml .github/workflows/release.yml scripts/ci-changes.sh \
   scripts/ci-changes-test.sh tests/fixtures/rust/sample.json tests/fixtures/fake.sh tests/common/mod.rs \
   tests/fixture-vault/a.md share/x.js new-file .gitignore '::error::x' 'a b.rs' scripts/new.sh \
-  lookingglass.conf.example features/tofu/manifest features/notes/feature.toml lookingglass lib/serve.sh \
-  site/index.html service/lookingglass.service.in features/tofu/page/run.html \
-  tests/ops.sh tests/lib.sh tests/core.sh tests/http-raw.mjs tests/smoke.sh; do
+  lookingglass.conf.example features/notes/feature.toml lib/util.sh \
+  site/index.html service/lookingglass.service.in features/tofu/page/run.html; do
   expect true true "$path"
 done
 

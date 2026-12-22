@@ -1,8 +1,6 @@
 //! The features: each `features/<name>/feature.toml`, resolved against the config.
 //!
-//! `features/notes/feature.toml` describes the format. Until the shell core goes, each directory also has the
-//! shell `manifest`, and the two must resolve to the same values (`tests/features.rs`, `tests/core.sh`). The
-//! checks are `_lg_manifest_load` and `lg_features_check` from `lib/features.sh`.
+//! `features/notes/feature.toml` describes the format. One invalid file refuses them all.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -97,8 +95,7 @@ pub struct Feature {
 }
 
 impl Feature {
-    /// The values as the shell manifest has them, `KEY=value` in the manifest's order: what the parity checks
-    /// compare.
+    /// The values as `KEY=value` lines, which `debug features` prints and `lib/features.sh` reads.
     pub fn manifest_lines(&self) -> Vec<String> {
         [
             ("NAME", self.name.clone()),

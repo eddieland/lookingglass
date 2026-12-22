@@ -427,7 +427,7 @@ impl Control<'_> {
         self.need_file()?;
         if let Err(message) = features {
             log(&message);
-            return fail("a feature manifest is invalid, so the running service was left alone");
+            return fail("a feature.toml is invalid, so the running service was left alone");
         }
         if self.service.kind() == Kind::Systemd {
             self.reachable()?;
