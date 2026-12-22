@@ -1,0 +1,52 @@
+#!/bin/sh
+# The background services named in SERVICES (launchd labels, space-separated), one row each. Reading their state needs
+# no root. Without SERVICES, or off macOS, there are no rows.
+#
+# A service launchd keeps alive must be running. Any other runs on a schedule or on demand, and is judged by how its
+# last run ended. Only a name from SERVICES and a word from this file are printed, nothing launchd says.
+set -eu
+
+launchctl=${LG_LAUNCHCTL:-launchctl}
+command -v "$launchctl" >/dev/null 2>&1 || SERVICES=
+sep=
+printf '{"rows":['
+for service in ${SERVICES:-}; do
+  case $service in
+  *[!A-Za-z0-9._-]*)
+    echo "services: ignoring a SERVICES entry that is not a launchd label" >&2
+    continue
+    ;;
+  esac
+  # com.agentbox.mail-digest is shown as "Mail digest".
+  name=$(printf '%s' "${service##*.}" | tr '[:upper:]_-' '[:lower:]  ' | cut -c 1-28)
+  id=svc_$(printf '%s' "$name" | tr ' ' '_')
+  label=$(printf '%s' "$name" | cut -c 1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$name" | cut -c 2-)
+  case $label in
+  Ci | "Ci "*) label=CI${label#Ci} ;;
+  esac
+
+  if said=$("$launchctl" print "system/$service" 2>/dev/null) ||
+    said=$("$launchctl" print "gui/$(id -u)/$service" 2>/dev/null); then
+    # The job's own fields are indented by one tab; those of its parts, which repeat some names, by more.
+    row=$(printf '%s\n' "$said" | awk '
+      /^\t[^\t]/ {
+        sub(/^\t/, "")
+        i = index($0, " = ")
+        if (i && !((k = substr($0, 1, i - 1)) in f)) f[k] = substr($0, i + 3)
+      }
+      END {
+        if (f["state"] == "running") print "ok running"
+        else if ((" " f["properties"] " ") ~ / keepalive /) print "fail stopped"
+        else if ("last terminating signal" in f) print "fail killed"
+        else if (f["last exit code"] ~ /^0([^0-9]|$)/) print "ok idle"
+        else if (f["last exit code"] ~ /^[0-9]/) print "fail failed"
+        else print "ok waiting"
+      }')
+  else
+    row="fail missing"
+  fi
+  printf '%s{"id":"%s","group":"services","label":"%s","state":"%s","value":"%s"}' \
+    "$sep" "$id" "$label" "${row% *}" "${row#* }"
+  sep=,
+done
+printf ']}\n'

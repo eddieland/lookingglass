@@ -18,6 +18,7 @@
   var BUILD = { exit: "Build failed", timeout: "Build timed out", no_output: "Build produced no page" };
   var GROUPS = [
     ["box", "Box"],
+    ["services", "Services"],
     ["portal", "Portal"],
     ["optional", "Optional"],
   ];
