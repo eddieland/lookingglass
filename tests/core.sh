@@ -471,7 +471,7 @@ else
   # After a pull has moved the pin the binary is not there yet. serve, reload and update fetch it; offline they
   # stop with the reason, and never run as shell.
   t_conf "VAULT_PATH=$T_TMP"
-  for _cmd in serve reload "update check"; do
+  for _cmd in serve reload install "update check"; do
     # shellcheck disable=SC2086  # "update check" is two words
     env LG_OFFLINE=1 LG_CACHE="$T_TMP/nocache" "$LG" $_cmd >"$T_TMP/ported.out" 2>&1
     is "$?" 1 "$_cmd with a moved pin fetches the release, or stops"

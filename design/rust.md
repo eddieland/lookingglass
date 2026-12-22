@@ -273,7 +273,7 @@ stays off until the supervised trial has passed.
 `make rust-ops` runs all of `tests/ops.sh` against them, on the same fakes. The unit templates are compiled in. The
 binary needs no Node to read tailscale's JSON, so `uninstall` can always tell whether a handler is ours. `debug
 service` exposes the parts the tests drive, and service/README.md's daemon step will use its `render`. The five
-commands are routed once a release that has them is pinned.
+commands are routed from build 65.
 
 ## Distribution and trust
 

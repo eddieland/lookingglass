@@ -194,9 +194,8 @@ the rotation, and what each job of `.github/workflows/release.yml` checks.
 `.cache/release/` and checks it against the pin and against `SHA256SUMS`; `doctor` fails if it is missing or another
 build. After each release the workflow pushes a branch `release/pin-build-<N>` that moves the pin. A pull request
 from it is opened only when the box needs that build. `./lookingglass` sends the commands listed in its `LG_PORTED`
-(`status`, `logs`, `doctor`, `serve`, `reload`, `selfcheck` and `update`) to the binary and the rest to the shell.
-`LG_IMPL=sh` sends everything to the shell, and `LG_IMPL=rust` everything to the binary
-(`LG_IMPL=rust ./lookingglass version`).
+(everything but `build` and `help`) to the binary and the rest to the shell. `LG_IMPL=sh` sends everything to the
+shell, and `LG_IMPL=rust` everything to the binary (`LG_IMPL=rust ./lookingglass version`).
 
 CI skips the Rust jobs only when every path a pull request changes is listed as shell-only or as documentation, and
 the smoke test only when every path is listed as Rust-only or as documentation. `scripts/ci-changes.sh` holds the

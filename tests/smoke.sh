@@ -66,13 +66,14 @@ check_fails "a command that needs the config refuses to run without one" \
   env LG_CONF="$T_TMP/absent.conf" LG_STATE="$T_TMP/none" "$LG" build
 
 # install on a fresh clone: it creates the config, asks for ALLOWED_LOGINS and stops before it touches anything.
-# The hooks point every service and tailscale call at nothing, in case it ever gets further than it should.
+# The hooks point every service and tailscale call at nothing, in case it ever gets further than it should. It may
+# download the pinned release, which is what runs it.
 printf '#!/bin/sh\nexit 1\n' >"$T_TMP/refuse"
 chmod +x "$T_TMP/refuse"
 fresh_install() {
   env LG_CONF="$T_TMP/fresh.conf" LG_STATE="$T_TMP/fresh-state" LG_SERVICE_DIR="$T_TMP/fresh-units" \
     LG_LOG_DIR="$T_TMP/fresh-logs" LG_LAUNCHCTL="$T_TMP/refuse" LG_SYSTEMCTL="$T_TMP/refuse" \
-    LG_LOGINCTL="$T_TMP/refuse" LG_TAILSCALE="$T_TMP/refuse" LG_OFFLINE=1 "$LG" install
+    LG_LOGINCTL="$T_TMP/refuse" LG_TAILSCALE="$T_TMP/refuse" "$LG" install
 }
 check_fails "install with no config stops" fresh_install
 check "install with no config created one from the example" cmp -s "$T_TMP/fresh.conf" "$ROOT/lookingglass.conf.example"
