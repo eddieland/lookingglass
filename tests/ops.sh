@@ -5,7 +5,7 @@
 # into the temp dir: they play back canned state and record what they were asked to do. The backend is a fake curl
 # that answers like the server would. Unit files are rendered into the temp dir and never loaded.
 #
-# LG_OPS_BIN names a lookingglass binary to run `doctor` with in place of the shell (`make rust-ops`).
+# LG_OPS_BIN names a lookingglass binary to run every command with in place of the shell (`make rust-ops`).
 set -u
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -265,7 +265,15 @@ fi
 exit 0
 FAKE
 
-chmod +x "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
+cat >"$FAKE_DIR/steps" <<'FAKE'
+#!/bin/sh
+# The steps of the binary's install that download and build.
+echo "fake $1"
+[ "$1" != build ] || exit "$FAKE_BUILD_RC"
+FAKE
+
+chmod +x "$FAKE_DIR/steps" "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" \
+  "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
   "$FAKE_DIR/journalctl" "$FAKE_DIR/probe"
 
 # The stand-in for ./lookingglass: the real libraries under `set -eu`, as the dispatcher runs them, with the fake
@@ -284,6 +292,20 @@ if [ "$1" = lg_cmd_doctor ] && [ -n "${LG_OPS_BIN:-}" ]; then
   shift
   LG_OPS_BIN='' "${LG_TEST_SH:-sh}" "$0" lg_cmd_doctor "$@" >"$LG_OPS_SHELL_OUT" 2>&1 || :
   exec "$LG_OPS_BIN" doctor "$@"
+fi
+if [ -n "${LG_OPS_BIN:-}" ]; then
+  _cmd=$1
+  shift
+  [ "$FAKE_TOOLS" = 0 ] || export LG_INSTALL_STEPS="$FAKE_DIR/steps"
+  case $_cmd in
+    lg_service_render) exec "$LG_OPS_BIN" debug service render "$@" ;;
+    lg_service_install) exec "$LG_OPS_BIN" debug service install ;;
+    lg_service_remove) exec "$LG_OPS_BIN" debug service remove ;;
+    lg_service_state) exec "$LG_OPS_BIN" debug service state ;;
+    lg_ts_serve_setup) exec "$LG_OPS_BIN" debug service handler ;;
+    lg_cmd_*) exec "$LG_OPS_BIN" "${_cmd#lg_cmd_}" "$@" ;;
+    *) exit 64 ;;
+  esac
 fi
 if [ "$FAKE_TOOLS" = 1 ]; then
   lg_tools_ensure() { echo "fake tools"; }
@@ -797,7 +819,9 @@ run_bare() {
     "$SH" "$T_TMP/lg" "$@"
   ) >"$OUT" 2>&1 || RC=$?
 }
-if (PATH=$BARE_PATH command -v node) >/dev/null 2>&1; then
+if [ -n "${LG_OPS_BIN:-}" ]; then
+  t_skip "uninstall without a Node on PATH (the binary parses JSON itself)"
+elif (PATH=$BARE_PATH command -v node) >/dev/null 2>&1; then
   t_skip "uninstall without a Node on PATH (this box has one in $BARE_PATH)"
 else
   scene running unix off
@@ -827,7 +851,7 @@ echo "PORT='abc'" >>"$T_TMP/bad.conf"
 # lg CMD…: the real ./lookingglass with the broken config.
 lg() {
   RC=0
-  LG_CONF=$T_TMP/bad.conf "$ROOT/lookingglass" "$@" >"$OUT" 2>&1 || RC=$?
+  LG_CONF=$T_TMP/bad.conf "${LG_OPS_BIN:-$ROOT/lookingglass}" "$@" >"$OUT" 2>&1 || RC=$?
 }
 scene running unix off
 cp "$T_TMP/r.plist" "$PLIST"
@@ -1112,6 +1136,7 @@ echo "# rules"
 check_fails "no code path runs tailscale funnel or serve reset" grep -rn -E 'lg_ts +(funnel|serve +reset)' "$ROOT/lib"
 check_fails "no sudo is ever executed (it only appears in printed steps)" grep -n -E '^[[:space:]]*sudo ' \
   "$ROOT/lib/service.sh" "$ROOT/lib/tailscale.sh" "$ROOT/lib/doctor.sh" "$ROOT/lib/install.sh"
+check_fails "nor does the binary" grep -rn -E '"(funnel|reset|sudo)"' "$ROOT/src"
 if [ "$(real_units)" = "$REAL_UNITS" ]; then
   ok "the real LaunchAgents and systemd user directories are as they were"
 else

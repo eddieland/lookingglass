@@ -422,19 +422,18 @@ mod loopback {
         let dir = tempfile::tempdir().expect("a directory");
         let lib = dir.path().join("share/lib");
         fs::create_dir_all(&lib).expect("lib");
-        let binary = dir.path().join("lookingglass");
         for name in ["util.sh", "versions.sh"] {
             fs::write(lib.join(name), "").expect(name);
         }
         fs::write(lib.join("tools.sh"), "lg_tools_node() { mkdir \"$LG_CACHE/node\"; }\n").expect("tools.sh");
-        assert_eq!(update::fetch_node(&binary, dir.path()), Ok(()));
+        assert_eq!(update::fetch_node(&dir.path().join("share"), dir.path()), Ok(()));
         assert!(dir.path().join("node").is_dir(), "it was given the cache");
         fs::write(
             lib.join("tools.sh"),
             "lg_tools_node() { echo no network >&2; return 1; }\n",
         )
         .expect("tools.sh");
-        let error = update::fetch_node(&binary, dir.path()).expect_err("it fails");
+        let error = update::fetch_node(&dir.path().join("share"), dir.path()).expect_err("it fails");
         assert!(error.ends_with("could not be installed: no network"), "{error}");
     }
 

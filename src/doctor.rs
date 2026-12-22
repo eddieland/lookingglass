@@ -341,7 +341,7 @@ const fn nothing(said: &str) -> &str {
 // ---- tailscale --------------------------------------------------------------------------------------------------
 
 /// `lg_ts_cli`: `LG_TAILSCALE` outright, else `PATH`, else the places a launchd job's `PATH` leaves out.
-fn tailscale_cli(env: &DoctorEnv) -> Option<PathBuf> {
+pub(crate) fn tailscale_cli(env: &DoctorEnv) -> Option<PathBuf> {
     if let Some(cli) = &env.tailscale {
         return executable(cli).then(|| cli.clone());
     }
@@ -358,9 +358,18 @@ fn tailscale_cli(env: &DoctorEnv) -> Option<PathBuf> {
 }
 
 /// `lg_ts ARGS…`: the CLI under its time limit.
-fn tailscale_run(cli: &Path, env: &DoctorEnv, args: &[&str]) -> Option<Ran> {
+pub(crate) fn tailscale_run(cli: &Path, env: &DoctorEnv, args: &[&str]) -> Option<Ran> {
     let secs = env.ts_timeout.as_deref().and_then(|s| s.parse().ok()).unwrap_or(20);
     process::within(Command::new(cli).args(args), Some(Duration::from_secs(secs)))
+}
+
+/// `lg_ts ARGS… 2>&1`: both of its streams, for a call whose words matter.
+pub(crate) fn tailscale_said(cli: &Path, env: &DoctorEnv, args: &[&str]) -> String {
+    let mut all = vec!["-c", "exec \"$@\" 2>&1", "sh"];
+    let cli = cli.to_string_lossy();
+    all.push(&cli);
+    all.extend_from_slice(args);
+    tailscale_run(Path::new("/bin/sh"), env, &all).map_or_default(|ran| ran.stdout)
 }
 
 fn tailscale_node(report: &mut Report, env: &DoctorEnv) -> Node {
@@ -458,6 +467,35 @@ fn transport(report: &mut Report, config: &Config) {
     ));
 }
 
+/// Whether the user manager outlives the login session; `None` when that cannot be told.
+pub(crate) fn lingering(env: &DoctorEnv) -> Option<bool> {
+    let user = user_name();
+    let dir = env
+        .linger_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("/var/lib/systemd/linger"));
+    if dir.join(&user).exists() {
+        return Some(true);
+    }
+    let shown = process::within(
+        Command::new(loginctl(env)).args(["show-user", &user, "-p", "Linger"]),
+        Some(Duration::from_secs(10)),
+    )
+    .map_or_default(|ran| ran.stdout);
+    if shown.contains("Linger=yes") {
+        Some(true)
+    } else if shown.contains("Linger=no") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The `loginctl` to run.
+pub(crate) fn loginctl(env: &DoctorEnv) -> OsString {
+    env.loginctl.clone().unwrap_or_else(|| "loginctl".into())
+}
+
 fn service_checks(report: &mut Report, service: &ServiceEnv, env: &DoctorEnv) {
     match service.state() {
         (State::Running, pid) => {
@@ -476,28 +514,7 @@ fn service_checks(report: &mut Report, service: &ServiceEnv, env: &DoctorEnv) {
         return;
     }
     let user = user_name();
-    let dir = env
-        .linger_dir
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("/var/lib/systemd/linger"));
-    let lingering = if dir.join(&user).exists() {
-        Some(true)
-    } else {
-        let loginctl = env.loginctl.clone().unwrap_or_else(|| "loginctl".into());
-        let shown = process::within(
-            Command::new(loginctl).args(["show-user", &user, "-p", "Linger"]),
-            Some(Duration::from_secs(10)),
-        )
-        .map_or_default(|ran| ran.stdout);
-        if shown.contains("Linger=yes") {
-            Some(true)
-        } else if shown.contains("Linger=no") {
-            Some(false)
-        } else {
-            None
-        }
-    };
-    match lingering {
+    match lingering(env) {
         Some(true) => report.ok("lingering is on: the service starts at boot"),
         Some(false) => report.warn(format!(
             "lingering is off: the service stops at logout (sudo loginctl enable-linger {user})"
@@ -764,7 +781,7 @@ const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 // ---- tailscale serve and Funnel ---------------------------------------------------------------------------------
 
 /// `lg_ts_target`: the proxy target for a transport, spelled as the serve config stores it.
-fn target(config: &Config, mode: &str) -> String {
+pub(crate) fn target(config: &Config, mode: &str) -> String {
     if mode == "unix" {
         format!("unix:{}", get(config, "SOCKET_PATH"))
     } else {
@@ -773,7 +790,7 @@ fn target(config: &Config, mode: &str) -> String {
 }
 
 /// `lg_ts_url`: the address people open.
-fn url(config: &Config, host: &str) -> String {
+pub(crate) fn url(config: &Config, host: &str) -> String {
     match get(config, "TS_HTTPS_PORT") {
         "443" => format!("https://{host}/"),
         port => format!("https://{host}:{port}/"),
@@ -861,13 +878,9 @@ fn serve(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
     }
 }
 
-/// From the box itself: enough to tell "serve reaches the server" from "serve cannot open the backend".
-fn probe(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
-    let Some(host) = node.host.as_deref().filter(|_| node.connected) else {
-        return;
-    };
-    let address = url(config, host);
-    let code = env.ts_probe.as_ref().map_or_else(
+/// The HTTP status the tailnet URL answers with from this box, `000` when it cannot be reached.
+pub(crate) fn probe_code(env: &DoctorEnv, address: &str) -> String {
+    env.ts_probe.as_ref().map_or_else(
         || {
             let args = [
                 "-q",
@@ -878,13 +891,27 @@ fn probe(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
                 "%{http_code}",
                 "--max-time",
                 "10",
-                &address,
+                address,
             ];
             let said = process::run("curl", &args).map_or_default(|ran| ran.text().to_owned());
             if said.is_empty() { "000".to_owned() } else { said }
         },
-        |probe| process::run(probe, &[&address]).map_or_default(|ran| ran.text().to_owned()),
-    );
+        |probe| process::run(probe, &[address]).map_or_default(|ran| ran.text().to_owned()),
+    )
+}
+
+/// Whether the backend answers HTTP at all.
+pub(crate) fn backend_answers(config: &Config) -> bool {
+    curl_backend(config, "/", &["-s", "-o", "/dev/null"]).is_some_and(|ran| ran.success)
+}
+
+/// From the box itself: enough to tell "serve reaches the server" from "serve cannot open the backend".
+fn probe(report: &mut Report, config: &Config, env: &DoctorEnv, node: &Node) {
+    let Some(host) = node.host.as_deref().filter(|_| node.connected) else {
+        return;
+    };
+    let address = url(config, host);
+    let code = probe_code(env, &address);
     match code.as_str() {
         "200" => report.ok("the tailnet URL reaches the backend from this box (200)"),
         "403" if node.tagged => {

@@ -173,7 +173,7 @@ impl Timer {
             let running = crate::version::BuildInfo::current().build;
             let found = match (Source::from_env(), update::keys()) {
                 (Ok(source), Ok(keys)) => look(&source, &keys, running, mode, &releases, |binary| {
-                    update::fetch_node(binary, &cache)
+                    update::fetch_node(&binary.with_file_name("share"), &cache)
                 }),
                 (Err(error), _) | (_, Err(error)) => Found::Failed(error.to_string()),
             };

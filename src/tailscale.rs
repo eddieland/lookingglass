@@ -60,6 +60,19 @@ pub fn status(text: &str) -> Option<Status> {
     })
 }
 
+/// The version in `tailscale status --json`, such as `1.106.4`, or `-`.
+pub fn version(text: &str) -> String {
+    let doc: Value = serde_json::from_str(text).unwrap_or_default();
+    let version = field(&doc, "Version").and_then(Value::as_str).unwrap_or_default();
+    let number = version.split(['-', '+']).next().unwrap_or_default();
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if (2..=4).contains(&number.split('.').count()) && number.split('.').all(numeric) {
+        number.to_owned()
+    } else {
+        "-".to_owned()
+    }
+}
+
 /// The `host:port` names with Funnel on, as `lg_ts_funnel` prints them, one per word. `None` when the serve config
 /// cannot be read, which must never pass for "off".
 pub fn funnel(text: &str) -> Option<Vec<String>> {
