@@ -272,7 +272,8 @@ echo "fake $1"
 [ "$1" != build ] || exit "$FAKE_BUILD_RC"
 FAKE
 
-chmod +x "$FAKE_DIR/steps" "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
+chmod +x "$FAKE_DIR/steps" "$FAKE_DIR/bin/curl" "$FAKE_DIR/tailscale" "$FAKE_DIR/launchctl" \
+  "$FAKE_DIR/systemctl" "$FAKE_DIR/loginctl" \
   "$FAKE_DIR/journalctl" "$FAKE_DIR/probe"
 
 # The stand-in for ./lookingglass: the real libraries under `set -eu`, as the dispatcher runs them, with the fake

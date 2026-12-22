@@ -174,7 +174,10 @@ impl Handler<'_> {
         if self.get("LISTEN") != "unix" {
             lines.push(format!("  sudo {cli} set --operator={user}"));
             lines.push(format!(
-                "      lets the installer manage the 127.0.0.1:{} fallback itself; any local process can reach that port",
+                concat!(
+                    "      lets the installer manage the 127.0.0.1:{} fallback itself; ",
+                    "any local process can reach that port"
+                ),
                 self.get("PORT")
             ));
         }
@@ -275,9 +278,10 @@ impl Handler<'_> {
                     self.get("PORT")
                 ));
                 if self.off(cli) != Asked::Taken {
-                    log(
-                        "could not remove the socket handler again; it stays, and the portal answers 502 until it is fixed",
-                    );
+                    log(concat!(
+                        "could not remove the socket handler again; it stays, ",
+                        "and the portal answers 502 until it is fixed"
+                    ));
                     return Setup::Failed;
                 }
                 continue;
@@ -324,12 +328,8 @@ impl Handler<'_> {
                 true
             }
             Asked::Denied => {
-                let _ignored = writeln!(
-                    out,
-                    "tailscale serve: removing the handler needs root. Manual step:\n  sudo {} serve --https={port} \
-                     --set-path=/ off",
-                    cli.display()
-                );
+                let _ignored = writeln!(out, "tailscale serve: removing the handler needs root. Manual step:");
+                let _ignored = writeln!(out, "  sudo {} serve --https={port} --set-path=/ off", cli.display());
                 false
             }
             Asked::NotTaken => {

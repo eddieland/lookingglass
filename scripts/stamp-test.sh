@@ -25,7 +25,7 @@ failed=0
 # cargo cannot tell two of them apart, so build.rs is touched to make cargo run it again for each new copy.
 copy_sources() {
   mkdir -p "$1"
-  (cd "$root" && tar -cf - Cargo.toml Cargo.lock build.rs rust-toolchain.toml src) | (cd "$1" && tar -xf -)
+  (cd "$root" && tar -cf - Cargo.toml Cargo.lock build.rs rust-toolchain.toml src service) | (cd "$1" && tar -xf -)
   touch "$1/build.rs"
 }
 

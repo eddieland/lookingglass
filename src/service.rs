@@ -1,9 +1,9 @@
 //! The service as the service manager sees it: a launchd job on macOS, a systemd user unit on Linux.
 //!
 //! A port of the reading half of `lib/service.sh`: `lg_service_kind`, the unit file and log paths, and
-//! `lg_service_state`. Nothing here changes the service (`src/control.rs` does). The tools are the ones the shell core calls, and the same
-//! test hooks replace them: `LG_SERVICE_KIND`, `LG_SERVICE_DIR`, `LG_LOG_DIR`, `LG_LAUNCHCTL`, `LG_SYSTEMCTL` and
-//! `LG_JOURNALCTL`.
+//! `lg_service_state`. Nothing here changes the service (`src/control.rs` does). The tools are the ones the shell
+//! core calls, and the same test hooks replace them: `LG_SERVICE_KIND`, `LG_SERVICE_DIR`, `LG_LOG_DIR`,
+//! `LG_LAUNCHCTL`, `LG_SYSTEMCTL` and `LG_JOURNALCTL`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
