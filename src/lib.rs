@@ -17,6 +17,7 @@ pub mod doctor;
 pub mod feature;
 pub mod handler;
 pub mod install;
+pub mod logfile;
 pub mod probe;
 pub mod process;
 pub mod releases;

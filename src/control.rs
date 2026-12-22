@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::build::log;
 use crate::doctor::{self, DoctorEnv};
+use crate::logfile;
 use crate::process;
 use crate::service::{Kind, LABEL, ServiceEnv, State, UNIT, uid};
 
@@ -20,9 +21,6 @@ use crate::service::{Kind, LABEL, ServiceEnv, State, UNIT, uid};
 const AGENT: &str = include_str!("../service/dev.eddie.lookingglass.plist.in");
 const DAEMON: &str = include_str!("../service/dev.eddie.lookingglass.daemon.plist.in");
 const SYSTEMD: &str = include_str!("../service/lookingglass.service.in");
-
-/// Above this many bytes the log launchd writes is moved aside before the job starts.
-const LOG_MAX: u64 = 5 * 1024 * 1024;
 
 /// Which unit file to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -136,14 +134,11 @@ impl Control<'_> {
         self.loaded() == want
     }
 
-    /// launchd never rotates the log and holds it open while the job is loaded, so the one safe moment to move it
-    /// aside is just before a bootstrap.
+    /// `serve` tends the log while it runs (`src/logfile.rs`). This is for one left large by a service that stopped.
     fn rotate_log(&self) {
         let file = self.service.log_file();
-        if fs::metadata(&file).is_ok_and(|meta| meta.len() > LOG_MAX) {
-            let mut aside = file.clone().into_os_string();
-            aside.push(".1");
-            let _ignored = fs::rename(&file, aside);
+        if fs::metadata(&file).is_ok_and(|meta| meta.len() > logfile::MAX) {
+            let _ignored = fs::rename(&file, logfile::aside(&file));
         }
     }
 

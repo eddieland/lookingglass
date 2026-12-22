@@ -9,9 +9,9 @@ the manual steps below.
 | `lookingglass.service.in` | `~/.config/systemd/user/lookingglass.service` | Linux, automatic |
 | `dev.eddie.lookingglass.daemon.plist.in` | `/Library/LaunchDaemons/dev.eddie.lookingglass.plist` | macOS, by hand |
 
-Both automatic units run `lookingglass serve` from this checkout and restart it whenever it exits. On macOS the log
-is `~/Library/Logs/lookingglass/lookingglass.log` (moved aside to `.log.1` above 5 MB, at the next start); on Linux it
-is the user journal. `./lookingglass logs` shows either.
+Both automatic units run `lookingglass serve` from this checkout and restart it whenever it exits. On macOS the log is
+`~/Library/Logs/lookingglass/lookingglass.log` (moved aside to `.log.1` above 5 MB, by the service itself); on Linux
+it is the user journal. `./lookingglass logs` shows either.
 
 A checkout that moves needs `./lookingglass install` again: the units hold absolute paths.
 

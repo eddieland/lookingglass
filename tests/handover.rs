@@ -605,4 +605,64 @@ mod hammer {
         assert!(!marker.exists());
         assert_eq!(current(&lg), None);
     }
+
+    #[test]
+    fn serve_rotates_its_own_log_and_a_handover_keeps_the_new_one() {
+        let lg = Box_::unix();
+        let target = Target::Unix(lg.socket());
+        let file = lg.root().join("lookingglass.log");
+        fs::write(&file, "x".repeat(4000) + "\n").expect("a large log");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let open = || fs::OpenOptions::new().append(true).open(&file).expect("the log");
+        // As launchd starts it: both streams on the one file.
+        let serve = lg
+            .command(&["serve"])
+            .env("LG_SERVICE_KIND", "launchd")
+            .env("LG_LOG_DIR", lg.root())
+            .env("LG_LOG_MAX", "4000")
+            .stdout(open())
+            .stderr(open())
+            .spawn()
+            .expect("serve starts");
+        wait_for_answers(&target, &lg);
+        let old = lg.root().join("lookingglass.log.1");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !old.exists() {
+            assert!(Instant::now() < deadline, "it is rotated");
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(fs::read_to_string(&old).expect("the old log").starts_with("xxxx"));
+        let outcome = lg.hup(serve.id());
+        assert!(outcome.starts_with("ok "), "{outcome}");
+        let text = fs::read_to_string(&file).expect("the new log");
+        assert!(text.contains("the log was over its size"), "{text}");
+        assert!(text.contains("handover done"), "after the exec too: {text}");
+        assert!(text.contains("\"status\":200"), "and the access log: {text}");
+        for path in [&file, &old] {
+            let mode = fs::metadata(path).expect("a log").permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{} is private", path.display());
+        }
+        stop(serve, &lg);
+    }
+
+    #[test]
+    fn a_serve_run_by_hand_leaves_the_services_log_alone() {
+        let lg = Box_::unix();
+        let file = lg.root().join("lookingglass.log");
+        fs::write(&file, "x".repeat(4000) + "\n").expect("another's log");
+        let serve = lg
+            .command(&["serve"])
+            .env("LG_SERVICE_KIND", "launchd")
+            .env("LG_LOG_DIR", lg.root())
+            .env("LG_LOG_MAX", "10")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("serve starts");
+        wait_for_answers(&Target::Unix(lg.socket()), &lg);
+        thread::sleep(Duration::from_millis(500));
+        stop(serve, &lg);
+        assert_eq!(fs::metadata(&file).expect("still there").len(), 4001);
+        assert!(!lg.root().join("lookingglass.log.1").exists());
+    }
 }
