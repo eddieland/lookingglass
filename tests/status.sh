@@ -420,6 +420,31 @@ check "  and is not echoed" sh -c '! grep -q "$1" "$2"' sh "$MARK" "$T_TMP/servi
 is "services: without launchd there are no rows" \
   "$(SERVICES=x.up LG_LAUNCHCTL=$T_TMP/no-such "$C/45-services")" '{"rows":[]}'
 
+W=$T_TMP/watch.json
+watch() {
+  printf '%s\n' "$1" >"$W"
+  WATCH_FILE=$W LG_WATCH_NOW=1797962550 "$C/46-watch"
+}
+hw() { printf '{"id":"health_watch","group":"services","label":"Health watch","state":"%s",%s}' "$@"; }
+fine='"disk":{"ok":true,"detail":""}'
+bad="\"x\":{\"ok\":false,\"detail\":\"$MARK\"}"
+at='"at":"2026-12-22T17:59:41Z"'
+is "watch: no file named, no row" "$(WATCH_FILE='' "$C/46-watch")" '{"rows":[]}'
+is "watch: running, nothing wrong" "$(watch "{\"last_run\":1797962381,\"post_error\":\"\",\"checks\":{$fine}}")" \
+  "$(hw ok "\"value\":0,\"unit\":\"problems\",$at")"
+is "watch: a problem is counted, never named" \
+  "$(watch "{\"last_run\":1797962381,\"post_error\":\"\",\"checks\":{$fine,$bad}}")" \
+  "$(hw warn "\"value\":1,\"unit\":\"problem\",$at")"
+is "watch: one that cannot send alerts warns, whatever it sees" \
+  "$(watch "{\"last_run\":1797962381,\"post_error\":\"$MARK\",\"checks\":{$fine}}")" \
+  "$(hw warn "\"value\":0,\"unit\":\"problems\",$at,\"reason\":\"cannot_send_alerts\"")"
+is "watch: no run for over half an hour is stopped" "$(watch '{"last_run":1797960000,"checks":{}}')" \
+  "$(hw fail '"value":"stopped","at":"2026-12-22T17:20:00Z"')"
+for _bad in 'not json' '[]' 'null' '{"last_run":"now"}' '{"last_run":-1}'; do
+  is "watch: $_bad is no report" "$(watch "$_bad")" "$(hw fail '"value":"no_report"')"
+done
+is "watch: nor is a missing file" "$(WATCH_FILE=$T_TMP/none "$C/46-watch")" "$(hw fail '"value":"no_report"')"
+
 row_version='{"id":"version","group":"portal","label":"Version","state":"ok","value":'
 rm -f "$LG_STATE/serve.build"
 is "version: unknown before serve has said" "$("$C/50-version")" "$row_version\"unknown\"}"

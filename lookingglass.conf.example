@@ -52,6 +52,10 @@ STATUS_FILE=
 # alive must be running; one that runs on a schedule is judged by how its last run ended.
 SERVICES=
 
+# The status file of a separate health watch on this box (JSON: last_run, checks, post_error), for one row that says
+# when it last ran, how many problems it sees and whether it can send alerts. Empty: no row.
+WATCH_FILE=
+
 # Updating itself (design/rust.md, "The timer"). off: never looks. notify: asks this repository's releases page every
 # five minutes and says on /status when a newer signed release exists. apply: also installs it and hands over
 # without downtime.

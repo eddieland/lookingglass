@@ -214,20 +214,24 @@ Proposed addition to AGENTS.md, after the status-page rule (accepted on 2026-12-
 | - | -------------------------------- | ----------------------------------------------------------- | -------------------------- |
 | 1 | Power and sleep                  | Is it on the charger? Did it sleep? (It was on battery when scouted, and the portal did not say so) | more rows on `/status` |
 | 2 | Service health per LaunchDaemon  | Is everything that should run running? Did a scheduled one fail? | rows on `/status`: built |
-| 4 | Digest pipeline                  | Did mail triage and the news digest run? Booleans, times and totals only | more rows on `/status` |
 | 7 | Requirement checks               | Is the box still set up correctly? Counts and the file's age, no ids | later                |
 | 8 | "Needs attention" and a timeline | What changed since I last looked?                           | later                      |
 
 Row 2 is `features/status/collectors/45-services`: a row for each launchd label in `SERVICES`, with the label's last
 part as its name, a state, one word (`running`, `idle`, `waiting`, `stopped`, `failed`, `killed`, `missing`). Never a
-path, an argument, an exit code or a log line. It covers half of row 4, whether the digests' last runs failed; when
-they last ran waits on the spike (can the portal account read the digests' status files?). Row 7 waits for something
-to run the check on a schedule. Vault sync is already shipped as an optional collector and only needs turning on.
+path, an argument, an exit code or a log line. Row 7 waits for something to run the check on a schedule. Vault sync is
+already shipped as an optional collector and only needs turning on.
 
-**Dropped: backup freshness (3), the agent gateway (5) and scheduled jobs (6).** They belong to Hermes, the agent on the
-same box: the backup is one of its cron jobs, and its web app shows its jobs, connections, sessions and inbox. The portal
-does not repeat what Hermes shows (Eddie, 2026-12-22). It shows what Hermes does not see: the vault, the box, services
-under launchd (the mail and news digests among them), Claude Code sessions and OpenTofu.
+The box has its own health watch, a program that checks the daemons, the digests, the backup and more every ten
+minutes and posts problems to a chat. The portal does not repeat its checks. `features/status/collectors/46-watch`
+shows the one thing it cannot report, itself: when it last ran, how many problems it sees, and whether it can send
+alerts. Never which problems.
+
+**Dropped: the digest pipeline (4), which the watch checks, and backup freshness (3), the agent gateway (5) and
+scheduled jobs (6).** Those three belong to Hermes, the agent on the same box: the backup is one of its cron jobs, and
+its web app shows its jobs, connections, sessions and inbox. The portal does not repeat what Hermes shows (Eddie,
+2026-12-22). It shows what Hermes does not see: the vault, the box, services under launchd (the mail and news digests
+among them), Claude Code sessions and OpenTofu.
 
 ## OpenTofu state and plans
 

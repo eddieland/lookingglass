@@ -72,6 +72,7 @@ is also how a config change takes effect; `restart` does too, with a gap, and re
 | `DISK_FAIL_PERCENT` | `5` | The disk check fails below this much free space |
 | `OPTIONAL_COLLECTORS` | empty | Extra status checks, space-separated: `vault-git`, `status-file`, `tofu`. Add `tofu` whenever `TOFU_DROP_DIR` is set: it puts the `/tofu` verdict on `/status` and on the landing page |
 | `SERVICES` | empty | Background services to show on `/status`: launchd labels, space-separated, such as `com.example.backup`. An always-on one must be running; a scheduled one is judged by how its last run ended |
+| `WATCH_FILE` | empty | The status file of a separate health watch, for one row on `/status`: when it last ran, how many problems it sees, and whether it can send alerts |
 | `VAULT_SYNC_WARN_HOURS` | `24` | `vault-git` warns when the vault's last fetch or commit is older |
 | `STATUS_FILE` | empty | For `status-file`: a Markdown file whose open `- [ ]` items are counted |
 | `SESSIONS_USERS` | the service's own account | Local accounts whose Claude sessions `/sessions` lists, space-separated, in page order. Only the service's own account shows working or idle and the facts below; any other shows processes only |

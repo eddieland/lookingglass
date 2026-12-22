@@ -1,0 +1,40 @@
+#!/bin/sh
+# The box's own health watch, a separate program that checks things and posts problems to a chat: one row from the
+# status file named by WATCH_FILE. Without WATCH_FILE there is no row.
+#
+# The watch reports everything but itself. This says when it last ran, how many problems it sees, and whether it can
+# tell anybody. Which problems they are stays with the watch: only times, a count and words from this file are printed.
+set -eu
+[ -n "${WATCH_FILE:-}" ] || {
+  echo '{"rows":[]}'
+  exit 0
+}
+
+"${LG_NODE:-node}" -e '
+  const fs = require("fs");
+  const [file, now] = [process.argv[1], Number(process.argv[2]) || Date.now() / 1000];
+  const row = (state, more) =>
+    console.log(JSON.stringify({ id: "health_watch", group: "services", label: "Health watch", state, ...more }));
+  let d = null;
+  try {
+    if (fs.statSync(file).size <= 65536) d = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    // The row below says so.
+  }
+  const last = d && typeof d === "object" ? d.last_run : null;
+  if (typeof last !== "number" || !(last > 0 && last < 1e11)) {
+    row("fail", { value: "no_report" });
+    process.exit();
+  }
+  const at = new Date(last * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+  // It runs every 10 minutes. Two missed runs and a slow one are not yet a watch that has stopped.
+  if (now - last > 35 * 60) {
+    row("fail", { value: "stopped", at });
+    process.exit();
+  }
+  const checks = d.checks && typeof d.checks === "object" ? Object.values(d.checks) : [];
+  const value = checks.filter((c) => !(c && c.ok === true)).length;
+  const unit = value === 1 ? "problem" : "problems";
+  const mute = typeof d.post_error === "string" && d.post_error !== "";
+  row(value > 0 || mute ? "warn" : "ok", { value, unit, at, ...(mute ? { reason: "cannot_send_alerts" } : {}) });
+' "$WATCH_FILE" "${LG_WATCH_NOW:-}"
