@@ -213,14 +213,16 @@ Proposed addition to AGENTS.md, after the status-page rule (accepted on 2026-12-
 | # | Surface                          | What it answers                                             | Where                      |
 | - | -------------------------------- | ----------------------------------------------------------- | -------------------------- |
 | 1 | Power and sleep                  | Is it on the charger? Did it sleep? (It was on battery when scouted, and the portal did not say so) | more rows on `/status` |
-| 2 | Service health per LaunchDaemon  | Is everything that should run running? Did something crash-loop? | more rows on `/status` |
+| 2 | Service health per LaunchDaemon  | Is everything that should run running? Did a scheduled one fail? | rows on `/status`: built |
 | 4 | Digest pipeline                  | Did mail triage and the news digest run? Booleans, times and totals only | more rows on `/status` |
 | 7 | Requirement checks               | Is the box still set up correctly? Counts and the file's age, no ids | later                |
 | 8 | "Needs attention" and a timeline | What changed since I last looked?                           | later                      |
 
-Rows 2 and 4 wait on the spike (is each source readable by the portal account?). Row 2 also needs a small contract
-choice, since one collector prints one row today. Row 7 waits for something to run the check on a schedule. Vault sync
-is already shipped as an optional collector and only needs turning on.
+Row 2 is `features/status/collectors/45-services`: a row for each launchd label in `SERVICES`, with the label's last
+part as its name, a state, one word (`running`, `idle`, `waiting`, `stopped`, `failed`, `killed`, `missing`). Never a
+path, an argument, an exit code or a log line. It covers half of row 4, whether the digests' last runs failed; when
+they last ran waits on the spike (can the portal account read the digests' status files?). Row 7 waits for something
+to run the check on a schedule. Vault sync is already shipped as an optional collector and only needs turning on.
 
 **Dropped: backup freshness (3), the agent gateway (5) and scheduled jobs (6).** They belong to Hermes, the agent on the
 same box: the backup is one of its cron jobs, and its web app shows its jobs, connections, sessions and inbox. The portal

@@ -48,6 +48,10 @@ VAULT_SYNC_WARN_HOURS=24
 # For status-file: a STATUS.md-style file whose open "- [ ]" items are counted (counts and timestamps only).
 STATUS_FILE=
 
+# Background services to show on /status, one row each: launchd labels, space-separated (macOS). One that launchd keeps
+# alive must be running; one that runs on a schedule is judged by how its last run ended.
+SERVICES=
+
 # Updating itself (design/rust.md, "The timer"). off: never looks. notify: asks this repository's releases page every
 # five minutes and says on /status when a newer signed release exists. apply: also installs it and hands over
 # without downtime.

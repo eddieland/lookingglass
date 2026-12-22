@@ -212,6 +212,26 @@ check "run 3 (recovered) exits 0" \
 eq "run 3: last_ok_at is this run again" "$J" 'c("toggle").state + (c("toggle").last_ok_at === d.generated_at)' oktrue
 check "the build log names the failed collectors, not the page" grep -q 'collector 20-broken: 1' "$T_TMP/build.log"
 
+# ---- a collector with several rows ----
+mkdir "$T_TMP/rows"
+cat >"$T_TMP/rows/10-rows" <<EOF
+#!/bin/sh
+printf '%s' '{"rows":[{"id":"one","group":"services","label":"One","state":"ok","value":"running","x":"$MARK"},
+  {"id":"two","group":"services","label":"Two","state":"fail","value":"failed","reason":"exit"},
+  {"id":"one","group":"box","label":"Again","state":"ok"},
+  {"id":"three","group":"box","label":"$MARK: no","state":"ok"}, "$MARK", null]}'
+EOF
+printf '#!/bin/sh\necho "{\\"rows\\":[]}"\n' >"$T_TMP/rows/20-none"
+printf '#!/bin/sh\necho "{\\"rows\\":7}"\n' >"$T_TMP/rows/30-odd"
+chmod 755 "$T_TMP/rows"/*
+J=$T_TMP/out-rows/status.json
+check "a collector with rows builds" build "$T_TMP/out-rows" LG_COLLECTORS_DIR="$T_TMP/rows" OPTIONAL_COLLECTORS=
+eq "each good row is a check; a bad or repeated one is left out; none is fine; odd rows are unknown" "$J" \
+  'd.checks.map((x) => [x.id, x.group, x.state, x.value].join(":")).join()' \
+  "one:services:ok:running,two:services:fail:failed,odd:box:unknown:"
+eq "a row remembers when it was last ok" "$J" 'c("one").last_ok_at === d.generated_at' true
+check "nothing else of the rows reaches status.json" no_marker "$J"
+
 # ---- optional collectors that are listed but absent, and odd names ----
 J=$T_TMP/out4/status.json
 check "a listed optional collector with no file still builds" \
@@ -361,6 +381,44 @@ is "service: a dead pid is stopped" "$("$C/40-service")" \
 echo "12; rm -rf $MARK" >"$LG_STATE/serve.pid"
 is "service: a pid file that is not a number is stopped" "$("$C/40-service")" \
   '{"id":"service","group":"portal","label":"Service","state":"fail","value":"stopped"}'
+
+# A launchctl that knows five services, with the fields the real one prints.
+cat >"$T_TMP/launchctl" <<'FAKE'
+#!/bin/sh
+# job STATE EXIT PROPERTIES [SIGNAL]
+job() {
+  printf 'system/x = {\n\tstate = %s\n\tprogram = /SECRET/path\n\tlast exit code = %s\n' "$1" "$2"
+  [ -z "${4:-}" ] || printf '\tlast terminating signal = %s\n' "$4"
+  printf '\tproperties = %s\n\n\tcoalition = {\n\t\tstate = active\n\t}\n}\n' "$3"
+}
+case $2 in
+  system/x.up) job running '(never exited)' 'keepalive | runatload' ;;
+  system/x.down) job 'spawn scheduled' '78: EX_CONFIG' 'keepalive | runatload' ;;
+  system/x.mail-digest) job 'not running' 0 'inferred program' ;;
+  system/x.bad_run) job 'not running' 1 runatload ;;
+  system/x.killed) job 'not running' 0 runatload 'Killed: 9' ;;
+  gui/*/x.mine) job 'not running' '(never exited)' runatload ;;
+  *) exit 113 ;;
+esac
+FAKE
+chmod 755 "$T_TMP/launchctl"
+services() { SERVICES=$1 LG_LAUNCHCTL=$T_TMP/launchctl "$C/45-services" 2>"$T_TMP/services.err"; }
+svc() { printf '{"rows":[{"id":"svc_%s","group":"services","label":"%s","state":"%s","value":"%s"}]}' "$@"; }
+is "services: none named, no rows" "$(services '')" '{"rows":[]}'
+is "services: an initialism is written as one" "$(services x.ci-runner)" "$(svc ci_runner 'CI runner' fail missing)"
+is "services: always-on and up" "$(services x.up)" "$(svc up Up ok running)"
+is "services: always-on and down fails" "$(services x.down)" "$(svc down Down fail stopped)"
+is "services: a scheduled one whose last run was good is idle" "$(services x.mail-digest)" \
+  "$(svc mail_digest 'Mail digest' ok idle)"
+is "services: one whose last run failed" "$(services x.bad_run)" \
+  "$(svc bad_run 'Bad run' fail failed)"
+is "services: one that was killed" "$(services x.killed)" "$(svc killed Killed fail killed)"
+is "services: one of the account's own that has not run yet" "$(services x.mine)" "$(svc mine Mine ok waiting)"
+is "services: one launchd does not have" "$(services x.gone)" "$(svc gone Gone fail missing)"
+is "services: a name that is not a label is left out" "$(services "x.up\";$MARK")" '{"rows":[]}'
+check "  and is not echoed" sh -c '! grep -q "$1" "$2"' sh "$MARK" "$T_TMP/services.err"
+is "services: without launchd there are no rows" \
+  "$(SERVICES=x.up LG_LAUNCHCTL=$T_TMP/no-such "$C/45-services")" '{"rows":[]}'
 
 row_version='{"id":"version","group":"portal","label":"Version","state":"ok","value":'
 rm -f "$LG_STATE/serve.build"

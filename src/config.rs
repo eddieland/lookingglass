@@ -26,6 +26,7 @@ const KEYS: &[(&str, &str)] = &[
     ("EXCLUDE", "digests/ .obsidian/ .trash/ templates/"),
     ("LISTEN", "auto"),
     ("AUTO_UPDATE", "off"),
+    ("SERVICES", ""),
     ("SOCKET_PATH", "~/.local/state/lookingglass/caddy.sock"),
     ("PORT", "8484"),
     ("TS_HTTPS_PORT", "443"),

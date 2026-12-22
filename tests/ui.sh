@@ -281,7 +281,7 @@ schema() {
       const at = "check " + c.id;
       keys(c, ["id", "group", "label", "state", "value", "unit", "at", "last_ok_at", "reason"], at);
       want(/^[a-z][a-z0-9_]{0,31}$/.test(c.id), at + ": id");
-      want(["box", "portal", "optional"].includes(c.group), at + ": group");
+      want(["box", "services", "portal", "optional"].includes(c.group), at + ": group");
       want(/^[A-Za-z][A-Za-z0-9 ]{0,31}$/.test(c.label), at + ": label");
       want(states.includes(c.state), at + ": state");
       want(orNull(c.value, (v) => Number.isFinite(v) || /^[a-z][a-z_]{0,23}$/.test(v)), at + ": value");

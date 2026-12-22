@@ -196,9 +196,9 @@ window.LG_FIXTURES.fail = {
   "host": "examplebox",
   "state": "fail",
   "counts": {
-    "ok": 4,
+    "ok": 5,
     "warn": 1,
-    "fail": 1,
+    "fail": 3,
     "unknown": 1
   },
   "checks": [
@@ -234,6 +234,39 @@ window.LG_FIXTURES.fail = {
       "at": null,
       "last_ok_at": "2026-12-18T14:00:00Z",
       "reason": "timeout"
+    },
+    {
+      "id": "svc_mail_digest",
+      "group": "services",
+      "label": "Mail digest",
+      "state": "ok",
+      "value": "idle",
+      "unit": null,
+      "at": null,
+      "last_ok_at": "2026-12-18T14:03:00Z",
+      "reason": null
+    },
+    {
+      "id": "svc_ollama",
+      "group": "services",
+      "label": "Ollama",
+      "state": "fail",
+      "value": "stopped",
+      "unit": null,
+      "at": null,
+      "last_ok_at": "2026-12-18T09:12:00Z",
+      "reason": null
+    },
+    {
+      "id": "svc_news_digest",
+      "group": "services",
+      "label": "News digest",
+      "state": "fail",
+      "value": "failed",
+      "unit": null,
+      "at": null,
+      "last_ok_at": null,
+      "reason": null
     },
     {
       "id": "service",

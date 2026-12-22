@@ -17,6 +17,7 @@ const SCHEMA = 1;
 const OUTPUT_CAP = 64 * 1024;
 const SMALL_CAP = 64 * 1024;
 const MAX_ITEMS = 64;
+const MAX_ROWS = 32;
 
 const RE_ID = /^[a-z][a-z0-9_]{0,31}$/;
 const RE_LABEL = /^[A-Za-z][A-Za-z0-9 ]{0,31}$/;
@@ -29,7 +30,7 @@ const RE_FEATURE = /^[a-z][a-z0-9-]{0,31}$/;
 const RE_ROUTE = /^\/[A-Za-z0-9._-]{1,32}$/;
 const RE_COUNT = /^\d{1,15}$/;
 const RE_COUNT_UNIT = /^[a-z]{1,12}$/;
-const GROUPS = ["box", "portal", "optional"];
+const GROUPS = ["box", "services", "portal", "optional"];
 const CHECK_STATES = ["ok", "warn", "fail"];
 const WORST_FIRST = ["fail", "unknown", "warn", "ok"];
 
@@ -208,64 +209,82 @@ function collectorResult(rawDir, seq) {
   }
 }
 
+// One row a collector printed, or null when a required field is missing or does not match.
+function rowOf(o, mem, now) {
+  const get = (k) => (isObject(o) && own(o, k) ? o[k] : undefined);
+  const id = str(get("id"), RE_ID);
+  const group = oneOf(get("group"), GROUPS);
+  const label = str(get("label"), RE_LABEL);
+  const state = oneOf(get("state"), CHECK_STATES);
+  if (!id || !group || !label || !state) return null;
+  const v = get("value");
+  const value = typeof v === "number" ? (Number.isFinite(v) ? v : null) : str(v, RE_VALUE);
+  return {
+    id,
+    group,
+    label,
+    state,
+    value,
+    unit: value === null ? null : str(get("unit"), RE_UNIT),
+    at: iso(get("at")),
+    last_ok_at: state === "ok" ? now : (mem.checks.get(id) ?? null),
+    reason: str(get("reason"), RE_REASON),
+  };
+}
+
 function buildChecks(rawDir, mem, now) {
   const checks = [];
   const used = new Set();
   const nextChecks = new Map();
   const nextCollectors = new Map();
+  const add = (check) => {
+    used.add(check.id);
+    if (check.last_ok_at) nextChecks.set(check.id, check.last_ok_at);
+    checks.push(check);
+  };
 
   for (const { seq, kind, file } of readIndex(rawDir)) {
     const key = `${kind}/${file}`;
     const known = mem.collectors.get(key);
     const res = collectorResult(rawDir, seq);
     const o = res.obj;
-    const get = (k) => (o && own(o, k) ? o[k] : undefined);
 
-    const id = str(get("id"), RE_ID);
-    const group = oneOf(get("group"), GROUPS);
-    const label = str(get("label"), RE_LABEL);
-    const state = oneOf(get("state"), CHECK_STATES);
-    let check;
+    // {"rows": [...]}: a collector with a row for each thing it checks, or none.
+    if (o && own(o, "rows") && Array.isArray(o.rows)) {
+      for (const printed of o.rows.slice(0, MAX_ROWS)) {
+        const row = rowOf(printed, mem, now);
+        // Two rows claiming one id: the first keeps it.
+        if (row && !used.has(row.id)) add(row);
+        else warn(`collector ${file}: a row with ${row ? "a duplicate id" : "a bad field"}, ignored`);
+      }
+      continue;
+    }
 
-    if (o && id && group && label && state) {
-      // Two collectors claiming one id: the first keeps it and the later one is left out.
-      if (used.has(id)) {
+    const row = rowOf(o, mem, now);
+    if (row) {
+      if (used.has(row.id)) {
         warn(`collector ${file}: duplicate id, ignored`);
         continue;
       }
-      const v = get("value");
-      const value = typeof v === "number" ? (Number.isFinite(v) ? v : null) : str(v, RE_VALUE);
-      check = {
-        id,
-        group,
-        label,
-        state,
-        value,
-        unit: value === null ? null : str(get("unit"), RE_UNIT),
-        at: iso(get("at")),
-        last_ok_at: state === "ok" ? now : (mem.checks.get(id) ?? null),
-        reason: str(get("reason"), RE_REASON),
-      };
-      nextCollectors.set(key, { id, group, label });
-    } else {
-      // One row per broken collector, under the name it had when it last worked.
-      const uid = unique(id ?? known?.id ?? idFromFile(file), used);
-      check = {
-        id: uid,
-        group: group ?? known?.group ?? (kind === "o" ? "optional" : "box"),
-        label: label ?? known?.label ?? labelFromId(uid),
-        state: "unknown",
-        value: null,
-        unit: null,
-        at: null,
-        last_ok_at: mem.checks.get(uid) ?? null,
-        reason: res.reason ?? "bad_json",
-      };
-      if (known) nextCollectors.set(key, known);
+      nextCollectors.set(key, { id: row.id, group: row.group, label: row.label });
+      add(row);
+      continue;
     }
-    used.add(check.id);
-    if (check.last_ok_at) nextChecks.set(check.id, check.last_ok_at);
-    checks.push(check);
+    // One row per broken collector, under the name it had when it last worked.
+    const get = (k) => (o && own(o, k) ? o[k] : undefined);
+    const uid = unique(str(get("id"), RE_ID) ?? known?.id ?? idFromFile(file), used);
+    if (known) nextCollectors.set(key, known);
+    add({
+      id: uid,
+      group: oneOf(get("group"), GROUPS) ?? known?.group ?? (kind === "o" ? "optional" : "box"),
+      label: str(get("label"), RE_LABEL) ?? known?.label ?? labelFromId(uid),
+      state: "unknown",
+      value: null,
+      unit: null,
+      at: null,
+      last_ok_at: mem.checks.get(uid) ?? null,
+      reason: res.reason ?? "bad_json",
+    });
   }
   return { checks, nextChecks, nextCollectors };
 }
