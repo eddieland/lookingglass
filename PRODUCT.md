@@ -8,10 +8,10 @@ web
 
 ## Users
 
-Eddie, the owner and effectively the only user, mostly on a phone and sometimes on the MacBook Pro next to the box. The
-jobs are a quick glance at whether the always-on box (agentbox) is healthy, and opening a note from the Obsidian vault.
-The design should also suit anyone who runs a similar agentbox setup, since the repo is built to be portable. Access is
-limited to the Tailscale logins in `ALLOWED_LOGINS`. Agents also read `/status.json` and run `doctor` against it.
+The owner of the box, usually its only user, on a phone first and on a larger screen second. The jobs are a quick
+glance at whether the always-on box is healthy, and opening a note from the Obsidian vault. The design should suit
+anyone who runs a similar always-on box, since the repo is built to be portable. Access is limited to the Tailscale
+logins in `ALLOWED_LOGINS`. Agents also read `/status.json` and run `doctor` against it.
 
 ## Product Purpose
 
@@ -38,9 +38,10 @@ output and shows the failure on `/status`.
 - Design work covers all three surfaces: the landing page at `/`, the status page at `/status`, and the Quartz theme for
   `/notes`.
 - Every route is read-only. No endpoint may change state or trigger an action.
-- The status page shows only states, timestamps and counts. It never shows content from mail, news digests or notes.
+- The status page shows only states, timestamps and counts. It never shows content from messages, notes or any other
+  file.
 - Mobile-first and readable on a phone. No external CDN or font dependencies.
-- No secrets, tokens or login links in the repo or in any output. No employer or work material.
+- No secrets, tokens or login links in the repo or in any output. The repo is public.
 - The landing page is cards linking to each feature, and its title comes from `SITE_TITLE` (default `lookingglass`).
 - The Quartz theme uses Quartz configuration, one custom stylesheet and a layout with little custom code: a wrapper
   around the built-in Head, the portal's bar, and the folder list of the home page (see
@@ -62,7 +63,8 @@ uptime figures or note content.
 - Glanceable first: the answer to "is it healthy?" is visible on a phone with no interaction.
 - Read-only and honest: show real states, timestamps and counts, and degrade one card when a collector fails, never the
   whole page.
-- Private by design: nothing on a page may expose vault, mail or digest content.
+- Private by design: vault content appears only under `/notes`, and no page shows the content of messages or of other
+  private files.
 - Self-contained: no external fonts, CDNs or runtime services.
 - Quiet and dependable: it is infrastructure, not a product to be marketed.
 

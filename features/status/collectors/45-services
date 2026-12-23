@@ -17,7 +17,7 @@ for service in ${SERVICES:-}; do
     continue
     ;;
   esac
-  # com.agentbox.mail-digest is shown as "Mail digest".
+  # com.example.photo-sync is shown as "Photo sync".
   name=$(printf '%s' "${service##*.}" | tr '[:upper:]_-' '[:lower:]  ' | cut -c 1-28)
   id=svc_$(printf '%s' "$name" | tr ' ' '_')
   label=$(printf '%s' "$name" | cut -c 1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$name" | cut -c 2-)

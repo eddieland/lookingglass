@@ -144,7 +144,7 @@ eq "last apply and last drift" "$J" \
   "ok,20261217T151500Z-apply-bbbbbbb,changes,3"
 eq "feature state: the last drift run found differences, so warn" "$J" '[d.state, d.reason, r.state, r.stale].join()' \
   "warn,drift,warn,false"
-eq "R13.4: generated_at, interval and the newest run's id are in tofu.json" "$J" \
+eq "the outside check: generated_at, interval and the newest run's id are in tofu.json" "$J" \
   "typeof d.generated_at + typeof d.interval + JSON.stringify(d).includes('\"$NEWEST\"')" stringnumbertrue
 check_fails "the run's address on another host is not in tofu.json" grep -rq 'github\.com' "$O"
 eq "only its number is" "$J" "run('$NEWEST').run_number" 912180910

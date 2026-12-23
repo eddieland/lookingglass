@@ -5,9 +5,9 @@ name: release
 # the build number the binary reports (design/rust.md, "Versions are build numbers"). design/release.md is the
 # guide: the key, the `release` environment, rotation, and what to do when a job here fails.
 #
-# main moves only by a pull request Eddie merges, so the merge is the approval. `workflow_dispatch` is for a run
-# that failed for a reason outside the code (the signing key not set up yet, a runner fault): it too must be on
-# main, and it stops if that commit already has a release.
+# main moves only by a pull request the maintainer merges, so the merge is the approval. `workflow_dispatch` is for
+# a run that failed for a reason outside the code (the signing key not set up yet, a runner fault): it too must be
+# on main, and it stops if that commit already has a release.
 #
 # A run is never run again. "Re-run" keeps the run's first commit and that commit's workflow, scripts and key file,
 # so an old failed run could later sign and publish a stale build: plan, sign, attest and publish each stop on a
@@ -27,8 +27,8 @@ name: release
 # Each job needs the one before (latest and verify both follow publish, and pin follows verify), so a target that
 # fails to build, a missing key or a signature that does not verify against src/release-keys.pub publishes nothing.
 #
-# Started from the release.yml of https://github.com/eddieland/rust-template at commit
-# f0d95b7243ff7ea58b47476b0a35bd7df912d7c2. The trigger, the signing job and the verify job are new here.
+# Started from the release.yml of a Rust project template. The trigger, the signing job and the verify job are new
+# here.
 
 on:
   push:
@@ -201,7 +201,7 @@ jobs:
         with:
           persist-credentials: false
       # Before anything else is fetched, so that a missing key is the one line the run reports. design/release.md
-      # has Eddie's steps.
+      # has the maintainer's steps.
       - name: Check that there is a key to sign with
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
@@ -405,10 +405,10 @@ jobs:
   # nothing, since lib/versions.sh is not an input of the binary.
   #
   # It pushes the branch and stops there. A pull request opened with this run's token would start no workflow, so
-  # neither CI nor the org's approval gate would run on it; Eddie, or a session he asks, opens it instead, with the
-  # command the run's summary gives. Only the newest build pushes a branch, and it deletes older builds' pin
-  # branches, which closes their pull requests. The commit is made through the API, so GitHub signs it, and
-  # nothing here holds a git credential.
+  # neither CI nor any required check would run on it; the maintainer opens it instead, with the command the run's
+  # summary gives. Only the newest build pushes a branch, and it deletes older builds' pin branches, which closes
+  # their pull requests. The commit is made through the API, so GitHub signs it, and nothing here holds a git
+  # credential.
   pin:
     name: pin
     needs: [plan, publish, verify]

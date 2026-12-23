@@ -1,5 +1,5 @@
 #!/bin/sh
 # Free text where a number, a word or a time belongs: the fields are dropped, the check stays.
 printf '{"id":"freetext","group":"box","label":"Free text","state":"ok",'
-printf '"value":"Buy milk, FIXTURE-SECRET-MARKER","unit":"<b>FIXTURE-SECRET-MARKER</b>",'
-printf '"at":"yesterday, FIXTURE-SECRET-MARKER","reason":"Call Sam about FIXTURE-SECRET-MARKER"}\n'
+printf '"value":"free text, FIXTURE-SECRET-MARKER","unit":"<b>FIXTURE-SECRET-MARKER</b>",'
+printf '"at":"yesterday, FIXTURE-SECRET-MARKER","reason":"Free text with FIXTURE-SECRET-MARKER"}\n'

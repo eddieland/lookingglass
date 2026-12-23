@@ -394,7 +394,7 @@ job() {
 case $2 in
   system/x.up) job running '(never exited)' 'keepalive | runatload' ;;
   system/x.down) job 'spawn scheduled' '78: EX_CONFIG' 'keepalive | runatload' ;;
-  system/x.mail-digest) job 'not running' 0 'inferred program' ;;
+  system/x.photo-sync) job 'not running' 0 'inferred program' ;;
   system/x.bad_run) job 'not running' 1 runatload ;;
   system/x.killed) job 'not running' 0 runatload 'Killed: 9' ;;
   gui/*/x.mine) job 'not running' '(never exited)' runatload ;;
@@ -405,11 +405,11 @@ chmod 755 "$T_TMP/launchctl"
 services() { SERVICES=$1 LG_LAUNCHCTL=$T_TMP/launchctl "$C/45-services" 2>"$T_TMP/services.err"; }
 svc() { printf '{"rows":[{"id":"svc_%s","group":"services","label":"%s","state":"%s","value":"%s"}]}' "$@"; }
 is "services: none named, no rows" "$(services '')" '{"rows":[]}'
-is "services: an initialism is written as one" "$(services x.ci-runner)" "$(svc ci_runner 'CI runner' fail missing)"
+is "services: an initialism is written as one" "$(services x.ci-cache)" "$(svc ci_cache 'CI cache' fail missing)"
 is "services: always-on and up" "$(services x.up)" "$(svc up Up ok running)"
 is "services: always-on and down fails" "$(services x.down)" "$(svc down Down fail stopped)"
-is "services: a scheduled one whose last run was good is idle" "$(services x.mail-digest)" \
-  "$(svc mail_digest 'Mail digest' ok idle)"
+is "services: a scheduled one whose last run was good is idle" "$(services x.photo-sync)" \
+  "$(svc photo_sync 'Photo sync' ok idle)"
 is "services: one whose last run failed" "$(services x.bad_run)" \
   "$(svc bad_run 'Bad run' fail failed)"
 is "services: one that was killed" "$(services x.killed)" "$(svc killed Killed fail killed)"
@@ -423,23 +423,23 @@ is "services: without launchd there are no rows" \
 W=$T_TMP/watch.json
 watch() {
   printf '%s\n' "$1" >"$W"
-  WATCH_FILE=$W LG_WATCH_NOW=1797962550 "$C/46-watch"
+  WATCH_FILE=$W LG_WATCH_NOW=1797602550 "$C/46-watch"
 }
 hw() { printf '{"id":"health_watch","group":"services","label":"Health watch","state":"%s",%s}' "$@"; }
-fine='"disk":{"ok":true,"detail":""}'
+fine='"example":{"ok":true,"detail":""}'
 bad="\"x\":{\"ok\":false,\"detail\":\"$MARK\"}"
-at='"at":"2026-12-22T17:59:41Z"'
+at='"at":"2026-12-18T14:00:00Z"'
 is "watch: no file named, no row" "$(WATCH_FILE='' "$C/46-watch")" '{"rows":[]}'
-is "watch: running, nothing wrong" "$(watch "{\"last_run\":1797962381,\"post_error\":\"\",\"checks\":{$fine}}")" \
+is "watch: running, nothing wrong" "$(watch "{\"last_run\":1797602400,\"post_error\":\"\",\"checks\":{$fine}}")" \
   "$(hw ok "\"value\":0,\"unit\":\"problems\",$at")"
 is "watch: a problem is counted, never named" \
-  "$(watch "{\"last_run\":1797962381,\"post_error\":\"\",\"checks\":{$fine,$bad}}")" \
+  "$(watch "{\"last_run\":1797602400,\"post_error\":\"\",\"checks\":{$fine,$bad}}")" \
   "$(hw warn "\"value\":1,\"unit\":\"problem\",$at")"
 is "watch: one that cannot send alerts warns, whatever it sees" \
-  "$(watch "{\"last_run\":1797962381,\"post_error\":\"$MARK\",\"checks\":{$fine}}")" \
+  "$(watch "{\"last_run\":1797602400,\"post_error\":\"$MARK\",\"checks\":{$fine}}")" \
   "$(hw warn "\"value\":0,\"unit\":\"problems\",$at,\"reason\":\"cannot_send_alerts\"")"
-is "watch: no run for over half an hour is stopped" "$(watch '{"last_run":1797960000,"checks":{}}')" \
-  "$(hw fail '"value":"stopped","at":"2026-12-22T17:20:00Z"')"
+is "watch: no run for over half an hour is stopped" "$(watch '{"last_run":1797600000,"checks":{}}')" \
+  "$(hw fail '"value":"stopped","at":"2026-12-18T13:20:00Z"')"
 for _bad in 'not json' '[]' 'null' '{"last_run":"now"}' '{"last_run":-1}'; do
   is "watch: $_bad is no report" "$(watch "$_bad")" "$(hw fail '"value":"no_report"')"
 done
@@ -460,9 +460,9 @@ for _pair in current:ok:current available:ok:available applying:ok:applying held
   IFS=: read -r _word _state _value <<PAIR
 $_pair
 PAIR
-  printf 'state=%s\nchecked_at=2026-12-21T23:54:50Z\nlatest=70\napplied_at=\n' "$_word" >"$LG_STATE/update.state"
+  printf 'state=%s\nchecked_at=2026-12-18T14:00:00Z\nlatest=20\napplied_at=\n' "$_word" >"$LG_STATE/update.state"
   is "update: $_word" "$(AUTO_UPDATE=apply "$C/60-update")" \
-    "$row_update\"$_state\",\"value\":\"$_value\",\"at\":\"2026-12-21T23:54:50Z\"}"
+    "$row_update\"$_state\",\"value\":\"$_value\",\"at\":\"2026-12-18T14:00:00Z\"}"
 done
 printf 'state=/home/x"\nchecked_at=","y":"\n' >"$LG_STATE/update.state"
 is "update: nothing from the file but its words and a time" "$(AUTO_UPDATE=apply "$C/60-update")" \

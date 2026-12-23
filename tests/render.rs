@@ -22,8 +22,8 @@ mod pages {
 
     /// A title with what HTML, the shell and the templates treat specially. (Not an apostrophe: the config takes a
     /// value in one quoted part, and src/render.rs's own tests cover it.)
-    const TITLE: &str = r#"Eddie & <co> "box" / \ | @LG_BAR@ {{ x }} {% y %}"#;
-    const ESCAPED: &str = "Eddie &amp; &lt;co&gt; &quot;box&quot; / \\ | @LG_BAR@ {{ x }} {% y %}";
+    const TITLE: &str = r#"Someone & <co> "box" / \ | @LG_BAR@ {{ x }} {% y %}"#;
+    const ESCAPED: &str = "Someone &amp; &lt;co&gt; &quot;box&quot; / \\ | @LG_BAR@ {{ x }} {% y %}";
 
     fn checkout() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

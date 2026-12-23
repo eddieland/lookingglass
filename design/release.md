@@ -1,14 +1,14 @@
 # Releases and the signing key
 
-How a lookingglass release is made, what is signed, and the steps that are Eddie's: making the key, storing it,
+How a lookingglass release is made, what is signed, and the steps that are the maintainer's: making the key, storing it,
 rotating it. [rust.md](rust.md) holds the reasons ("Distribution and trust"); this is the guide to what
 `.github/workflows/release.yml` and `scripts/release-*.sh` do.
 
-The box runs the build `lib/versions.sh` pins: `lookingglass install` (and `serve`, on its way up) downloads it and
-checks it against the pin and against `SHA256SUMS`, as for Node, and `doctor` fails if it is missing or
-another build. Each release pushes a branch that moves the pin ("The pin", below). Not every one is merged: a pull
-request is opened for it when the box needs something in that release. The updater that
-compiles the public key in and checks the signature on the box comes later (rust.md, PR 15).
+A box runs the build `lib/versions.sh` pins: `lookingglass install` (and `serve`, on its way up) downloads it and
+checks it against the pin and against `SHA256SUMS`, as for Node, and `doctor` fails if it is missing or another
+build. Each release pushes a branch that moves the pin ("The pin", below). Not every one is merged: a pull request
+is opened for it when a deployment needs something in that release. The updater that compiles the public key in and
+checks the signature on the box comes later (rust.md, PR 15).
 
 ## What a release is
 
@@ -88,7 +88,7 @@ in that checkout, so the checkout must hold the key's line (`git pull` on `main`
 check the commit the signature names as well. `make test-release` checks the scripts themselves, with throwaway
 keys and a stand-in binary.
 
-## Eddie's steps, once
+## The maintainer's steps, once
 
 Until these are done, every release run stops at `sign` with one line that says so, and publishes nothing. That
 includes the run started by merging the pull request that added the workflow.
@@ -97,10 +97,9 @@ includes the run started by merging the pull request that added the workflow.
 kind unless `-E` is given, and minisign 0.x has no `-E` and needs none.
 
 ```sh
-brew install minisign
-mkdir -p ~/.minisign && chmod 700 ~/.minisign
-minisign -G -E -p ~/.minisign/lookingglass-release.pub -s ~/.minisign/lookingglass-release.key
-sed -n 2p ~/.minisign/lookingglass-release.pub   # the public key: 56 characters that start with RW
+# install minisign from your package manager, then, with <keys> a private directory (mode 700) outside any checkout:
+minisign -G -E -p '<keys>/lookingglass-release.pub' -s '<keys>/lookingglass-release.key'
+sed -n 2p '<keys>/lookingglass-release.pub'   # the public key: 56 characters that start with RW
 ```
 
 Keep the passphrase in your password manager and a copy of the `.key` file somewhere that is not this machine.
@@ -124,7 +123,7 @@ secrets: a job on any other branch then cannot read them.
 
 ```sh
 gh secret set MINISIGN_SECRET_KEY --env release --repo eddieland/lookingglass \
-  <~/.minisign/lookingglass-release.key
+  <'<keys>/lookingglass-release.key'
 gh secret set MINISIGN_PASSWORD --env release --repo eddieland/lookingglass   # asks for the passphrase
 gh secret list --env release --repo eddieland/lookingglass
 ```
@@ -156,7 +155,7 @@ chained, so a failure stops before anything is pushed.
 git fetch origin &&
   git switch -c chore/release-key origin/main &&
   test -f src/release-keys.pub &&
-  sed -n 2p ~/.minisign/lookingglass-release.pub >>src/release-keys.pub &&
+  sed -n 2p '<keys>/lookingglass-release.pub' >>src/release-keys.pub &&
   git commit -am "chore(release): add the release signing key" &&
   git push -u origin chore/release-key &&
   gh pr create --fill
@@ -190,7 +189,7 @@ it a deleted release's tag name cannot be used again.
 | `publish`, "Check where the tag points" | The tag is not at the commit that was built | Delete the release and its tag; find out who made the tag |
 | `latest`         | GitHub refused, or the list could not be read                 | `gh release edit build-<N> --latest` for the greatest N |
 | `verify`         | What was published does not check out                         | Delete the release and its tag; read the log |
-| `pin`            | The pin is already at or past N, the branch exists, or GitHub refused | Read the log; a session can push the branch by hand ("The pin") |
+| `pin`            | The pin is already at or past N, the branch exists, or GitHub refused | Read the log; the branch can be pushed by hand ("The pin") |
 
 To try again: `gh workflow run release.yml --ref main`. It builds `main` as it is now, and works only while that
 commit has no release.
@@ -207,15 +206,15 @@ into a copy of main's `lib/versions.sh` with `scripts/release-pin.sh`, and pushe
 `release/pin-build-<N>` off main. The commit is made through GitHub's API, so it is signed by GitHub. Only the
 newest build does this, and it deletes the pin branches of older builds, which closes their pull requests.
 
-It does not open the pull request. One opened with the run's own token would start no workflow: neither CI nor the
-org's approval gate would run, and the pull request could never merge. The run's summary gives the command, which
-Eddie runs, or asks a session to:
+It does not open the pull request. One opened with the run's own token would start no workflow: neither CI nor
+any required check would run, and the pull request could never merge. The run's summary gives the command for the
+maintainer to run:
 
 ```sh
 gh pr create -R eddieland/lookingglass --head release/pin-build-<N> --title 'chore(release): pin build <N>' --body '…'
 ```
 
-The merge changes no input of the binary, so it publishes nothing. On the box, `git pull && ./lookingglass restart`
+The merge changes no input of the binary, so it publishes nothing. On a box, `git pull && ./lookingglass restart`
 then fetches the new build. To push a branch by hand instead, run `scripts/release-pin.sh lib/versions.sh <N>
 <commit> <SHA256SUMS> x86_64-unknown-linux-musl aarch64-apple-darwin` on a branch off main, with the `SHA256SUMS` of
 that release, after `scripts/release-verify.sh --fetch` has passed for it.
@@ -228,7 +227,7 @@ by a release the old key signed.
 1. Make a new pair (step 1, with new file names).
 2. A pull request adds the new public key on a line under the old one. Its release is signed by the old key, and
    every binary from it on trusts both.
-3. Once the box runs that build or a later one, replace both secrets with the new key and passphrase (step 3).
+3. Once every box runs that build or a later one, replace both secrets with the new key and passphrase (step 3).
 4. A pull request removes the old line. Its release is the first the new key signs, and `sign` checks it against the
    new key alone.
 
@@ -237,10 +236,10 @@ pair". A box that missed every release between steps 2 and 4 cannot follow, and 
 
 ## A lost or leaked key
 
-There is no automatic path. Set `AUTO_UPDATE=off` on the box. Delete both secrets
+There is no automatic path. Set `AUTO_UPDATE=off` on every box. Delete both secrets
 (`gh secret delete MINISIGN_SECRET_KEY --env release --repo eddieland/lookingglass`, and the same for
 `MINISIGN_PASSWORD`) and any release made after the leak. Then make a new pair, replace the line in
-`src/release-keys.pub` by a pull request, and reinstall the box from the pin that follows (`install.sh`), since no
+`src/release-keys.pub` by a pull request, and reinstall each box from the pin that follows (`install.sh`), since no
 running binary trusts the new key.
 
 The signature guards the download only. It says a release came from this repository's `main` through this workflow

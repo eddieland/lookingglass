@@ -1,9 +1,9 @@
 #!/bin/sh
-# The box's own health watch, a separate program that checks things and posts problems to a chat: one row from the
-# status file named by WATCH_FILE. Without WATCH_FILE there is no row.
+# A separate health watch: one row from the JSON status file named by WATCH_FILE (`last_run` in epoch seconds, `checks`
+# as name to `{ok}`, `post_error`). Without WATCH_FILE there is no row.
 #
-# The watch reports everything but itself. This says when it last ran, how many problems it sees, and whether it can
-# tell anybody. Which problems they are stays with the watch: only times, a count and words from this file are printed.
+# A watch can report everything but itself. This says when it last ran, how many problems it sees, and whether it can
+# send alerts. Which problems they are stays with the watch: only times, a count and words from this file are printed.
 set -eu
 [ -n "${WATCH_FILE:-}" ] || {
   echo '{"rows":[]}'
@@ -27,7 +27,7 @@ set -eu
     process.exit();
   }
   const at = new Date(last * 1000).toISOString().replace(/\.\d+Z$/, "Z");
-  // It runs every 10 minutes. Two missed runs and a slow one are not yet a watch that has stopped.
+  // For a watch that runs every 10 minutes, two missed runs and a slow one are not yet one that has stopped.
   if (now - last > 35 * 60) {
     row("fail", { value: "stopped", at });
     process.exit();

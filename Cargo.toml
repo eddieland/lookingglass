@@ -1,5 +1,5 @@
-# Started from https://github.com/eddieland/rust-template at commit f0d95b7243ff7ea58b47476b0a35bd7df912d7c2: the
-# lints, clippy.toml, deny.toml, rustfmt.toml and rust-toolchain.toml come from there. design/rust.md is the plan.
+# Started from a Rust project template: the lints, clippy.toml, deny.toml, rustfmt.toml and rust-toolchain.toml come
+# from there. design/rust.md is the plan.
 
 [package]
 name = "lookingglass"

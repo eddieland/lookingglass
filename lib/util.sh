@@ -96,7 +96,7 @@ _lg_stat_kind() {
 
 # lg_fingerprint DIR [EXCLUDED_SUBDIR…]
 # Prints one token that changes when any file under DIR is added, removed, renamed, resized or gets a new mtime.
-# Excluded subdirs are globs relative to DIR ("digests/", ".obsidian"), matched ignoring case; .git is always left
+# Excluded subdirs are globs relative to DIR ("private/", ".obsidian"), matched ignoring case; .git is always left
 # out. Content is never read.
 # A missing DIR is an error.
 lg_fingerprint() {

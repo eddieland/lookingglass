@@ -1,25 +1,21 @@
 # Rust foundation: one service, a read-only API and a frontend
 
-Eddie, on the shell CLI: "I wonder if we could switch to a better language for CLIs, like Rust + Clap ... Colored
-output etc. is very helpful in my experience." Then: "Better foundation is my goal. I want to work towards this being
-a service + frontend component. I like Rust and think it works well for LLMs." Earlier the same day, on updates: "I
-would love to close this loop a bit. Should roll the newest as soon as it becomes available, ideally without
-downtime."
+Goals: a better language for the CLI (Rust and clap, with coloured output), a foundation that can grow into a service
+with a frontend, and updates that roll out as soon as they exist, ideally without downtime.
 
 This note proposes one Rust binary that is both the CLI and the service. It serves HTTP itself, so Caddy goes. It
 offers a small versioned JSON API to the pages, and it replaces itself with a signed release without dropping a
-request. The work is 18 small pull requests; the portal keeps working after each one. Every route stays read-only and
-tailnet-only. The choices that are Eddie's are in "Decisions for Eddie".
+request. The work is 18 small pull requests; the portal keeps working after each one. Every route stays read-only
+and tailnet-only. The choices that are the maintainer's are in "Decisions for the maintainer".
 
-Accounts are named by role: the **portal account** runs the service and the agent's sessions; the **admin account**
-is Eddie's own. **The box** is the always-on Mac.
+Accounts are named by role: the **portal account** runs the service; an **admin account** is any other account the box
+is administered from. **The box** is the machine the service runs on.
 
-**Basis.** Three scouts read the repo, Eddie's Rust template and edlicense, and built a throwaway prototype on a
-scratch socket. Three proposals were written from their reports and judged three times. This note takes the proposal
-built around the service, with the migration safeguards and the restraint of the other two. I checked in the repo
-that all three service templates run `@REPO@/lookingglass serve` with `ThrottleInterval` 10, that `ci-passed` needs
-`[lint, test]`, and that the template pins toolchain 1.100.0. I built and ran nothing; every measurement is a
-scout's, cited once, in "What was measured".
+**Basis.** A reading of the repo and of a Rust project template, and a throwaway prototype on a scratch socket. Three
+proposals were written from that and compared. This note takes the proposal built around the service, with the
+migration safeguards and the restraint of the other two. Checked in the repo: all three service templates run
+`@REPO@/lookingglass serve` with `ThrottleInterval` 10, `ci-passed` needs `[lint, test]`, and the template pins
+toolchain 1.100.0. Every measurement is the prototype's or the shell suite's, cited once, in "What was measured".
 
 ## What exists, and the contract
 
@@ -29,7 +25,7 @@ about 3,590 lines of dependency-free HTML, CSS and JavaScript. Seven test files 
 
 | Kept exactly                                                                   | Why it is the contract                                    |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
-| Command names, exit codes (0, 1, 64 usage, 130 signal), and the plain output lines | Tests, habits and the agent's instructions rely on them |
+| Command names, exit codes (0, 1, 64 usage, 130 signal), and the plain output lines | Tests, habits and AGENTS.md rely on them |
 | The auth table: exactly one `Tailscale-User-Login`, whole-string, case-sensitive, else 403 | The only access check there is                |
 | GET and HEAD only, else 405; an unauthenticated POST is 403, not 405           | Read-only rule; the order hides the route table           |
 | The header set on every response, the per-feature CSP, the error pages         | `design/plan.md` and the 403 page's "no request data"     |
@@ -48,8 +44,8 @@ Four facts shape the plan:
   (until PR 14 made it the handover).
 - **Under the LaunchDaemon, `restart` refuses,** because only root controls the job. "Roll the newest" needs a restart
   path that needs no root.
-- **The box has no Rust toolchain today.** The service account runs only a verified download. A toolchain on the
-  box is allowed for testing (see "Decided"), in a development checkout, never as how the live service is built.
+- **A box needs no Rust toolchain.** The service account runs only a verified download. A toolchain on a box is
+  allowed for testing (see "Decided"), in a development checkout, never as how the live service is built.
 
 ## The end state
 
@@ -57,7 +53,7 @@ Four facts shape the plan:
 scheduler and the update timer. Its children are short-lived: feature builds (Quartz on the pinned Node, the
 collectors and sanitisers), `ps`, the `tailscale` CLI and `curl`.
 
-**One package,** a library with a thin `main.rs`, started from Eddie's Rust template: edition 2024, the pinned stable
+**One package,** a library with a thin `main.rs`, started from a Rust project template: edition 2024, the pinned stable
 toolchain, the template's lint set with `unsafe_code = "forbid"`, cargo-deny, `Cargo.lock` committed, `--locked`
 everywhere. Errors are `thiserror` enums; no `anyhow`, no `unwrap` outside tests, `#[expect]` with a reason and never
 `#[allow]`. A second crate is added the day something needs one.
@@ -123,9 +119,9 @@ lookingglass [--color auto|always|never] [--json] [-v|-q] <command>
   today's (`ok    name  N unit`, `doctor: N ok, N warn, N FAIL`), so the existing tests pass unedited.
 - **`--json`** on `status`, `doctor`, `build`, `update check` and `version`: one document with a `schema` field. On any
   other command it is an error, never ignored. It replaces the five inline `node -e` parsers.
-- **Version:** `lookingglass 0.1.0 build 15 (abc1234 2026-12-18)` from `build.rs`, as edlicense does: the package
-  version, the build number, the commit and its date. A build from modified sources is `build 0 (abc1234-dirty …)`,
-  so it can never pass for a release.
+- **Version:** `lookingglass 0.1.0 build 15 (abc1234 2026-12-18)` from `build.rs`: the package version, the build
+  number, the commit and its date. A build from modified sources is `build 0 (abc1234-dirty …)`, so it can never
+  pass for a release.
 - **A closed pipe** (`… | head -1`) ends the command silently with exit 141, the code a shell reports when the shell
   CLI dies of `SIGPIPE` there. Any other write error is exit 1 with a message.
 - **Unchanged:** `install`, `stop`, `logs` and `uninstall` run with a broken config. No command prints a login link.
@@ -186,17 +182,17 @@ words and timestamps.
 | `reload`, `update apply`, `update rollback` | Works        | Refuses with one line naming the portal account; never suggests sudo |
 | `start`, `stop`, `restart` under the LaunchDaemon | Refuse, as today | Refuse, as today; the manual step stays in `service/README.md` |
 
-With `AUTO_UPDATE=apply` nobody types anything. Otherwise the manual path is a session as the portal account.
+With `AUTO_UPDATE=apply` nobody types anything. Otherwise the manual path is a shell as the portal account.
 
-**"As soon as it becomes available"** means each merge: a merge to `main` that changes what the binary is built
-from publishes a release, and the box applies it within one poll (the release build, minutes and unmeasured, plus at
-most 5 minutes). See "Decided" for decision 4.
+**"As soon as it becomes available"** means each merge: a merge to `main` that changes what the binary is built from
+publishes a release, and a box with `apply` on applies it within one poll (the release build, minutes and
+unmeasured, plus at most 5 minutes). See "Decided" for decision 4.
 
 **Not proven.** The prototype's handover had no observed failures on a scratch socket. It was not run under launchd
 or behind the real `tailscale serve`, and it leans on the tailscale proxy re-sending a GET when a pooled connection
-has just closed (the scout read this in tailscale's source and did not test it). The delayed flip and the three
-guards are not prototyped. So: `apply` is not selectable until Eddie has run a supervised trial on the box (PR 14),
-and CI runs the handover test on macOS. launchd's own behaviour cannot be tested in CI.
+has just closed (read in tailscale's source, not tested). The delayed flip and the three guards are not prototyped.
+So: `apply` is not selectable until a supervised trial has passed (PR 14), and CI runs the handover test on macOS.
+launchd's own behaviour cannot be tested in CI.
 
 **What PR 14 built.** HUP, `selfcheck`, `reload` and the post-exec probe, as above, with these limits:
 
@@ -215,15 +211,15 @@ and CI runs the handover test on macOS. launchd's own behaviour cannot be tested
   with a connection per request, two kept alive), and no request may fail. Locally on macOS, ten runs: about 720,000
   requests, none failed; a kept-alive client resent up to eight a run after the server closed its idle connection.
   `tests/core.sh` adds a handover while a scheduled job is in its fingerprint command. "The supervised trial,
-  2026-12-22" below has the box's results.
+  2026-12-22" below has the results.
 
 **What PR 15 has built so far.** PR 15 landed in four parts.
 
-- `update check` reads the latest release without downloading it or changing anything. `releases/latest`
-  redirects to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature
-  are then fetched for that build. The signature must verify against a key compiled in from
-  `src/release-keys.pub`, its trusted comment must name that same build and a full commit, and `SHA256SUMS` must
-  list this target's tarball once. It reads no config, so an admin account can run it, and it has `--json`.
+- `update check` reads the latest release without downloading it or changing anything. `releases/latest` redirects
+  to `releases/tag/build-N`, which names the build without the JSON API. `SHA256SUMS` and its signature are then
+  fetched for that build. The signature must verify against a key compiled in from `src/release-keys.pub`, its
+  trusted comment must name that same build and a full commit, and `SHA256SUMS` must list this target's tarball
+  once. It reads no config, so any account can run it, and it has `--json`.
 - Downloads run `/usr/bin/curl` (HTTPS only including redirects, 60 s and 64 KiB limits, no `.curlrc`, no token),
   so the crate gains only `minisign-verify` (MIT, no dependencies). `LG_UPDATE_URL` points it at the tests'
   loopback server and accepts nothing but `http://127.0.0.1:<port>`; a signature is still required.
@@ -268,8 +264,8 @@ there is no rate limit to count against. The first look comes one interval after
 only in what they do with a newer release, and `apply` goes through the same handover as `reload`. A release whose
 handover is refused is marked tried, so the timer does not offer it again every five minutes. While a release is on
 trial, the timer waits. A development build (build 0) never replaces itself. `<state>/update.state` holds a fixed
-word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` is on
-for Eddie's box since 2026-12-22.
+word, two times and a build number, which is all that `/status` and `portal.json` can show. `apply` became
+selectable after the supervised trial of 2026-12-22.
 
 **As built in PR 17.** `install`, `uninstall`, `start`, `stop` and `restart` are ports of `lib/install.sh`,
 `lib/service.sh` and the changing half of `lib/tailscale.sh`: `src/install.rs`, `src/control.rs` and `src/handler.rs`.
@@ -285,8 +281,8 @@ reverted pin. `make test` builds the checkout's binary and runs every shell suit
 `rust-ops`, `rust-http` and `rust-build-parity`. Comments in `src/` that name `lg_…` functions or other `lib/*.sh` files
 mean the shell core as it was at commit `e8f1ae2`, whose behaviour they were ported from.
 
-**The supervised trial, 2026-12-22.** Run on the box by an agent at Eddie's request, on a second copy of the service with
-its own state and a loopback port, under eight clients:
+**The supervised trial, 2026-12-22.** Run on a second copy of the service with its own state and a loopback port,
+under eight clients:
 
 | What                                            | Requests | Failed |
 | ----------------------------------------------- | -------- | ------ |
@@ -294,12 +290,11 @@ its own state and a loopback port, under eight clients:
 | `update apply` from GitHub, build 62 to 65      | 921,837  | 0      |
 | `update rollback`, 65 to 62                     | 154,772  | 0      |
 
-Three `kill -9`s after an update put the next start back on the earlier release. On the live service, under launchd and
-through the real `tailscale serve`, three reloads and one `update apply` (65 to 67) dropped none of about
-12,700 requests.
+Three `kill -9`s after an update put the next start back on the earlier release. On a service under launchd
+and behind the real `tailscale serve`, three reloads and one `update apply` dropped none of about 12,700 requests.
 
-**Not tested:** many handovers in a row under load through `tailscale serve`. Publishing the trial's port needs root on
-this box, and Eddie chose to go on without it. If a page ever fails during an update, look there first.
+**Not tested:** many handovers in a row under load through `tailscale serve`, because publishing a second port can
+need root. If a page ever fails during an update, look there first.
 
 ## Distribution and trust
 
@@ -309,19 +304,20 @@ this box, and Eddie chose to go on without it. If a page ever fails during an up
   appears only when every target has built. Pull request CI builds both targets too, so a broken target is found
   before a release.
 - **Cutting a release** is automatic: every push to `main` that touches `Cargo.toml`, `Cargo.lock`, `src/` or
-  `share/` builds, signs and publishes one. Nothing else can: the workflow runs only on `main`, and `main` only moves
-  by a pull request Eddie merges. The merge is the approval. An agent still cannot cut a release. As built in PR 3,
-  the list also has `build.rs`, `rust-toolchain.toml` and `.cargo/`, which `build.rs` counts as inputs of the binary.
+  `share/` builds, signs and publishes one. Nothing else can: the workflow runs only on `main`, and `main` only
+  moves by a pull request the maintainer merges. The merge is the approval. An agent still cannot cut a release. As
+  built in PR 3, the list also has `build.rs`, `rust-toolchain.toml` and `.cargo/`, which `build.rs` counts as
+  inputs of the binary.
 - **Versions are build numbers.** The binary carries the package version and a build number, which is the count of
   commits on `main` at the commit it was built from. The release is tagged with it, as `build-15`: a bare number can
   be read as the start of a commit id. "Newer" means a greater build number. No pull request bumps a version.
 - **Until the updater exists, a committed pin is the only way in.** `lib/versions.sh` gains the version and one
-  SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.cache/release/` and checks it against the pin
-  and against `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is
-  followed by a pin-bump pull request. The release workflow pushes its branch, and Eddie opens and merges it: a pull
-  request opened with the workflow's own token would start no workflow, so CI and the approval gate would never run
-  on it ([release.md](release.md), "The pin"). It touches only `lib/versions.sh`, so its own merge publishes
-  nothing. `doctor` fails if the binary is not the pinned version. This lasts from PR 4 to PR 15.
+  SHA-256 per target; `lg_tools_ensure` fetches the tarball into `.cache/release/` and checks it against the pin and
+  against `SHA256SUMS`, exactly as for Caddy and Node. A pin cannot name its own release, so each release is
+  followed by a pin-bump pull request. The release workflow pushes its branch, and the maintainer opens and merges
+  it: a pull request opened with the workflow's own token would start no workflow, so CI and any required check
+  would never run on it ([release.md](release.md), "The pin"). It touches only `lib/versions.sh`, so its own merge
+  publishes nothing. `doctor` fails if the binary is not the pinned version. This lasts from PR 4 to PR 15.
 - **First install is always pinned.** `install.sh` fetches the committed version and checksum, never "latest".
 - **Unattended updates need a signature.** A checksum file from the same release proves the download is intact, not
   who made it. Release assets can be replaced by anyone with write access, while `main` is protected by rulesets and
@@ -337,29 +333,30 @@ this box, and Eddie chose to go on without it. If a page ever fails during an up
 - **What is checked:** the signature; the tarball's hash; that the file name has the expected version and target;
   that the binary inside reports that same version; and that it is strictly greater than the running one.
 - **The download:** `/usr/bin/curl`, HTTPS only including redirects, size and time limits, verified before unpacking;
-  the extractor refuses absolute paths, `..` and links that leave the release directory. No GitHub token is ever on
-  the box.
+  the extractor refuses absolute paths, `..` and links that leave the release directory. The updater uses no GitHub
+  token.
 
 **The signing key.**
 
 | Question        | Answer                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------- |
-| Made where      | By Eddie, on his own machine, with a passphrase                                                         |
+| Made where      | By the maintainer, away from the box, with a passphrase                                                 |
 | Kept where      | A secret of a release environment that only runs for `main`. No reviewer: the merge was the review     |
-| Public half     | `src/release-keys.pub`, one key to a line: the file the updater compiles in. It holds no key until Eddie adds his, and until then no release is published |
+| Public half     | `src/release-keys.pub`, one key to a line: the file the updater compiles in. It holds no key until the maintainer adds one, and until then no release is published |
 | Kind            | Ed25519, which every minisign and the `minisign-verify` crate read. CI signs with minisign 0.12, pinned by SHA-256 in `scripts/minisign.sh` |
 | Used where      | A separate signing job that runs no third-party action and no cargo build (build scripts run arbitrary code); every action pinned by commit |
 | Rotation        | The binary holds up to two public keys. A release signed by the old key adds the new one; the next drops the old |
-| Lost or leaked  | No automatic path. Eddie sets `AUTO_UPDATE=off`, and a pin-bump pull request plus `install.sh` reinstalls a build with a new key |
+| Lost or leaked  | No automatic path. Every box sets `AUTO_UPDATE=off`, and a pin-bump pull request plus `install.sh` reinstalls a build with a new key |
 | What it guards  | The download only. `releases/`, the shim and `.bin/` are writable by the portal account, so any feature script or Node dependency could replace the binary, as it could edit the checkout today |
 
-**The launch shim.** The root-installed plist fixes the program path (`<checkout>/lookingglass`), the working
-directory and `<checkout>/.bin` on `PATH`, and changing it needs root. So that path stays: the script becomes a
-shim of about 30 lines of POSIX shell. During the move it sends each ported command to the pinned binary and the rest
-to today's shell, and `LG_IMPL=sh` sends everything back to shell. From PR 15 it execs `current`'s binary when one
-exists and holds the crash-loop guard. After PR 18 nothing else in the checkout is used, so a `git pull` there
-changes only the shim, if a pull request changed it. Moving the shim out of the checkout and repointing the plist is
-a documented manual step for Eddie, whenever he likes; nothing waits on it.
+**The launch shim.** Where a root-installed LaunchDaemon runs the service, its plist fixes the program path
+(`<checkout>/lookingglass`), the working directory and `<checkout>/.bin` on `PATH`, and changing it needs root. So
+that path stays: the script becomes a shim of about 30 lines of POSIX shell. During the move it sends each ported
+command to the pinned binary and the rest to today's shell, and `LG_IMPL=sh` sends everything back to shell. From PR
+15 it execs `current`'s binary when one exists and holds the crash-loop guard. After PR 18 nothing else in the
+checkout is used, so a `git pull` there changes only the shim, if a pull request changed it. Moving the shim out of
+the checkout and repointing the plist is a documented manual step for the maintainer, at any time; nothing waits on
+it.
 
 ## What happens to each piece
 
@@ -391,20 +388,20 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 
 | PR | What                                                                                          | Proof                                                                 |
 | -- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| 1  | This note; the AGENTS.md and SPEC.md wording below. No code                                   | Eddie's merge is the acceptance                                       |
+| 1  | This note; the AGENTS.md and SPEC.md wording below. No code                                   | The maintainer's merge is the acceptance                              |
 | 2  | The package from the template; `version` only. Jobs for fmt, clippy, doc, test, deny, a macOS test job and a build of both release targets, all in `ci-passed`'s `needs` | Rust CI green; nothing uses the binary |
-| 3  | `release.yml` on every qualifying push to `main`, with its signing job; `scripts/release-*.sh`; the key file, empty. Eddie makes the key, and the merge that adds its public half is the first release | `make test-release` in CI; on `main`, a macOS and a Linux job download the tarball with `curl`, verify it, unpack it and run `version` |
+| 3  | `release.yml` on every qualifying push to `main`, with its signing job; `scripts/release-*.sh`; the key file, empty. The maintainer makes the key, and the merge that adds its public half is the first release | `make test-release` in CI; on `main`, a macOS and a Linux job download the tarball with `curl`, verify it, unpack it and run `version` |
 | 4  | The pin, the fetch, the shim with an empty ported list and `LG_IMPL`; the pin-bump workflow    | Tools tests: a good fetch, a tampered tarball refused; `LG_OFFLINE=1` passes |
 | 5  | Shell only: the core exports every config key, features stop sourcing the config, `feature.toml` beside each manifest | Every existing check passes; both manifest forms resolve to the same values |
 | 6  | The config and manifest loaders; `config check`, `debug features`; `status` and `logs` with colour and `--json`, not yet routed | Loader tests (hostile lines, a login of `*`, the 103-byte socket limit); no ANSI under `--color never` |
-| 7  | `doctor`. Route `status`, `logs` and `doctor`, once Eddie has run `config check` on the live file | The 78 doctor checks under both implementations, unedited         |
-| 8  | [`design/http.md`](http.md) and the auth review. No code                                                | Eddie's merge                                                         |
+| 7  | `doctor`. Route `status`, `logs` and `doctor`, once `config check` has passed on a live file | The 78 doctor checks under both implementations, unedited         |
+| 8  | [`design/http.md`](http.md) and the auth review. No code                                                | The maintainer's merge                                                |
 | 9  | The Rust server behind `HTTP_BACKEND=caddy\|rust`, default `caddy`, started by the shell supervisor as its child in Caddy's place; `/api/v1` | Every route assertion against both backends on both transports, plus the new negative tests |
 | 10 | Flip the default to `rust`; without the binary, serve falls back to Caddy until PR 11           | `doctor` on the box; the forged-header check below, done on the box     |
 | 11 | Remove Caddy, its generator and its pins; the release is required (two PRs: doctor first)                                                      | The suite on Rust alone                                               |
 | 12 | `build`: the feature runner, publish, state files; the site render stays shell until design/live.md | The core-internal build checks through the binary (`make rust-build-parity`); the four feature suites through the Rust builder |
 | 13 | `serve`: the scheduler and the server in one process                                          | The 39 black-box serve checks; no orphans after SIGKILL; the backwards-clock guard |
-| 14 | The handover: SIGHUP, `selfcheck`, `reload`, the post-exec probe                              | The hammer as a CI test on Linux and macOS; then Eddie's supervised trial |
+| 14 | The handover: SIGHUP, `selfcheck`, `reload`, the post-exec probe                              | The hammer as a CI test on Linux and macOS; then the supervised trial |
 | 15 | The release layout, `share/`, `current`, the shim's guard; `update check\|apply\|rollback` by hand, signature required | A loopback release server: bad signature, bad checksum, replayed old release, failed selfcheck, hang, crash before and after the flip, rollback |
 | 16 | The timer and `AUTO_UPDATE`, default `off`                                                    | The same server driven by the timer; no update route exists           |
 | 17 | `install`, `uninstall`, `start`, `stop`, `restart` and tailscale, in two or three pull requests | The remaining ops checks against the fakes                          |
@@ -414,12 +411,12 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
   traversal, Range, ETag and 304, an oversized header and a slow header.
 - **Tests move to the CLI as their code is ported,** not in a preparatory sweep: about 555 checks call shell
   functions today, and each port repoints its own. No assertion is weakened to make a port pass.
-- **The supervised trial (PR 14)** never touches the live portal. Eddie starts a second instance as the portal account
-  with its own state directory and socket, publishes it by hand on a second tailnet-only HTTPS port, and runs the
-  hammer through the real proxy while reloading. He then removes the handler. Until it passes, the docs keep saying
-  "expected, not proven".
+- **The supervised trial (PR 14)** never touches the live portal. The maintainer starts a second instance as the
+  portal account with its own state directory and socket, publishes it by hand on a second tailnet-only HTTPS port,
+  runs the hammer through the real proxy while reloading, and then removes the handler. Until it passes, the docs
+  keep saying "expected, not proven".
 - **Order of `AUTO_UPDATE`:** `off` at PR 16; `apply` as soon as the supervised trial has passed and one release has
-  been applied by hand on the box, by Eddie's edit to the config. `notify` stays as a setting, not as a stage.
+  been applied by hand, by an edit to the config. `notify` stays as a setting, not as a stage.
 - **CI budget:** 10 minutes of wall time for a pull request with a warm cache. This is a target: nobody has measured
   the Rust jobs or the dual run, and PR 2 records the real figures here.
 - **Caching,** since Rust builds are slow and the runners start empty:
@@ -448,14 +445,14 @@ and the verified fetch exist (PR 4). Until PR 18, CI runs the suite once per imp
 
 | Figure                                             | Source and limits                                                     |
 | -------------------------------------------------- | --------------------------------------------------------------------- |
-| 1,377 checks pass in about 3 minutes               | Contract scout, macOS, `LG_OFFLINE=1`. `tests/smoke.sh` (about 230 more) and Linux were not run |
+| 1,377 checks pass in about 3 minutes               | The shell suite on macOS, `LG_OFFLINE=1`. `tests/smoke.sh` (about 230 more) and Linux were not run |
 | About 110 HTTP assertions need new setup; about 555 checks call shell functions; ops is 291, of which doctor is 78 | Same run; counted from log headings, approximate to a few |
-| Handover: 0 failed of 4,010 requests over six handovers; about 7,500 across all runs | Architecture scout, a 400-line prototype on a scratch socket |
-| Prototype 1.9 MB and 3.4 MB resident; Caddy 49 MB and 55 MB | Same scout. The real binary will be larger                   |
-| A release binary from Eddie's pipeline is ad-hoc signed and runs after a `curl` download | Conventions scout, on edlicense's bare binary. A tarball is untested until PR 3 |
-| Toolchain 1.100.0                                  | The template's `rust-toolchain.toml`. PR 2 copied the template at commit `f0d95b7243ff7ea58b47476b0a35bd7df912d7c2`, and PR 3 started `release.yml` from the same commit |
-| A key made by minisign 2.0.1 with `-G -E` and a passphrase signs under minisign 0.12, and both verify the result | PR 3, on a development Mac, with a throwaway key. The release workflow itself has not run: its first run is on `main` |
-| `version`-only release binary: 766,272 bytes       | PR 2, `aarch64-apple-darwin`, built on a development Mac with toolchain 1.100.0, stripped, no LTO. The musl binary is unmeasured |
+| Handover: 0 failed of 4,010 requests over six handovers; about 7,500 across all runs | A 400-line prototype on a scratch socket |
+| Prototype 1.9 MB and 3.4 MB resident; Caddy 49 MB and 55 MB | Same prototype. The real binary will be larger                   |
+| A release binary from the template's pipeline is ad-hoc signed and runs after a `curl` download | Tried with a bare binary. A tarball is untested until PR 3 |
+| Toolchain 1.100.0                                  | The template's `rust-toolchain.toml`. PR 2 copied the template, and PR 3 started `release.yml` from the same commit of it |
+| A key made by minisign 2.0.1 with `-G -E` and a passphrase signs under minisign 0.12, and both verify the result | PR 3, on macOS, with a throwaway key. The release workflow itself has not run: its first run is on `main` |
+| `version`-only release binary: 766,272 bytes       | PR 2, `aarch64-apple-darwin`, built on macOS with toolchain 1.100.0, stripped, no LTO. The musl binary is unmeasured |
 | CI timings for the Rust jobs, cold and warm        | Unmeasured until PR 2's first runs: one on a pull request and one on `main`, which is the first to save a cache |
 
 ## Rules kept and rules changed
@@ -490,65 +487,65 @@ version and update rows on `/status`; the aliases, which add no data; and the ac
 - **Self-update is a new privilege.** Whoever holds the signing key can run code as the portal account, which reads
   the vault. Today nothing arrives unless a person pulls it.
 - **Two implementations for a while,** from PR 6 to PR 18, with a release and a pin-bump pull request behind every
-  Rust change that the box needs. The dual run in CI is the control.
+  Rust change that a deployment needs. The dual run in CI is the control.
 - **The strict config parser may refuse a line the shell accepted** (`~`, quoting). Hence `config check` on the live
   file before anything is routed.
 - **The ops shell encodes many edge cases.** It goes last, table by table, and "cannot tell" must never read as
   "nothing of ours".
 - **macOS differs from Linux** in socket path limits, `flock`, `ps` output and exec. The macOS job covers the unit
-  tests and the hammer; launchd itself is covered only by Eddie's trial.
+  tests and the hammer; launchd itself is covered only by the supervised trial.
 
 Refused throughout: an update, reload or admin route; a bind beyond the socket or `127.0.0.1`; config evaluated by
 `sh`; a release cut by an agent; a shell file deleted before its checks pass on the replacement; a git dependency.
 
-## Decisions for Eddie
+## Decisions for the maintainer
 
 The first three shape everything else.
 
 1. **Accept the rule changes above, and Rust for the CLI and service.** Recommended: yes. Cost: 18 pull requests, two
    implementations for most of them, a second CI family, and about a hundred crates to keep audited.
-2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11, as soon as PR 10's `doctor` passes on the
-   box. Cost: this repo owns the auth check and the server's hardening. Keeping Caddy means no handover without a
-   gap and no service to grow.
+2. **Drop Caddy for an in-process server.** Recommended: yes, at PR 11, as soon as PR 10's `doctor` passes on a
+   deployed box. Cost: this repo owns the auth check and the server's hardening. Keeping Caddy means no handover
+   without a gap and no service to grow.
 3. **Let the service update itself, trusted by a compiled-in signing key.** Recommended: yes, shipped `off`, then
-   `notify`, then `apply` after the trial. Cost: a key to make, guard and rotate, and code that runs on the box with
+   `notify`, then `apply` after the trial. Cost: a key to make, guard and rotate, and code that runs on a box with
    no person typing a command. Checksum-only is not offered for `apply`.
-4. **Release cadence.** Recommended: keep the reviewed Tag run, so the box rolls within about 5 minutes of a release
-   Eddie approves. Cost: "newest" means the newest release, not the newest merge. A release per merge would make a
-   merge the only human step before code runs unattended, and would need a version bump in every pull request.
+4. **Release cadence.** Recommended: keep the reviewed Tag run, so a box rolls within about 5 minutes of a release
+   the maintainer approves. Cost: "newest" means the newest release, not the newest merge. A release per merge would
+   make a merge the only human step before code runs unattended, and would need a version bump in every pull
+   request.
 5. **Platforms.** Recommended: port the LaunchDaemon path only, and drop the LaunchAgent and the systemd user unit.
    Cost: no supported install on Linux or as a login-session agent; the Linux binary is still built and tested. It
    removes roughly a third of the ops port.
 
-Defaults Eddie can veto: one package; the config stays `KEY=value`; `feature.toml`; gzip without zstd; TCP only when
-the config says so; `/api/v1/portal.json` now; Eddie runs the first live reload and the first live update.
+Defaults open to a veto: one package; the config stays `KEY=value`; `feature.toml`; gzip without zstd; TCP only when
+the config says so; `/api/v1/portal.json` now; the maintainer runs the first live reload and the first live update.
 
 ### Decided, 2026-12-18
 
-Eddie answered three questions while this note was being written:
+Three questions were settled while this note was being written:
 
-- **What serves HTTP** (decision 2): "I lean towards Rust serving but your discretion." So the in-process server is
-  the plan, with the flag and the removal of Caddy as separate pull requests as above. No waiting period between them:
-  "We certainly do not need a week of use to kill caddy. We can always revert commits." Decision 1 follows
-  from it and from "Better foundation is my goal ... I like Rust": the first AGENTS.md row above is applied in the
-  same change as this note. The other rows wait for the pull requests they belong to.
-- **The frontend:** today's dependency-free pages, fed by the API; "maybe the latter [a built frontend] later. idk."
-  So `/api/v1` is shaped for a later frontend, and no frontend toolchain is added in this round.
-- **How the binary reaches the box:** "CI-built, but the box can build if it needs for testing or whatever." So a
-  release is the only thing the live service runs, and `cargo build` in a development checkout stays supported.
+- **What serves HTTP** (decision 2): the in-process server, with the flag and the removal of Caddy as separate pull
+  requests as above, and no waiting period between them, since a commit can be reverted. Decision 1 follows from it
+  and from the goals at the top: the first AGENTS.md row above is applied in the same change as this note. The other
+  rows wait for the pull requests they belong to.
+- **The frontend:** today's dependency-free pages, fed by the API. A built frontend may come later, so `/api/v1` is
+  shaped for one, and no frontend toolchain is added in this round.
+- **How the binary reaches a box:** built in CI. A release is the only thing the live service runs, and `cargo build`
+  in a development checkout stays supported for testing.
 
 ### Decided later the same day
 
-Eddie asked for the three open decisions to be resolved, and added: "It's a public repo so building often is free and
-probably fine. We need to use caching reasonably since Rust is so slow." Resolved as follows; where the text above
-disagreed, it has been changed.
+The three open decisions were resolved as follows, on two grounds: CI minutes are free for a public repository, so
+building often is fine, and Rust builds are slow, so caching matters. Where the text above disagreed, it has been
+changed.
 
 - **Decision 3, self-update:** yes, trusted by a signature against a key compiled into the binary. It ships `off` and
   goes to `apply` after the supervised trial.
 - **Decision 4, cadence:** a release per merge, not per reviewed tag run. This reverses the recommendation above.
-  What it costs: the merge is the only human step before code runs unattended on the box, which is what a `git pull`
-  deployment already meant, and the signing key sits in an environment with no reviewer. The signature still
-  proves a download came from this repo's `main` and was not swapped afterwards.
+  What it costs: the merge is the only human step before code runs unattended on a box with `AUTO_UPDATE=apply`,
+  which is what a `git pull` deployment already meant, and the signing key sits in an environment with no reviewer.
+  The signature still proves a download came from this repo's `main` and was not swapped afterwards.
 - **Decision 5, platforms:** the LaunchDaemon path only. The LaunchAgent and the systemd user unit are dropped when
   the ops commands are ported; the Linux binary is still built and tested in CI.
 - **Caching:** the rules under "The migration" above.
@@ -557,8 +554,8 @@ All five decisions are now made.
 
 ## Not in this round
 
-- **One reverse proxy for every app.** It needs its own design note and auth review. The auth trait and a router that
-  can be mounted under a prefix keep the door open; nothing here builds toward it.
+- **A reverse proxy in front of other apps.** It needs its own design note and auth review. The auth trait and a
+  router that can be mounted under a prefix keep the door open; nothing here builds toward it.
 - **Sanitisers in Rust, in-process collectors, an in-memory document store.** Each is a later pull request on its
   own merits, behind the same JSON contract.
 - **Embedded assets, a template engine, a frontend build step or framework.** Wait until a page outgrows hand-written

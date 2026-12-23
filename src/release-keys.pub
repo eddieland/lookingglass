@@ -7,6 +7,6 @@
 # environment, and refuses to publish unless the signature verifies against a key in this file. The updater will
 # compile this file in and accept a download only on the same terms (design/rust.md, "Distribution and trust").
 #
-# No key yet: Eddie generates the pair on his own machine. Until a pull request adds its line below, the release
-# workflow stops at its signing job and publishes nothing.
+# The maintainer generates the pair. With no key line below, the release workflow stops at its signing job and publishes
+# nothing.
 RWRg+dzhrWC0jigjBIAoj8jB660EZneIRiGnHSNYc0Tt7OxWkgC0J6gq

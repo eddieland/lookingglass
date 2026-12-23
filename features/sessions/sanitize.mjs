@@ -257,7 +257,7 @@ export function emit(c, ctx) {
 
 // ---- the process table ------------------------------------------------------------------------------------------
 
-// "Fri Dec 18 17:00:24 2026", as `ps -o lstart` prints it under TZ=UTC and as the registry records it: seconds
+// "Fri Dec 18 12:00:00 2026", as `ps -o lstart` prints it under TZ=UTC and as the registry records it: seconds
 // since the epoch, or null.
 export function parseStart(v) {
   if (typeof v !== "string" || v.length > 40) return null;

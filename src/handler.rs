@@ -394,7 +394,7 @@ mod tests {
     fn the_unix_target_came_with_1_94() {
         for (version, has) in [
             ("1.94.0", true),
-            ("1.106.4", true),
+            ("1.100.0", true),
             ("2.0", true),
             ("1.92.5", false),
             ("0.99", false),

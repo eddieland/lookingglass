@@ -77,7 +77,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     var title = document.querySelector(".lg-title");
     if (q.get("title") === "long" && title) {
-      title.textContent = "The looking glass on the small always-on box in the cupboard under the stairs";
+      title.textContent = "A deliberately long site title that has to wrap onto a second line on a narrow screen";
     }
     var cards = document.querySelector(".lg-cards");
     if (q.get("extra") && cards) {

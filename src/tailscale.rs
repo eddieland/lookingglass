@@ -60,7 +60,7 @@ pub fn status(text: &str) -> Option<Status> {
     })
 }
 
-/// The version in `tailscale status --json`, such as `1.106.4`, or `-`.
+/// The version in `tailscale status --json`, such as `1.100.0`, or `-`.
 pub fn version(text: &str) -> String {
     let doc: Value = serde_json::from_str(text).unwrap_or_default();
     let version = field(&doc, "Version").and_then(Value::as_str).unwrap_or_default();
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn status_reads_the_seven_words_it_needs() {
         let running = serde_json::json!({
-            "Version": "1.106.4-t1", "BackendState": "Running", "AuthURL": "",
+            "Version": "1.100.0-t1", "BackendState": "Running", "AuthURL": "",
             "Self": { "DNSName": format!("{HOST}."), "Online": true, "CapMap": { "https": null } },
             "CertDomains": [HOST],
         })
@@ -425,7 +425,7 @@ mod tests {
             "localhost and a slash are the same target"
         );
         assert_eq!(
-            serve_match(&web("443", "http://127.0.0.1:9120", ""), "443", ours),
+            serve_match(&web("443", "http://127.0.0.1:9999", ""), "443", ours),
             Serve::Foreign,
             "another"
         );
@@ -448,13 +448,13 @@ mod tests {
     fn describe_names_what_holds_the_port() {
         let text = web(
             "443",
-            "http://127.0.0.1:9120",
+            "http://127.0.0.1:9999",
             r#","Foreground":{"s":{"TCP":{"443":{"TCPForward":"127.0.0.1:22"}}}}"#,
         );
         assert_eq!(
             serve_describe(&text, "443"),
             vec![
-                "/ -> proxy http://127.0.0.1:9120".to_owned(),
+                "/ -> proxy http://127.0.0.1:9999".to_owned(),
                 "TCP forward to 127.0.0.1:22 (a foreground tailscale serve session)".to_owned(),
             ],
             "each mount"

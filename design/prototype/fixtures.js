@@ -126,7 +126,7 @@
       schema: 1,
       generated_at: iso(gen),
       interval: 60,
-      host: "agentbox",
+      host: "examplebox",
       state: state,
       counts: counts,
       checks: checks,

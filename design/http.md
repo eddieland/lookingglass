@@ -1,9 +1,9 @@
 # The Rust HTTP server, and the auth review
 
 This is PR 8 of [design/rust.md](rust.md): the design of the server that replaces Caddy, and the review of its auth
-check, before any of its code. It ships no code. Eddie's merge accepts it; PR 9 built it behind
-`HTTP_BACKEND=caddy|rust`, PR 10 made `rust` the default, and PR 11 removed Caddy and the key: the binary's server is
-the only one. The comparisons with Caddy below are kept as the record of what changed.
+check, before any of its code. It ships no code. Its merge accepts it; PR 9 built it behind
+`HTTP_BACKEND=caddy|rust`, PR 10 made `rust` the default, and PR 11 removed Caddy and the key: the binary's server
+is the only one. The comparisons with Caddy below are kept as the record of what changed.
 
 Every route is read-only and nothing is served before the auth check. Re-implementing that check is the worst
 mistake available in the migration (design/rust.md, "Risks"), so this note fixes the contract first, and the code
@@ -190,7 +190,7 @@ else from a header is logged.
 
 So the check is only as good as two facts outside this repo: serve strips a client's copy of the header, and the
 socket stays 0600 in a private directory. The second is enforced at start and checked by `doctor`. The first was
-relied on by `auth/tailscale.caddy` and is checked on the box before PR 10 flips the default (below).
+relied on by `auth/tailscale.caddy` and is checked on a deployed instance before PR 10 flips the default (below).
 
 ### Attacks on the check itself
 
@@ -225,22 +225,22 @@ list, a path or an error. The access log has the login, JSON-escaped and bounded
 - Handling a request writes nothing but its log line: no cookie, no file, no state file.
 - Nothing in a request reaches a command: no handler starts a process.
 
-### Checked on the box before PR 10
+### Checked on a deployed instance before PR 10
 
-Eddie, as himself, from a phone or laptop on the tailnet, with `HTTP_BACKEND=rust` on a second instance (the
+An allowed user, from a second device on the tailnet, with `HTTP_BACKEND=rust` on a second instance (the
 supervised-trial setup of design/rust.md, on its own port):
 
 1. Open the portal: it loads.
-2. `curl -H 'Tailscale-User-Login: someone-else@example.com' https://<host>:<port>/`: it loads as Eddie, because
+2. `curl -H 'Tailscale-User-Login: someone-else@example.com' https://<host>:<port>/`: it loads as that user, because
    serve replaced the header. If it is 403, serve passed the forged copy on: stop, and keep Caddy.
 3. From a tagged device, if there is one: 403.
 
-**What was done instead (2026-12-20).** Eddie waived the check from a phone: no client reaches the box except over the
-tailnet. On the box, two requests to the portal's tailnet address (`https://<host>:8443/`) carried a forged
-`Tailscale-User-Login` with a made-up value, once in each case. Both got 403, and Caddy's access log shows the login
-it received as empty for both: `tailscale serve` removed the forged header rather than passing it on, and the box, a
-device with no user identity, got none set. So the server only ever sees the header serve writes, whichever server
-it is. Not checked: a request from a user's device, where serve sets the header to that user's login.
+**What was done instead (2026-12-20).** The check from a second device was waived. On the serving node, two requests
+to the portal's tailnet address (`https://<host>:<port>/`) carried a forged `Tailscale-User-Login` with a made-up
+value, once in each case. Both got 403, and the access log shows the login received as empty for both:
+`tailscale serve` removed the forged header rather than passing it on, and set none for a device with no user
+identity. So the server only ever sees the header serve writes, whichever server it is. Not checked: a
+request from a user's device, where serve sets the header to that user's login.
 
 ## What changes from Caddy
 
@@ -279,7 +279,7 @@ layers, the error pages, the log line's fields and their order.
 
 ## Not in this round
 
-- A front proxy for several apps (Eddie's later goal). The `Auth` trait and a router that can sit under a prefix
+- A front proxy for several apps (a possible later goal). The `Auth` trait and a router that can sit under a prefix
   keep it open; its own note and review come first.
 - GitHub sign-in ([auth/github-oauth.md](../auth/github-oauth.md)): it would be a second `Auth`, and its `/oauth2/*`
   routes change state, so it needs its own note.
