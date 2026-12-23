@@ -1,4 +1,4 @@
-// Draws /tofu (the list) and /tofu/run (one run) from /tofu.json and /tofu/runs/<root>/<id>.json.
+// Draws /tofu (every root, or one of them) and /tofu/run (one run) from /tofu.json and /tofu/runs/<root>/<id>.json.
 // Read-only: GET requests to this portal and nothing else. Every string reaches the page through textContent, so
 // an address or a value from a plan can never become markup. The only elements made here that can be activated
 // are links, and every link points inside /tofu.
@@ -27,6 +27,8 @@
   var FETCH_TIMEOUT = 10000;
   var TICK = 10000;
   var TYPES_SHOWN = 20;
+  // Runs on a root's own page. The rest are one link away, so the resources below them stay in reach on a phone.
+  var RUNS_SHOWN = 10;
   // Attribute rows drawn on one page. A run may hold 500 resources of 200 attributes each; past this many rows
   // a resource shows a link to a page of its own instead.
   var ATTR_BUDGET = 1200;
@@ -201,6 +203,10 @@
     if (r.result === "changes") return badge(old, "changes", "Changes");
     return badge(old, state);
   }
+  // A root's own page, or the page with every one of its runs.
+  function rootHref(root, all) {
+    return "/tofu?root=" + encodeURIComponent(root) + (all ? "&runs=all" : "");
+  }
   // `as` is the view the link opens in, when it is not the one shown now.
   function runHref(root, id, index, as) {
     return (
@@ -260,28 +266,45 @@
 
   // ---- /tofu: the list ----
 
-  function listSentence() {
-    var roots = data.roots;
-    var worst = roots.filter(function (r) {
-      return r.state === data.state;
-    })[0];
-    var name = worst && roots.length > 1 ? worst.root + ": " : "";
-    var drift = worst ? worst.last_drift : null;
-    var apply = worst ? worst.last_apply : null;
-    switch (data.reason) {
+  // What /tofu's address asks for: one root, and whether every run of it. `root` is "" for the page of all roots
+  // and null for a name that cannot be one.
+  function listWanted() {
+    var q = new URLSearchParams(location.search);
+    var root = q.get("root") || "";
+    return { root: root && !RE_ROOT.test(root) ? null : root, all: q.get("runs") === "all" };
+  }
+
+  // What there is to say about one root, without its name.
+  function rootSentence(root) {
+    var drift = root.last_drift;
+    var apply = root.last_apply;
+    switch (root.reason) {
       case "apply_failed":
-        return name + "The last apply failed";
+        return "The last apply failed";
       case "drift":
         if (drift && drift.differing != null) {
-          return name + "Drift: " + drift.differing + plural(drift.differing, " resource differs", " resources differ");
+          return "Drift: " + drift.differing + plural(drift.differing, " resource differs", " resources differ");
         }
-        return name + "The last drift check found differences";
+        return "The last drift check found differences";
       case "drift_failed":
-        return name + "The last drift check did not finish";
+        return "The last drift check did not finish";
       case "no_recent_run":
-        return name + "Nothing has run in the last " + data.stale_after_hours + " h";
+        return "Nothing has run in the last " + data.stale_after_hours + " h";
       case "drift_stale":
-        return name + (drift ? "The last drift check ran " + age(ms(drift.at)) : "No drift check has run");
+        return drift ? "The last drift check ran " + age(ms(drift.at)) : "No drift check has run";
+      case "no_runs":
+        return "No runs yet";
+    }
+    if (root.state !== "ok") return "The state of the runs is not known";
+    // Only what is true of the last drift check and the last apply: a failed plan on a pull request has its own
+    // row below and is no part of this sentence.
+    var applied = apply && apply.result === "ok";
+    if (drift && drift.result === "ok") return applied ? "No drift, and the last apply finished" : "No drift";
+    return applied ? "The last apply finished; no drift check yet" : "No drift check or apply yet";
+  }
+
+  function listSentence() {
+    switch (data.reason) {
       case "no_runs":
         return "No runs yet";
       case "drop_missing":
@@ -291,13 +314,22 @@
       case "collect_failed":
         return "The runs could not be read";
     }
-    if (data.state !== "ok") return "The state of the runs is not known";
-    // Only what is true of the last drift check and the last apply: a failed plan on a pull request has its own
-    // row below and is no part of this sentence.
-    var noDrift = drift && drift.result === "ok";
-    var applied = apply && apply.result === "ok";
-    if (noDrift) return name + (applied ? "No drift, and the last apply finished" : "No drift");
-    return name + (applied ? "The last apply finished; no drift check yet" : "No drift check or apply yet");
+    var roots = data.roots;
+    if (roots.length > 1 && data.state === "ok") {
+      // Said of every root only when it is true of every root.
+      var each = function (k) {
+        return roots.every(function (r) {
+          return r[k] && r[k].result === "ok";
+        });
+      };
+      if (!each("last_drift")) return "Nothing failed, and no drift found";
+      return each("last_apply") ? "No drift in any root, and every last apply finished" : "No drift in any root";
+    }
+    var worst = roots.filter(function (r) {
+      return r.state === data.state;
+    })[0];
+    if (!worst) return "The state of the runs is not known";
+    return (roots.length > 1 ? worst.root + ": " : "") + rootSentence(worst);
   }
 
   function listNotices() {
@@ -357,8 +389,9 @@
     return hit ? runHref(root.root, ref.id) : null;
   }
 
-  function statePanel(root) {
-    var ul = el("ul", "lg-list tf-state");
+  // The last run of each kind: what a glance at a root is for, and all that the page of several roots shows of one.
+  function lastRuns(root) {
+    var ul = el("ul", "lg-list");
     var d = root.last_drift;
     var a = root.last_apply;
     if (d) {
@@ -392,7 +425,11 @@
       var mark = runBadge(null, plan, shown(plan.state));
       ul.append(fact("Last plan", runCounts(plan), timeEl(plan.at), mark, runHref(root.root, plan.id)));
     }
+    return ul;
+  }
 
+  function statePanel(root) {
+    var ul = lastRuns(root);
     var s = root.tfstate;
     if (!s) {
       ul.append(fact("State", "No summary yet", null, null, null));
@@ -447,19 +484,77 @@
     return sec;
   }
 
+  // A root on the page of several: its name, what is wrong when something is, the last run of each kind, and the
+  // link to everything else about it.
+  function rootSection(root, state) {
+    var sec = el("section", "lg-group tf-root");
+    var head = el("div", "tf-roothead");
+    head.append(el("h2", null, root.root));
+    if (state !== "ok" && state !== "stale") {
+      head.append(badge(null, state));
+      if (root.reason !== "no_runs") head.append(el("p", null, rootSentence(root)));
+    }
+    var ul = lastRuns(root);
+    var n = root.runs.length;
+    var size = root.tfstate ? root.tfstate.resources_total : null;
+    var holds = join([
+      n ? n + plural(n, " run", " runs") : "No runs yet",
+      size != null ? size + plural(size, " resource", " resources") : "",
+    ]);
+    ul.append(fact("Runs and resources", holds, null, null, rootHref(root.root)));
+    sec.append(head, ul);
+    return sec;
+  }
+
+  function runsSection(root, all) {
+    var ul = el("ul", "lg-list");
+    var n = root.runs.length;
+    // One run over the limit is shown, not swapped for a link to it.
+    var some = !all && n > RUNS_SHOWN + 1;
+    (some ? root.runs.slice(0, RUNS_SHOWN) : root.runs).forEach(function (r) {
+      ul.append(runRow(root, r));
+    });
+    if (!n) ul.append(el("li", "tf-more", "No runs yet"));
+    if (some) ul.append(fact("All " + n + " runs", "", null, null, rootHref(root.root, true)));
+    else if (root.runs_older > 0) ul.append(el("li", "tf-more", "and " + root.runs_older + " older, not shown"));
+    return section(all ? "All runs" : "Recent runs", ul);
+  }
+
+  // The link above the verdict: from a root's runs to the root, and from a root to all of them when there are more.
+  function drawBack(want) {
+    var back = $(".tf-back");
+    if (!back) return;
+    var up = want.all && want.root;
+    back.hidden = want.root === "" || (!up && !!data && data.roots.length === 1 && data.roots[0].root === want.root);
+    var a = $("a", back);
+    setText(a, up ? want.root : "All roots");
+    a.setAttribute("href", up ? rootHref(want.root) : "/tofu");
+  }
+
   function drawList() {
+    var want = listWanted();
+    drawBack(want);
     if (!data && !failed) return verdict("loading", "Reading the runs…", "");
     if (!data) {
       notices([]);
       return verdict("stale", "OpenTofu data is unavailable", "The page could not read tofu.json.");
     }
-    var state = shown(data.state);
+    // The root the page is about: the one the address names, or the only one there is. Null: all of them.
+    var one = data.roots.filter(function (r) {
+      return want.root === "" ? data.roots.length === 1 : r.root === want.root;
+    })[0];
+    var gone = !one && want.root !== "";
+    var state = shown(gone ? "unknown" : one ? one.state : data.state);
+    var said = listSentence();
+    if (gone) said = "This root is not listed";
+    else if (want.root) said = one.root + ": " + rootSentence(one);
     verdict(
       state,
-      failed ? "OpenTofu data is unavailable" : state === "stale" ? "OpenTofu data is stale" : listSentence(),
+      failed ? "OpenTofu data is unavailable" : state === "stale" ? "OpenTofu data is stale" : said,
       (state === "stale" ? "Last update " : "Updated ") + when(data.generated_at),
     );
-    notices(listNotices());
+    // What concerns the whole drop directory is said once, on the page of all roots.
+    notices(want.root === "" ? listNotices() : staleNotice());
     setText($(".tf-every"), "updates every " + data.interval + " s · ");
 
     // The rows are links. Rebuilding them every ten seconds would take the keyboard focus off the one in use, so
@@ -472,31 +567,26 @@
     var heldHref = held && body.contains(held) ? held.getAttribute("href") : null;
 
     var frag = document.createDocumentFragment();
-    var many = data.roots.length > 1;
-    var rank = function (r) {
-      return r.state === "fail" ? 0 : r.state === "warn" ? 1 : 2;
-    };
-    // The root that needs a look comes first; the rest keep their order by name.
-    data.roots
-      .slice()
-      .sort(function (a, b) {
-        return rank(a) - rank(b);
-      })
-      .forEach(function (root) {
-        var of = many ? " · " + root.root : "";
-        frag.append(section(many ? "State" + of : "State · " + root.root, statePanel(root)));
-        var ul = el("ul", "lg-list");
-        root.runs.forEach(function (r) {
-          ul.append(runRow(root, r));
+    if (one) {
+      if (!want.all) frag.append(section("State", statePanel(one)));
+      frag.append(runsSection(one, want.all));
+      if (!want.all && one.tfstate && one.tfstate.types.length) {
+        frag.append(section("Resources by type", typesPanel(one.tfstate.types)));
+      }
+    } else if (!gone) {
+      var rank = function (r) {
+        return r.state === "fail" ? 0 : r.state === "warn" ? 1 : 2;
+      };
+      // The root that needs a look comes first; the rest keep their order by name.
+      data.roots
+        .slice()
+        .sort(function (a, b) {
+          return rank(a) - rank(b);
+        })
+        .forEach(function (root) {
+          frag.append(rootSection(root, shown(root.state)));
         });
-        if (!root.runs.length) ul.append(el("li", "tf-more", "No runs yet"));
-        var older = root.runs_older;
-        if (older > 0) ul.append(el("li", "tf-more", "and " + older + " older, not shown"));
-        frag.append(section("Recent runs" + of, ul));
-        if (root.tfstate && root.tfstate.types.length) {
-          frag.append(section("Resources by type" + of, typesPanel(root.tfstate.types)));
-        }
-      });
+    }
     body.replaceChildren(frag);
     if (heldHref) {
       Array.prototype.some.call(body.querySelectorAll("a"), function (a) {
@@ -1269,6 +1359,12 @@
       return verdict("stale", "The run could not be read", "The page could not read its data.");
     }
     var r = run;
+    // Back to the root this run belongs to, not to the page of all roots.
+    var back = $(".tf-back a");
+    if (back) {
+      setText(back, r.root);
+      back.setAttribute("href", rootHref(r.root));
+    }
     var fresh = document.createDocumentFragment();
     fresh.append(runCounts(r), " · " + when(r.at));
     var state = has(WORD, r.state) ? r.state : "unknown";
@@ -1456,6 +1552,7 @@
           return {
             root: r.root,
             state: text(r.state) || "unknown",
+            reason: text(r.reason),
             last_apply: ref(r.last_apply, false),
             last_drift: ref(r.last_drift, true),
             runs_older: num(r.runs_older) || 0,

@@ -699,6 +699,9 @@ is "/tofu is 200" "$(req /tofu -H "$LOGIN")" 200
 check "it is the list page" grep -q 'data-tofu="list"' "$T_TMP/body"
 check "under the portal's policy" head_has "^Content-Security-Policy: default-src 'self'; base-uri 'none'"
 is "/tofu/ is 200" "$(req /tofu/ -H "$LOGIN")" 200
+is "/tofu is 200 for one root, whatever the query" "$(req "/tofu?root=$MARK%3Cb%3E&runs=all" -H "$LOGIN")" 200
+check "it is the list page too" grep -q 'data-tofu="list"' "$T_TMP/body"
+check_fails "which echoes nothing of the query" grep -q "$MARK" "$T_TMP/body"
 is "/tofu/run is 200, whatever the query" "$(req "/tofu/run?id=$MARK%3Cb%3E" -H "$LOGIN")" 200
 check "it is the run page" grep -q 'data-tofu="run"' "$T_TMP/body"
 check_fails "which echoes nothing of the query" grep -q "$MARK" "$T_TMP/body"

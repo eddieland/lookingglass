@@ -23,6 +23,30 @@
   content: "←";
   margin-right: 0.4em;
 }
+/* A root on the page of several. Its name is a heading a step above the groups' own, and the space around a root is */
+/* wider than anything inside one. */
+.tf-root + .tf-root {
+  margin-top: 12px;
+}
+.tf-roothead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.tf-roothead h2 {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  color: var(--lg-ink);
+  overflow-wrap: anywhere;
+}
+.tf-roothead p {
+  grid-column: 1/-1;
+  margin: 0;
+  font-size: 0.9375rem;
+}
 /* link row: a run, or a row of the state panel that names one. The whole row is the link, at least 44px tall. */
 .tf-row + .tf-row,
 .tf-row + .lg-check,
@@ -68,6 +92,9 @@
 .tf-run .v,
 .tf-run .t {
   display: block;
+}
+.tf-run .v:empty {
+  display: none;
 }
 .tf-run .t,
 .tf-c {

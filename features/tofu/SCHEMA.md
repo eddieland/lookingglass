@@ -262,9 +262,11 @@ Not in the file, by rule: lineage, outputs, resource names or addresses, attribu
 
 Not part of the contract, but what it was built for. The design note's section "`/tofu` as built" has the detail.
 
-- `/tofu`: per root, the state panel (last drift check with `differing`, last apply, last plan, resource and type
-  counts, serial and `serial_at`), then the runs, newest first (kind, pull request, commit, counts, time), then the
-  resources by type from `state.json`.
+- `/tofu?root=<root>`, and `/tofu` itself while there is one root: the state panel (last drift check with `differing`,
+  last apply, last plan, resource and type counts, serial and `serial_at`), then the 10 newest runs (kind, pull
+  request, commit, counts, time) with a link to the rest, then the resources by type from `state.json`.
+- `/tofu` with more than one root: for each, the last drift check, apply and plan, what is wrong if something is, and
+  the link to its own page.
 - The feature's state, which is also what `/status` and the landing page show when the `tofu` status check is on:
   `fail` when the newest apply failed; `warn` when the newest drift run found differences or did not finish, when
   nothing has run for 48 hours, when no drift run has for 48 hours whatever else ran, or when the drop directory
