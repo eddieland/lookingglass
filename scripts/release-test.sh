@@ -140,7 +140,7 @@ done
 # ---- sign: what stops a release ----
 
 fresh "$work/d1"
-refuses "sign --check: no secrets" "Eddie adds the secrets MINISIGN_SECRET_KEY and MINISIGN_PASSWORD" \
+refuses "sign --check: no secrets" "the maintainer adds the secrets MINISIGN_SECRET_KEY and MINISIGN_PASSWORD" \
   "$here/release-sign.sh" --check
 refuses "sign: no secrets" "nothing is published" \
   "$here/release-sign.sh" "$work/d1" "$build" "$commit" "$host" "$other"

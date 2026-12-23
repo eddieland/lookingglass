@@ -21,10 +21,10 @@ me=release-sign.sh
 # shellcheck source=scripts/release-lib.sh
 . "$here/release-lib.sh"
 
-# The two things only Eddie can provide. Each failure is one line that says what to do.
+# The two things only the maintainer can provide. Each failure is one line that says what to do.
 check_key() {
   if [ -z "${MINISIGN_SECRET_KEY:-}" ] || [ -z "${MINISIGN_PASSWORD:-}" ]; then
-    die "no signing key, so nothing is published: Eddie adds the secrets MINISIGN_SECRET_KEY and" \
+    die "no signing key, so nothing is published: the maintainer adds the secrets MINISIGN_SECRET_KEY and" \
       "MINISIGN_PASSWORD to the 'release' environment, as design/release.md sets out"
   fi
   keys=$(release_keys)
