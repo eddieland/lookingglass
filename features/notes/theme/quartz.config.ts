@@ -6,10 +6,10 @@ import { toString } from "mdast-util-to-string"
 // lookingglass theme for Quartz v4.5.2. Copied over the pinned checkout's quartz.config.ts by features/notes/build.sh.
 // Build-time inputs arrive in the environment (this file is bundled by esbuild but run by Node, so process.env is
 // live):
-//   LG_NOTES_EXCLUDE   the EXCLUDE config key: space-separated paths relative to the vault ("digests/ .obsidian/ ...")
+//   LG_NOTES_EXCLUDE   the EXCLUDE config key: space-separated paths relative to the vault ("private/ .obsidian/ ...")
 //   LG_NOTES_BASE_URL  "<host>/notes" with no scheme. Only the path part matters; see baseUrl below.
 
-// "digests/" -> "digests": a path relative to the vault root. globby expands a directory to everything under it.
+// "private/" -> "private": a path relative to the vault root. globby expands a directory to everything under it.
 // Do not append "/**" here: globby then stats "<file>/**" for an excluded file and the build dies with ENOTDIR.
 const ignorePatterns = (process.env.LG_NOTES_EXCLUDE ?? "digests/ .obsidian/ .trash/ templates/")
   .split(/\s+/)

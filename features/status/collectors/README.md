@@ -27,8 +27,8 @@ A row that breaks a rule is left out and named in the build log.
 out of time, prints more than 64 KB or prints anything but one object with the four required keys becomes one
 `unknown` row with the reason `exit`, `timeout` or `bad_json`; the other rows are not affected.
 
-States, timestamps and counts only. A collector never prints text it read from mail, a digest, a note or any other
-file: it counts, or it picks a word from its own list.
+States, timestamps and counts only. A collector never prints text it read from a message, a note or any other file: it
+counts, or it picks a word from its own list.
 
 The environment holds the config keys, `LG_ROOT` and `LG_STATE`. Source `$LG_ROOT/lib/util.sh` for `lg_iso`,
 `lg_mtime`, `lg_disk` and the other helpers. Standard error goes to the build log, not to the page.

@@ -374,7 +374,7 @@ function newer(a, b) {
 
 // The root's health. Fail: the newest apply failed. Warn: the newest drift run found differences or did not
 // finish; nothing at all has run for two days; or no drift run has, whatever else did (a pull request's plan must
-// not keep "no drift" alive after the nightly drift job has stopped). Unknown: nothing has run at all.
+// not keep "no drift" alive after the scheduled drift job has stopped). Unknown: nothing has run at all.
 function rootHealth(runs, tfstate, now) {
   const pick = (kind) => {
     const r = runs.find((x) => x.kind === kind);

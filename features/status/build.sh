@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds /status into <outdir>: runs the collectors, each under a timeout, hands what they printed to aggregate.mjs
 # (which writes status.json) and renders the page shell next to it.
-# States, timestamps and counts only: never content from mail, digests or notes. aggregate.mjs enforces that.
+# States, timestamps and counts only: never content from messages, notes or other files. aggregate.mjs enforces that.
 set -eu
 
 [ $# -eq 1 ] || {

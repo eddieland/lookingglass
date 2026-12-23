@@ -39,8 +39,8 @@ rm -rf "$stage"
 mkdir -p "$stage"
 
 # Turn the excludes into find arguments: -name .git -o -ipath ./a -o -ipath ./b ...
-# -ipath takes a glob, so an exclude containing * ? or [ works as a pattern ("Daily?Notes" for a name with a
-# space). It ignores case on every filesystem: on a case-insensitive one "digests/" and "Digests/" are the same
+# -ipath takes a glob, so an exclude containing * ? or [ works as a pattern ("My?Notes" for a name with a
+# space). It ignores case on every filesystem: on a case-insensitive one "private/" and "Private/" are the same
 # folder, and elsewhere leaving out a same-named sibling is the safe side. lg_fingerprint builds the same test, so
 # the fingerprint covers exactly the files staged here.
 n=$#

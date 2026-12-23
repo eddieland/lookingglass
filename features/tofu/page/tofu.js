@@ -728,7 +728,7 @@
   }
 
   // An address as the steps of a tree: each module call, each key and the resource itself is one step, so
-  // `module.repo["a"].github_branch.x[0]` is `module.repo`, `["a"]`, `github_branch.x`, `[0]`. Written back with
+  // `module.app["a"].example_part.x[0]` is `module.app`, `["a"]`, `example_part.x`, `[0]`. Written back with
   // `spell`, the steps are the address again; one that is not (cut, or not an address at all) is one step.
   function steps(a) {
     var raw = [];
@@ -787,8 +787,8 @@
     }
     return spell(out) === a ? out : [a];
   }
-  // An address as its steps without keys, each with the keys that follow it: `module.repo["a"].x.y[0]` is
-  // [["module.repo", ['["a"]']], ["x.y", ["[0]"]]]. Resources whose steps are the same come from one block of the
+  // An address as its steps without keys, each with the keys that follow it: `module.app["a"].x.y[0]` is
+  // [["module.app", ['["a"]']], ["x.y", ["[0]"]]]. Resources whose steps are the same come from one block of the
   // configuration, and a large run is mostly many of those.
   function knots(a) {
     var out = [];
@@ -878,7 +878,7 @@
     return top;
   }
   // The text of a resource's link in a block: the keys that tell it from the block's other resources, without the
-  // brackets when there is one ("repo-a", 0), all of them when there are several, its whole address when none do.
+  // brackets when there is one ("item-a", 0), all of them when there are several, its whole address when none do.
   function keyLabel(x, k) {
     if (!k) return x.address;
     var one = /^\[([^\]]*)\]$/.exec(k);
@@ -988,10 +988,10 @@
   var KINDS_MOST = 6;
   // How a large run is laid out: groups by what happens (what goes away first), in each the blocks of
   // configuration in the order of their first resource, in each the kinds of change, the largest first ("All
-  // 133 change vulnerability_alerts" before the 7 that also change their description). A kind is a list of
+  // 12 change flag_a" before the 3 that also change their description). A kind is a list of
   // positions in r.resources; `other` marks the one that holds the rest when a block has too many kinds.
   // A block's steps for the tree: its steps without keys, and with each key that all its resources have, so that
-  // a block of one resource is its address, and one of `module.repo["a"]` alone sits under that. The keys that
+  // a block of one resource is its address, and one of `module.app["a"]` alone sits under that. The keys that
   // differ are each resource's own (`vary`), the text of its link.
   function shared(r, b) {
     var ks = b.ids.map(function (i) {

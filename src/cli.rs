@@ -518,7 +518,7 @@ fn uninstall(places: &Places, out: &mut dyn Write) -> u8 {
 }
 
 /// `lookingglass update check`: this binary's build, the latest release once it has passed the checks, and whether
-/// it is newer; or one JSON document. Reads no config: an admin account can run it too.
+/// it is newer; or one JSON document. Reads no config: any account can run it.
 fn update_check(json: bool, color: bool, out: &mut dyn Write) -> io::Result<u8> {
     use crate::update;
     let running = BuildInfo::current().build;
