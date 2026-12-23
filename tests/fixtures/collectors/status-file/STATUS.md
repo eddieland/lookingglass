@@ -5,9 +5,9 @@ items below must never appear there.
 
 ## Now
 
-- [ ] FIXTURE-SECRET-MARKER reply to the landlord
-- [ ] FIXTURE-SECRET-MARKER book the dentist
-- [x] FIXTURE-SECRET-MARKER renew the passport
+- [ ] FIXTURE-SECRET-MARKER the first open item
+- [ ] FIXTURE-SECRET-MARKER the second open item
+- [x] FIXTURE-SECRET-MARKER an item that is done
 
 ## Later
 

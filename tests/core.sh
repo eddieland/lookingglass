@@ -235,24 +235,24 @@ for shell in sh dash; do
   check "lg_timeout under set -e escalated to KILL in time ($shell)" test "$(($(lg_now) - t0))" -le 8
   check_fails "lg_timeout under set -e left nothing running ($shell)" pgrep -f 'sleep 311[56]'
 done
-mkdir -p "$T_TMP/fpv/Digests" "$T_TMP/fpv/keep"
+mkdir -p "$T_TMP/fpv/Private" "$T_TMP/fpv/keep"
 echo a >"$T_TMP/fpv/keep/a.md"
-echo b >"$T_TMP/fpv/Digests/b.md"
-fp1=$(lg_fingerprint "$T_TMP/fpv" digests/)
-echo more >"$T_TMP/fpv/Digests/c.md"
-is "$(lg_fingerprint "$T_TMP/fpv" digests/)" "$fp1" "lg_fingerprint: an exclude ignores case (Digests/ for digests/)"
+echo b >"$T_TMP/fpv/Private/b.md"
+fp1=$(lg_fingerprint "$T_TMP/fpv" private/)
+echo more >"$T_TMP/fpv/Private/c.md"
+is "$(lg_fingerprint "$T_TMP/fpv" private/)" "$fp1" "lg_fingerprint: an exclude ignores case (Private/ for private/)"
 echo more >"$T_TMP/fpv/keep/c.md"
 check_fails "lg_fingerprint: a change outside the excludes still shows" \
-  test "$(lg_fingerprint "$T_TMP/fpv" digests/)" = "$fp1"
+  test "$(lg_fingerprint "$T_TMP/fpv" private/)" = "$fp1"
 
-mkdir -p "$T_TMP/fp/notes" "$T_TMP/fp/digests" "$T_TMP/fp/.git"
+mkdir -p "$T_TMP/fp/notes" "$T_TMP/fp/private" "$T_TMP/fp/.git"
 echo a >"$T_TMP/fp/notes/a.md"
-fp1=$(lg_fingerprint "$T_TMP/fp" digests/)
-echo x >"$T_TMP/fp/digests/x.md"
+fp1=$(lg_fingerprint "$T_TMP/fp" private/)
+echo x >"$T_TMP/fp/private/x.md"
 echo x >"$T_TMP/fp/.git/x"
-is "$(lg_fingerprint "$T_TMP/fp" digests/)" "$fp1" "lg_fingerprint ignores excluded dirs and .git"
+is "$(lg_fingerprint "$T_TMP/fp" private/)" "$fp1" "lg_fingerprint ignores excluded dirs and .git"
 echo bb >"$T_TMP/fp/notes/b.md"
-check "lg_fingerprint sees a new file" test "$(lg_fingerprint "$T_TMP/fp" digests/)" != "$fp1"
+check "lg_fingerprint sees a new file" test "$(lg_fingerprint "$T_TMP/fp" private/)" != "$fp1"
 check_fails "lg_fingerprint fails for a missing dir" lg_fingerprint "$T_TMP/absent"
 
 is "$(lg_iso 0)" 1970-01-01T00:00:00Z "lg_iso prints ISO-8601 UTC"

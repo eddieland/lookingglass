@@ -236,9 +236,9 @@ window.LG_FIXTURES.fail = {
       "reason": "timeout"
     },
     {
-      "id": "svc_mail_digest",
+      "id": "svc_backup",
       "group": "services",
-      "label": "Mail digest",
+      "label": "Backup",
       "state": "ok",
       "value": "idle",
       "unit": null,
@@ -247,9 +247,9 @@ window.LG_FIXTURES.fail = {
       "reason": null
     },
     {
-      "id": "svc_ollama",
+      "id": "svc_media_server",
       "group": "services",
-      "label": "Ollama",
+      "label": "Media server",
       "state": "fail",
       "value": "stopped",
       "unit": null,
@@ -258,9 +258,9 @@ window.LG_FIXTURES.fail = {
       "reason": null
     },
     {
-      "id": "svc_news_digest",
+      "id": "svc_photo_sync",
       "group": "services",
-      "label": "News digest",
+      "label": "Photo sync",
       "state": "fail",
       "value": "failed",
       "unit": null,

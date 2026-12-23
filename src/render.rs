@@ -316,9 +316,9 @@ mod tests {
     #[test]
     fn values_are_escaped_and_the_bar_marks_the_current_page() {
         let (dir, page) = dir_with("<title>{{ site_title }}</title>\n{% include \"bar.html\" %}");
-        let out = render(&page, dir.path(), &values(r#"Eddie's <box> & "co""#, "/status")).expect("rendered");
+        let out = render(&page, dir.path(), &values(r#"Someone's <box> & "co""#, "/status")).expect("rendered");
         assert!(
-            out.contains("<title>Eddie&#39;s &lt;box&gt; &amp; &quot;co&quot;</title>"),
+            out.contains("<title>Someone&#39;s &lt;box&gt; &amp; &quot;co&quot;</title>"),
             "{out}"
         );
         assert!(

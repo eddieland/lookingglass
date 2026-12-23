@@ -17,7 +17,7 @@ export LG_ROOT
 . "$ROOT/lib/util.sh"
 
 t_tmpdir
-t_conf "SESSIONS_USERS=portal admin digest" "SESSIONS_NAMES=on"
+t_conf "SESSIONS_USERS=portal admin worker" "SESSIONS_NAMES=on"
 t_load_config
 
 # The sanitiser needs the pinned Node.
@@ -90,7 +90,7 @@ EOF
 chmod +x "$T_TMP/ps" "$T_TMP/id"
 
 # build OUTDIR [VAR=VALUE…]: run build.sh the way the core does, against the fixtures.
-# The feature's keys come from the environment t_load_config left above (SESSIONS_USERS="portal admin digest",
+# The feature's keys come from the environment t_load_config left above (SESSIONS_USERS="portal admin worker",
 # SESSIONS_NAMES=on). An argument NOKEYS=1 drops all three first, as a config that sets none of them would.
 build() {
   _out=$1
@@ -106,7 +106,7 @@ build() {
   env $_keys LG_FEATURE_NAME=sessions LG_FEATURE_META="$T_TMP/meta" \
     LG_SESSIONS_PS="$T_TMP/ps" LG_SESSIONS_ID="$T_TMP/id" \
     LG_SESSIONS_CLAUDE_DIR="$CLAUDE" LG_SESSIONS_NOW="$NOW" LG_TEST_PS="$FIX/ps-macos.txt" \
-    LG_TEST_IDS="portal:501 admin:502 digest:503" "$@" \
+    LG_TEST_IDS="portal:501 admin:502 worker:503" "$@" \
     "$FEATURE/build.sh" "$_out" >"$T_TMP/build.log" 2>&1
 }
 
@@ -117,8 +117,8 @@ registry() {
   "$LG_NODE" -e '
     const [file, pid, start, status, mark, uuid, ...extra] = process.argv.slice(1);
     const doc = {
-      pid: Number(pid), sessionId: uuid, cwd: "/home/portal/work/fixture-project", startedAt: 1797613225074,
-      procStart: start, version: "2.1.352", kind: "interactive", entrypoint: "cli",
+      pid: Number(pid), sessionId: uuid, cwd: "/home/portal/work/fixture-project", startedAt: 1797595200000,
+      procStart: start, version: "2.0.0", kind: "interactive", entrypoint: "cli",
       messagingSocketPath: "/home/portal/" + mark + ".sock", name: mark + " fixture session name",
       nameSource: "auto", status, updatedAt: 1797620100000, statusUpdatedAt: 1797620100000,
     };
@@ -135,8 +135,8 @@ registry 4300 "Fri Dec 18 18:50:00 2026" idle 'sessionId="00000000-0000-4000-800
 # The pid is right and the start is not: a file left behind by an earlier process with this pid.
 registry 4400 "Fri Dec 18 03:00:00 2026" busy
 # The key file next to a registry file must never be opened: one is a FIFO, which would hang a reader.
-printf '%s\n' "$MARK" >"$CLAUDE/sessions/4300.0c4885cc.key"
-mkfifo "$CLAUDE/sessions/4242.0c4885cc.key"
+printf '%s\n' "$MARK" >"$CLAUDE/sessions/4300.00000000.key"
+mkfifo "$CLAUDE/sessions/4242.00000000.key"
 
 # A transcript with the marker in every field that holds content (a tool call's id is one), a broken first line
 # and a 400 KB row.
@@ -238,7 +238,7 @@ eq "two-space JSON with a final newline" "$J" \
 eq "schema, time and interval" "$J" '[d.schema, d.generated_at, d.interval].join()' "1,$NOW,15"
 eq "both sources read" "$J" '[d.sources.ps, d.sources.registry].join()' "ok,ok"
 eq "one group per configured account, in config order" "$J" 'd.groups.map((x) => x.account + ":" + x.own).join()' \
-  "portal:true,admin:false,digest:false"
+  "portal:true,admin:false,worker:false"
 eq "sessions per group, oldest first" "$J" 'd.groups.map((x) => x.sessions.map((y) => y.pid).join("+")).join()' \
   "4242+4400+7001+4300,5100,5200"
 eq "counts" "$J" 'JSON.stringify(d.counts)' '{"sessions":6,"working":1,"idle":1,"unknown":4}'
@@ -256,8 +256,8 @@ eq "a login shell and a versioned interpreter keep their plain names" "$J" \
 eq "a node carries a name, three figures and its children, and nothing else" "$J" \
   'Object.keys(s(4242).tree.children[1]).join()' "exe,elapsed_s,cpu_pct,rss_kb,children"
 eq "elapsed, CPU and memory are read" "$J" \
-  '[s(4242).tree.elapsed_s, s(4242).tree.cpu_pct, s(4242).tree.rss_kb].join()' "25176,7.5,502880"
-eq "totals cover the whole tree" "$J" 'JSON.stringify(s(4242).totals)' '{"procs":8,"rss_kb":776600,"cpu_pct":23.6}'
+  '[s(4242).tree.elapsed_s, s(4242).tree.cpu_pct, s(4242).tree.rss_kb].join()' "25176,7.5,500000"
+eq "totals cover the whole tree" "$J" 'JSON.stringify(s(4242).totals)' '{"procs":8,"rss_kb":773720,"cpu_pct":23.6}'
 eq "a parent cycle ends: the session has its one child" "$J" \
   '[flat(s(7001).tree).join("+"), s(7001).totals.procs].join()' "claude+zsh,2"
 eq "headless is 'the root has no tty'" "$J" '[4242, 4300, 5100, 5200].map((p) => s(p).headless).join()' \
@@ -269,7 +269,7 @@ check_fails "no child pid is in the output" grep -Eq '6100[0-9]|6102[0-9]|6103[0
 # The join to the registry: pid and start.
 eq "busy in the registry, same pid and start: working" "$J" \
   '[s(4242).source, s(4242).activity, s(4242).activity_since, s(4242).kind, s(4242).version].join()' \
-  "registry,working,2026-12-18T18:55:00Z,interactive,2.1.352"
+  "registry,working,2026-12-18T18:55:00Z,interactive,2.0.0"
 eq "idle in the registry: idle; a kind off the list is 'other'" "$J" \
   '[s(4300).source, s(4300).activity, s(4300).kind].join()' "registry,idle,other"
 eq "a registry file for an earlier process with this pid is not used" "$J" \
@@ -464,9 +464,9 @@ check_fails "  and the name is nowhere in the output" grep -rq "fixture-project"
 eq "SESSIONS_USERS unset: this account alone" "$J" 'd.groups.map((x) => x.account + ":" + x.own).join()' "portal:true"
 # shellcheck disable=SC2016  # the $(id) is meant to arrive as text
 build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_INTERVAL=40 \
-  SESSIONS_USERS='digest,nobody-here portal ../etc $(id) digest'
+  SESSIONS_USERS='worker,nobody-here portal ../etc $(id) worker'
 eq "SESSIONS_USERS: config order, commas or blanks; unknown, malformed and repeated names are left out" "$J" \
-  'd.groups.map((x) => x.account + ":" + x.own + ":" + x.sessions.length).join()' "digest:false:1,portal:true:4"
+  'd.groups.map((x) => x.account + ":" + x.own + ":" + x.sessions.length).join()' "worker:false:1,portal:true:4"
 eq "SESSIONS_INTERVAL reaches the document" "$J" 'd.interval' 40
 check "an unknown account is named in the build log" grep -q "nobody-here" "$T_TMP/build.log"
 build "$T_TMP/out-conf" NOKEYS=1 LG_STATE="$T_TMP/state-conf" SESSIONS_INTERVAL=3
@@ -508,7 +508,7 @@ awk 'BEGIN {
   for (i = 1; i <= 12; i++) printf "%d %d 503 %s ttys002 /bin/sh\n", 4000 + i, 4000 + i - 1, t
 }' >"$T_TMP/ps-caps.txt"
 check "a build over every cap exits 0" build "$T_TMP/out-caps" NOKEYS=1 LG_STATE="$T_TMP/state-caps" \
-  LG_TEST_PS="$T_TMP/ps-caps.txt" SESSIONS_USERS="admin digest portal" \
+  LG_TEST_PS="$T_TMP/ps-caps.txt" SESSIONS_USERS="admin worker portal" \
   LG_SESSIONS_CLAUDE_DIR="$T_TMP/absent"
 eq "32 sessions at most, and the document says it was cut" "$J" \
   '[d.counts.sessions, d.truncated, g("portal").sessions.length].join()' "32,true,30"
@@ -525,7 +525,7 @@ J=$T_TMP/filtered.json
   const node = (exe, children) => ({ exe, elapsed_s: 5, cpu_pct: 1, rss_kb: 10, pid: 77, args: bad, children });
   const session = (over) => ({
     id: "a1b2c3d4", source: "registry", headless: false, kind: "interactive", activity: "working",
-    activity_since: "2026-12-18T18:00:00Z", started: "2026-12-18T12:00:00Z", pid: 4242, version: "2.1.352",
+    activity_since: "2026-12-18T18:00:00Z", started: "2026-12-18T12:00:00Z", pid: 4242, version: "2.0.0",
     project: "fixture-project", project_hash: "abcdef", branch_class: "default", model: "claude-fable-5-2",
     permission_mode: "plan", last_activity: "2026-12-18T18:59:00Z", current_tool: { name: "Bash", since: null },
     counts: { turns: 1, tool_calls: 2, subagents_total: 3, subagents_running: 0 },
@@ -583,7 +583,7 @@ eq "the counts are counted, not copied" "$J" 'JSON.stringify(d.counts)' \
   '{"sessions":4,"working":2,"idle":0,"unknown":2}'
 eq "a good session passes whole" "$J" \
   'Object.values(g("portal").sessions[0]).map((v) => (v && typeof v === "object" ? "*" : v)).join()' \
-  "a1b2c3d4,registry,false,interactive,working,2026-12-18T18:00:00Z,2026-12-18T12:00:00Z,4242,2.1.352,\
+  "a1b2c3d4,registry,false,interactive,working,2026-12-18T18:00:00Z,2026-12-18T12:00:00Z,4242,2.0.0,\
 fixture-project,abcdef,default,claude-fable-5-2,plan,2026-12-18T18:59:00Z,*,*,*,false,*"
 eq "a hostile session keeps its id and start, and every other field falls back" "$J" \
   'Object.values(g("portal").sessions[1]).slice(0, 17).map((v) => (v === null ? "-" : v)).join()' \

@@ -295,7 +295,7 @@ impl Shown {
     }
 }
 
-/// Whether `text` has the shape `2026-12-21T23:54:50Z`.
+/// Whether `text` has the shape `2026-12-18T14:00:00Z`.
 fn is_time(text: &str) -> bool {
     text.len() == 20
         && text.bytes().zip(b"dddd-dd-ddTdd:dd:ddZ").all(|(byte, shape)| {
@@ -338,11 +338,11 @@ mod tests {
         assert!(!text.contains("secret"), "the reason is for the log alone: {text}");
         fs::write(
             dir.path().join("update.state"),
-            "state=<b>\nchecked_at=/home/x\nlatest=x\napplied_at=2026-12-21T23:54:50Z\n",
+            "state=<b>\nchecked_at=/home/x\nlatest=x\napplied_at=2026-12-18T14:00:00Z\n",
         )
         .expect("written");
         let shown = Shown::read(dir.path());
         assert_eq!((shown.state, shown.checked_at, shown.latest), ("unknown", None, None));
-        assert_eq!(shown.applied_at.as_deref(), Some("2026-12-21T23:54:50Z"));
+        assert_eq!(shown.applied_at.as_deref(), Some("2026-12-18T14:00:00Z"));
     }
 }

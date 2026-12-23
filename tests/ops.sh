@@ -338,7 +338,7 @@ serve_json() {
     empty) echo '{}' ;;
     unix) _web "$2" "unix:$SOCK" ;;
     tcp) _web "$2" "http://127.0.0.1:18484" ;;
-    foreign) _web "$2" "http://127.0.0.1:9120" ;;
+    foreign) _web "$2" "http://127.0.0.1:9999" ;;
     funnel) _web "$2" "http://127.0.0.1:18484" ",\"AllowFunnel\":{\"$HOST:$2\":true}" ;;
   esac
 }
@@ -350,9 +350,9 @@ _status() {
 }
 ts_status() {
   case $1 in
-    running) _status "${2:-1.106.4}-t495fc46e0" Running '' "$HOST." true '{"https":null}' "[\"$HOST\"]" ;;
-    loggedout) _status 1.106.4 NeedsLogin https://login.tailscale.com/a/SECRETLOGINTOKEN '' false '{}' null ;;
-    nohttps) _status 1.106.4 Running '' "$HOST." true '{}' null ;;
+    running) _status "${2:-1.100.0}-t0123456789" Running '' "$HOST." true '{"https":null}' "[\"$HOST\"]" ;;
+    loggedout) _status 1.100.0 NeedsLogin https://login.tailscale.com/a/SECRETLOGINTOKEN '' false '{}' null ;;
+    nohttps) _status 1.100.0 Running '' "$HOST." true '{}' null ;;
   esac
 }
 # scene STATUS SERVE [ACCEPTED…]: reset the fakes to one situation, with the service loaded and running.
@@ -622,7 +622,7 @@ scene running foreign unix tcp off
 run debug service handler
 rc_is "a foreign handler on the port: refuse" 4
 calls_are "nothing was asked of tailscale"
-has "it names the handler" '/ -> proxy http://127.0.0.1:9120'
+has "it names the handler" '/ -> proxy http://127.0.0.1:9999'
 has "it suggests another port" 'TS_HTTPS_PORT'
 listen_is "state/listen untouched" none
 
@@ -733,7 +733,7 @@ scene running foreign off
 run uninstall
 rc_is "uninstall beside a foreign handler" 0
 calls_are "the foreign handler is not touched"
-check "it is still there" grep -q 9120 "$FAKE_DIR/serve.json"
+check "it is still there" grep -q 9999 "$FAKE_DIR/serve.json"
 
 scene running unix
 run uninstall
@@ -876,7 +876,7 @@ scene running foreign
 doctor_tcp
 rc_is "serve points elsewhere" 1
 has "it FAILs and names the handler" \
-  '^FAIL  tailscale serve port 443 does not point at lookingglass: / -> proxy http://127.0.0.1:9120'
+  '^FAIL  tailscale serve port 443 does not point at lookingglass: / -> proxy http://127.0.0.1:9999'
 scene running unix
 doctor_tcp
 rc_is "serve and backend disagree on the transport" 1

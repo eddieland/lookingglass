@@ -2,13 +2,13 @@
 
 Input for the `/tofu` feature's tests. The format is [features/tofu/SCHEMA.md](../../../features/tofu/SCHEMA.md).
 Every name here is invented: the root is `example-root`, its resources are `terraform_data` from a throwaway
-OpenTofu 1.13.11 root with state and plan encryption on, and nothing comes from a real repository. Two documents
+OpenTofu 1.13 root with state and plan encryption on, and nothing comes from a real repository. Two documents
 (`07` and `08`) are written by hand in the same shape, for cases that tofu cannot be made to produce at will.
 
 ## `drop/`: what the portal reads
 
-A drop directory as the real exporter wrote it (`ci/test/fixtures.sh` in the GitHub-settings repo, which runs
-`ci/export.sh` over the documents in `raw/` with fixed times). Point the collector at it.
+A drop directory as the reference exporter wrote it from the documents in `raw/`, with fixed times. Point the
+collector at it.
 
 | Run file in `drop/example-root/runs/` | What it is                                                                 |
 | ------------------------------------- | -------------------------------------------------------------------------- |

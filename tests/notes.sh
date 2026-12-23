@@ -431,7 +431,7 @@ out2=$T_TMP/out2
 # A title with markup in it: the bar must print it as text.
 titled_build() {
   (
-    SITE_TITLE='Eddie <b>box</b> & co'
+    SITE_TITLE='Someone <b>box</b> & co'
     export SITE_TITLE
     build "$@"
   )
@@ -482,7 +482,7 @@ check "a heading that differs from the front matter title is kept" \
 check "  no excluded name is anywhere on it" \
   absent '[Dd]igest|[Tt]emplates|obsidian|sneaky|outside|attachments|empty' "$out2/index.html"
 check "the bar prints SITE_TITLE as text" grep -qF \
-  '<a class="lg-title" href="/" data-router-ignore="true">Eddie &lt;b>box&lt;/b> &amp; co</a>' \
+  '<a class="lg-title" href="/" data-router-ignore="true">Someone &lt;b>box&lt;/b> &amp; co</a>' \
   "$out2/index.html"
 check "  and never as markup" absent '<b>box</b>' "$out2"
 check "a note that starts with // or is described by a URL does not stop the build" \
