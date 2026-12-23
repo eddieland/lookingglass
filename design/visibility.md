@@ -34,7 +34,8 @@ What shapes the design, from a read-only look at a machine that runs Claude Code
   a key file that must never be opened.
 - **Detached children cannot be traced back** to the session that started them.
 - **Not verified:** the registry's shape under the portal account, and whether headless runs or runs started by
-  another program write a registry file at all. Nothing separates "idle, done" from "idle, waiting for an answer".
+  another program write a registry file at all. Nothing seen then separated "idle, done" from "idle, waiting for an
+  answer".
 
 ## The recommended design
 
@@ -60,7 +61,7 @@ checked against `^[a-f0-9]{8}$` in the browser and is never a file name or a sel
 3. **Freshness.** "Updated 6 s ago · 14:02".
 4. **One group per account,** in the order the config lists them, never re-sorted. Each session is a link row, 44px
    at least, the whole row the link:
-   - "Interactive session" or "Headless run", the id in the code face, and a neutral tag: `working` or `idle`.
+   - "Interactive session" or "Headless run", the id in the code face, and a neutral tag: `working`, `waiting` or `idle`.
    - "5 processes · 412 MB · 7 % CPU", then "started 2 h ago".
    - With names on (pull request 4) the project name replaces the first line's wording.
 5. **Notice** under a group the portal cannot read: "Processes only. Status is not available for this account."
@@ -97,7 +98,7 @@ Activity is its own closed list, shown as a grey tag with no state colour. The f
 | `idle`    | The same file says `idle`. Shown with "idle for …" from the file's status time                              |
 | `unknown` | The process exists but no registry file is readable or it failed the start check. Shown as no tag           |
 | `ended`   | The (account, pid, start) key was in the last build and is not in this one. Kept 24 h, newest 50            |
-| `waiting` | Not shown. Nothing found says a session is waiting for an answer; the spike looks once more                 |
+| `waiting` | The same file says `waiting`: the session waits for an answer. Only that exact word counts                  |
 
 - Activity is never guessed from child processes. A session the portal cannot read has no tag, not a clever one.
 - There is no "stuck" verdict. From pull request 3 the page states the facts ("working · last write 23 min ago") and
@@ -119,7 +120,7 @@ Activity is its own closed list, shown as a grey tag with no state colour. The f
 ```json
 { "schema": 1, "generated_at": "2026-12-18T14:03:00Z", "interval": 15,
   "sources": { "ps": "ok", "registry": "ok" },
-  "counts": { "sessions": 3, "working": 1, "idle": 1, "unknown": 1 },
+  "counts": { "sessions": 3, "working": 1, "waiting": 0, "idle": 1, "unknown": 1 },
   "groups": [ { "account": "<account>", "own": true, "sessions": [ {
     "id": "a1b2c3d4", "source": "registry", "headless": false, "kind": "interactive",
     "activity": "working", "activity_since": "<ISO>", "started": "<ISO>", "pid": 4242, "version": "1.2.3",
@@ -428,9 +429,10 @@ the text above, this list wins.
 - **The start time in it is text,** `procStart`, written the way `ps -o lstart` prints a start in UTC ("Fri Dec 18
   12:00:00 2026"). So the collector runs `ps` under `TZ=UTC0`, and the join is: same pid, and both texts parse to
   the same second. A file whose start is missing, unreadable or different is not used.
-- **Eight keys are read.** `pid` and `procStart` for the join. `status` (`busy` is `working`, `idle` is `idle`, any
-  other word is no tag), `statusUpdatedAt`, `kind` and `version` go through the policy. `cwd` and `sessionId` are
-  read and never copied: they locate the transcript, and `cwd` gives the folder's basename and the project hash.
+- **Eight keys are read.** `pid` and `procStart` for the join. `status` (`busy` is `working`, `waiting` and `idle`
+  are themselves, any other word is no tag), `statusUpdatedAt`, `kind` and `version` go through the policy. `cwd`
+  and `sessionId` are read and never copied: they locate the transcript, and `cwd` gives the folder's basename and
+  the project hash.
 - **Transcripts** are `~/.claude/projects/<the working directory, every character outside A-Z a-z 0-9 as "-">/`
   `<session id>.jsonl`. Subagent transcripts are `agent-*.jsonl` files under `<session id>/subagents/`, some of
   them nested in workflow folders, so they are counted down to four levels.
@@ -497,6 +499,13 @@ the text above, this list wins.
   checks listed the features by name and now count them), `README.md`, `lookingglass.conf.example` and this note.
   No file under `lib/` or `site/` changed.
 
+**Added since: `waiting`, and the counts on the status page.** Claude Code documents three words for a session's
+status, `busy`, `waiting` and `idle`, in the output of `claude agents --json`. That the registry file uses the same
+word is assumed, not confirmed; if it does not, such a session has no tag, as before. The file's note of what it waits
+for is not read. Each build also writes `sessions/summary.json` in the private state directory: the document's
+`counts`, how many sessions ended in the last 24 h (50 at most, as in the list), and two times. It is what `agents` in
+`/status.json` is made of ([plan.md](plan.md)). A build that could not read the process table leaves it alone.
+
 **Tests that differ.** The "wrong owner" case needs a second account, so it is not tested; the owner check shares
 its code path with the link-count check, which is. The leak test copies the pinned Node to the name `claude`
 (macOS kills a copy of one of its own tools) and starts it with no parent, because under a real session it would
@@ -504,8 +513,8 @@ be that session's child and not a session.
 
 **Still not verified.** The code path as the real portal account; whether headless runs and runs started by
 another program write a registry file (if not, they show a tree and no tag); what `procStart` holds on Linux (if it
-is not the `lstart` text, sessions there show no tag); what a session's `status` reads while it waits for an
-answer; and the size of the scheduler's log at one line per 15 s build.
+is not the `lstart` text, sessions there show no tag); that a session's `status` reads `waiting` while it waits for
+an answer; and the size of the scheduler's log at one line per 15 s build.
 
 ## `/api/v1` and the access log
 

@@ -123,5 +123,15 @@
       "count_unit": "pages",
       "reason": "exit"
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 4,
+    "working": 1,
+    "waiting": 2,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 7,
+    "last_activity": "2026-12-18T14:02:25Z",
+    "at": "2026-12-18T14:02:50Z"
+  }
 }

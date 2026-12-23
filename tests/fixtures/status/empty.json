@@ -11,5 +11,6 @@
     "unknown": 0
   },
   "checks": [],
-  "features": []
+  "features": [],
+  "agents": null
 }

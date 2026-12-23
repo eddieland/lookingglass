@@ -10,9 +10,10 @@
   var JSON_URL = "/sessions/sessions.json";
   var DETAIL_URL = "/sessions/session?id=";
   var WORD = { ok: "OK", unknown: "Unknown", stale: "Stale" };
-  var ACTIVITY = { working: "working", idle: "idle", ended: "ended" };
+  var ACTIVITY = { working: "working", waiting: "waiting", idle: "idle", ended: "ended" };
   // What the tag reads once the data is stale: the last thing known, said as the past.
-  var ACTIVITY_WAS = { working: "was working", idle: "was idle", ended: "ended" };
+  var ACTIVITY_WAS = { working: "was working", waiting: "was waiting", idle: "was idle", ended: "ended" };
+  var SHOWN = ["working", "waiting", "idle"]; // what a live session may be; any other word is no tag
   var KIND = { interactive: "Interactive", background: "Background", other: "Other" };
   var MODE = {
     default: "default",
@@ -173,7 +174,7 @@
       id: s.id,
       headless: s.headless === true,
       kind: Object.prototype.hasOwnProperty.call(KIND, s.kind) ? s.kind : null,
-      activity: s.activity === "working" || s.activity === "idle" ? s.activity : "unknown",
+      activity: SHOWN.indexOf(s.activity) >= 0 ? s.activity : "unknown",
       activity_since: text(s.activity_since),
       started: text(s.started),
       pid: typeof s.pid === "number" && isFinite(s.pid) ? s.pid : null,
@@ -217,11 +218,13 @@
     });
     var n = 0;
     var working = 0;
+    var waiting = 0;
     var known = 0;
     groups.forEach(function (g) {
       g.sessions.forEach(function (s) {
         n += 1;
         if (s.activity === "working") working += 1;
+        if (s.activity === "waiting") waiting += 1;
         if (s.activity !== "unknown") known += 1;
       });
     });
@@ -233,6 +236,7 @@
       truncated: d.truncated === true,
       n: n,
       working: working,
+      waiting: waiting,
       known: known,
       groups: groups,
       ended: list(d.ended)
@@ -384,7 +388,8 @@
     if (data.n === 0) return "No Claude sessions are running";
     var s = data.n + plural(data.n, " session", " sessions");
     if (!data.known) return s;
-    return s + ", " + (data.working ? data.working : "none") + " working";
+    s += ", " + (data.working ? data.working : "none") + " working";
+    return data.waiting ? s + ", " + data.waiting + " waiting" : s;
   }
 
   function row(href, name, id, v, t, activity, cls) {
@@ -545,6 +550,7 @@
         ]) + asOf()
       );
     }
+    if (s.activity === "waiting") return (stale ? "Was waiting" : "Waiting") + " for an answer" + length + asOf();
     if (s.activity === "idle") return (stale ? "Was idle" : "Idle") + length + asOf();
     return (
       "Running for " +
