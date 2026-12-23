@@ -38,7 +38,7 @@ while IFS= read -r path; do
     lookingglass | install.sh | .nvmrc) shell=true ;;
     features/* | service/* | auth/*) shell=true ;;
     # Neither: documents no test reads, agent instructions, and the configuration of the lint alone.
-    README.md | AGENTS.md | CLAUDE.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;
+    README.md | AGENTS.md | SPEC.md | PRODUCT.md | LICENSE* | design/* | .claude/*) ;;
     .github/dependabot.yml | .rumdl.toml | .editorconfig | .editorconfig-checker.json) ;;
     # Neither: the release scripts. CI's release-scripts job checks them, and it always runs.
     scripts/minisign.sh | scripts/release-*.sh) ;;

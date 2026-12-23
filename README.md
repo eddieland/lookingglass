@@ -148,7 +148,7 @@ make check   # the lint, then every shell suite against the checkout's own binar
 ```
 
 It needs make, uv, rustup and, on the first run, the network. One suite alone: `make test` once, then
-`tests/core.sh`, for example; `LG_TEST_BIN` names another binary to test.
+`sh tests/core.sh`, for example; `LG_TEST_BIN` names another binary to test.
 
 ## Develop the binary
 
