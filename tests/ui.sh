@@ -134,6 +134,9 @@ check "landing: the title links home" has "$index" '<a class="lg-title" href="/"
 check "landing: the <title> is escaped" has "$index" '<title>&lt;b&gt;&amp;&quot;x</title>'
 check "landing: a <noscript> notice links status.json" sh -c '
   sed -n "/<noscript>/,/<\/noscript>/p" "$1" | grep -qF "href=\"/status.json\""' sh "$index"
+# The block under the verdict is drawn by status.js; an empty one takes no room, with JavaScript off or an old copy.
+check "landing: the glance block is empty, and lists three rows at most" has "$index" \
+  '<div class="lg-glance" id="lg-glance" data-lg-max="3"></div>'
 check "landing: the verdict is a polite live region" has "$index" \
   'class="lg-verdict" data-state="loading" aria-live="polite"'
 
@@ -150,6 +153,8 @@ is "status page: only one link is current" "$(count "$page" 'aria-current')" 1
 check "status page: the interval is filled in" has "$page" '<span class="lg-interval">45</span>'
 check "status page: no template token is left" lacks "$page" '@LG_'
 check "status page: has the container the rows are drawn into" has "$page" 'id="lg-groups"'
+check "status page: the glance block is empty, and lists every row" has "$page" \
+  '<div class="lg-glance" id="lg-glance"></div>'
 check "status page: a <noscript> notice links status.json" sh -c '
   sed -n "/<noscript>/,/<\/noscript>/p" "$1" | grep -qF "href=\"/status.json\""' sh "$page"
 
@@ -267,7 +272,7 @@ schema() {
     const states = ["ok", "warn", "fail", "unknown"];
     const reason = (x) => /^[a-z_]{1,24}$/.test(x);
 
-    keys(d, ["schema", "generated_at", "interval", "host", "state", "counts", "checks", "features"], "top");
+    keys(d, ["schema", "generated_at", "interval", "host", "state", "counts", "checks", "features", "agents"], "top");
     want(d.schema === 1, "schema is 1");
     want(iso(d.generated_at), "generated_at");
     want(Number.isInteger(d.interval) && d.interval > 0, "interval");
@@ -304,6 +309,15 @@ schema() {
       want(orNull(f.reason, reason), at + ": reason");
     }
 
+    if (d.agents !== null) {
+      const counts = ["working", "waiting", "idle", "unknown"];
+      const all = ["sessions", ...counts, "ended_24h"];
+      keys(d.agents, [...all, "last_activity", "at"], "agents");
+      all.forEach((k) => want(Number.isInteger(d.agents[k]) && d.agents[k] >= 0, "agents." + k));
+      want(counts.reduce((n, k) => n + d.agents[k], 0) === d.agents.sessions, "agents: the parts make the whole");
+      want(orNull(d.agents.last_activity, iso) && iso(d.agents.at), "agents: times");
+    }
+
     // The counts and the roll-up are what the aggregator would write (worst state: fail, unknown, warn, ok).
     const all = [...d.checks, ...d.features].map((x) => x.state);
     const n = (s) => all.filter((x) => x === s).length;
@@ -316,6 +330,8 @@ schema() {
     want(d.state === says, name + ".json has state " + says);
     if (name === "empty") want(all.length === 0, "empty.json has no rows");
     else want(all.length > 0, name + ".json has rows");
+    if (name === "fail") want(d.agents.waiting > 0, "fail.json has a session that waits");
+    if (name === "unknown") want(d.agents === null, "unknown.json has no agents");
     if (name === "stale") want(Date.now() - Date.parse(d.generated_at) > 3 * d.interval * 1000, "stale.json is old");
     const fresh = (f) => f.built_at === null && f.count === null && f.reason === "not_built";
     if (name === "unknown") want(d.features.some(fresh), "unknown.json has a never-built feature");
@@ -330,6 +346,8 @@ done
 fresh_reserved() {
   awk '/^\.lg-fresh \{/ { on = 1 } on && /min-height/ { found = 1 } on && /^}/ { on = 0 } END { exit !found }' "$1"
 }
+check "lg.css gives an empty glance block no room" sh -c '
+  grep -A1 -F ".lg-glance:empty {" "$1" | grep -qF "display: none;"' sh "$ROOT/site/assets/lg.css"
 check "lg.css reserves the freshness line while loading" fresh_reserved "$ROOT/site/assets/lg.css"
 check "service/README.md renders nothing into the shared /tmp" sh -c '! grep -q "/tmp/" "$1"' \
   sh "$ROOT/service/README.md"

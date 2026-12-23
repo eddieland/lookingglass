@@ -90,5 +90,15 @@
       "count_unit": "pages",
       "reason": null
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 3,
+    "working": 2,
+    "waiting": 0,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 4,
+    "last_activity": "2026-12-01T08:59:40Z",
+    "at": "2026-12-01T08:59:50Z"
+  }
 }

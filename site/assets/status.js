@@ -22,6 +22,9 @@
     ["portal", "Portal"],
     ["optional", "Optional"],
   ];
+  var WORST_FIRST = ["fail", "unknown", "warn"];
+  var AGENTS_URL = "/sessions";
+  var ENDED_CAP = 50; // the sessions build keeps no more ended sessions than this
   var FETCH_TIMEOUT = 10000;
   var TICK = 10000;
 
@@ -156,12 +159,14 @@
     var out = data.checks.map(function (c) {
       var at = when(c.at);
       var lastOk = ms(c.last_ok_at);
+      var fine = lastOk == null ? "" : "last OK " + age(lastOk);
       return {
         group: c.group,
         label: c.label,
         state: c.state,
         v: join([c.reason ? reason(c.reason) : "", measure(c)]),
-        t: at || (c.state !== "ok" && lastOk != null ? "last OK " + age(lastOk) : ""),
+        t: at || (c.state !== "ok" ? fine : ""),
+        since: fine,
       };
     });
     data.features.forEach(function (f) {
@@ -171,9 +176,21 @@
         state: f.state,
         v: featureValue(f),
         t: built(f),
+        since: built(f),
       });
     });
     return out;
+  }
+  function checkRow(name, v, t, state) {
+    var li = el("li", "lg-check");
+    var n = el("span", "n");
+    var m = el("span", "m");
+    n.append(name);
+    if (v) m.append(el("span", "v", v));
+    if (t) m.append(el("span", "t", t));
+    li.append(n, m);
+    if (state) li.append(badge(null, state));
+    return li;
   }
 
   function sentence(state) {
@@ -236,6 +253,99 @@
     n.hidden = !stale;
   }
 
+  function link(href, cls, text) {
+    var a = el("a", cls, text);
+    a.href = href;
+    return a;
+  }
+
+  // What needs a look, worst first: every check and build that is not OK, then the sessions waiting for an answer.
+  function needs() {
+    var list = [];
+    var all = rows();
+    WORST_FIRST.forEach(function (state) {
+      all.forEach(function (r) {
+        if (shown(r.state) === state) list.push(checkRow(r.label, r.v, r.since, state));
+      });
+    });
+    var n = data.agents ? data.agents.waiting : 0;
+    if (n) {
+      var v = n + plural(n, " session needs", " sessions need") + " an answer";
+      list.push(checkRow(link(AGENTS_URL, "", "Agents waiting"), v));
+    }
+    return list;
+  }
+
+  // One line on the agent sessions, and the link to them. Stale counts carry their time.
+  function agentsLine() {
+    var g = data.agents;
+    var known = g.working + g.waiting + g.idle;
+    var parts = ["working", "waiting", "idle", "unknown"]
+      .filter(function (k) {
+        return g[k];
+      })
+      .map(function (k) {
+        return g[k] + " " + k;
+      });
+    var last = ms(g.last_activity);
+    var a = link(AGENTS_URL, "lg-agents");
+    // On a phone the line wraps between two facts, not inside one.
+    var whole = function (s) {
+      return s.replace(/ /g, "\u00a0");
+    };
+    var text = el("span");
+    text.append(
+      el("span", "n", "Agents"),
+      " " +
+        join([
+          !g.sessions
+            ? "none running"
+            : known
+              ? parts.join(", ")
+              : g.sessions + plural(g.sessions, " session", " sessions"),
+          g.ended_24h ? whole(g.ended_24h + (g.ended_24h >= ENDED_CAP ? " or more" : "") + " ended in 24 h") : "",
+          whole(isStale() ? "as of " + clock(ms(g.at)) : last == null ? "" : "last active " + age(last)),
+        ]),
+    );
+    a.append(text);
+    return a;
+  }
+
+  // The block under the verdict. Stale data makes no claim about what needs a look: the verdict speaks for it.
+  function glance() {
+    var root = $("#lg-glance");
+    if (!root) return;
+    var next = root.cloneNode(false);
+    if (data || failed) next.removeAttribute("data-state");
+    else next.dataset.state = "loading";
+    if (data && !isStale()) {
+      var list = needs();
+      var max = Number(root.dataset.lgMax) || list.length;
+      if (list.length) {
+        var sec = el("section", "lg-group");
+        var ul = el("ul", "lg-list");
+        ul.append.apply(ul, list.slice(0, max));
+        if (list.length > max) ul.append(checkRow(link("/status", "", "and " + (list.length - max) + " more")));
+        sec.append(el("h2", null, "Needs you"), ul);
+        next.append(sec);
+      } else if (total()) {
+        next.append(el("p", "lg-quiet", "Nothing needs you"));
+      }
+    }
+    if (data && data.agents) next.append(agentsLine());
+    // Swapped in only when it differs, and the keyboard keeps its place on a link that is still there.
+    if (next.isEqualNode(root)) return;
+    var active = document.activeElement;
+    var href = root.contains(active) ? active.getAttribute("href") : null;
+    root.replaceWith(next);
+    if (!href) return;
+    Array.prototype.some.call(next.querySelectorAll("a"), function (a) {
+      if (a.getAttribute("href") !== href) return false;
+      a.focus({ preventScroll: true });
+      return true;
+    });
+  }
+
   function groups() {
     var root = $("#lg-groups");
     if (!root || !data) return;
@@ -250,12 +360,7 @@
       var ul = el("ul", "lg-list");
       sec.append(el("h2", null, g[1]), ul);
       mine.forEach(function (r) {
-        var li = el("li", "lg-check");
-        var m = el("span", "m");
-        if (r.v) m.append(el("span", "v", r.v));
-        if (r.t) m.append(el("span", "t", r.t));
-        li.append(el("span", "n", r.label), m, badge(null, shown(r.state)));
-        ul.append(li);
+        ul.append(checkRow(r.label, r.v, r.t, shown(r.state)));
       });
       frag.append(sec);
     });
@@ -326,6 +431,7 @@
   function render() {
     verdict();
     notice();
+    glance();
     groups();
     cards();
     meta();
@@ -333,6 +439,16 @@
 
   function isObject(x) {
     return x !== null && typeof x === "object" && !Array.isArray(x);
+  }
+  // The agents' counts, or null: a status.json from before they were there has none.
+  function cleanAgents(g) {
+    if (!isObject(g) || ms(g.at) == null) return null;
+    var out = { at: g.at, last_activity: ms(g.last_activity) == null ? null : g.last_activity };
+    var whole = ["sessions", "working", "waiting", "idle", "unknown", "ended_24h"].every(function (k) {
+      out[k] = g[k];
+      return typeof g[k] === "number" && isFinite(g[k]) && g[k] >= 0;
+    });
+    return whole ? out : null;
   }
   // Keeps what the page can draw and repairs the rest, so one odd field never blanks the page.
   // Returns null when the document is not a status.json at all.
@@ -381,6 +497,7 @@
           reason: text(f.reason),
         };
       }),
+      agents: cleanAgents(d.agents),
     };
   }
 

@@ -100,8 +100,8 @@
     <main class="g-page">
       <h1>lookingglass components</h1>
       <p>
-        Seven components: bar, verdict, badge, freshness, check row, feature card, notice. Each state below is the
-        shipped stylesheet and script with a fixture in place of <code>/status.json</code>.
+        Eight components: bar, verdict, badge, freshness, glance, check row, feature card, notice. Each state below is
+        the shipped stylesheet and script with a fixture in place of <code>/status.json</code>.
       </p>
 
       <h2>Badge</h2>
@@ -240,6 +240,42 @@
         </section>
       </div>
 
+      <h2>Glance</h2>
+      <p>Under the verdict: what needs a look, or the quiet line, then one line on the agents.</p>
+      <div class="g-box g-pad">
+        <div class="lg-glance">
+          <section class="lg-group">
+            <h2>Needs you</h2>
+            <ul class="lg-list">
+              <li class="lg-check">
+                <span class="n">Tailscale</span
+                ><span class="m"><span class="v">Timed out</span><span class="t">last OK 3 min ago</span></span
+                ><span class="lg-badge" data-state="unknown">Unknown</span>
+              </li>
+              <li class="lg-check">
+                <span class="n"><a href="#">Agents waiting</a></span
+                ><span class="m"><span class="v">1 session needs an answer</span></span>
+              </li>
+              <li class="lg-check">
+                <span class="n"><a href="#">and 2 more</a></span
+                ><span class="m"></span>
+              </li>
+            </ul>
+          </section>
+          <a class="lg-agents" href="#"
+            ><span
+              ><span class="n">Agents</span> 1 working, 1 waiting · 7 ended in 24 h · last active 40 s ago</span
+            ></a
+          >
+        </div>
+        <div class="lg-glance">
+          <p class="lg-quiet">Nothing needs you</p>
+          <a class="lg-agents" href="#"
+            ><span><span class="n">Agents</span> none running · 4 ended in 24 h · last active 2 h ago</span></a
+          >
+        </div>
+      </div>
+
       <h2>Feature cards</h2>
       <p>Each state, and a card with no status entry (no badge, an empty fact line).</p>
       <div class="g-box g-pad">
@@ -323,7 +359,7 @@
       </section>
       <section class="g-case" id="warn">
         <h3>Warning</h3>
-        <p>warn.json: the vault sync is behind.</p>
+        <p>warn.json: the vault sync is behind, and an agent session waits for an answer.</p>
         <div class="g-frames">
           <iframe class="g-frame" title="Landing page: Warning" src="landing.html?state=warn"></iframe>
           <iframe class="g-frame" title="Status page: Warning" src="status.html?state=warn"></iframe>
@@ -331,7 +367,10 @@
       </section>
       <section class="g-case" id="fail">
         <h3>Failing</h3>
-        <p>fail.json: a failed build keeps its row and its last good build; one collector timed out.</p>
+        <p>
+          fail.json: a failed build keeps its row and its last good build; one collector timed out; two agent sessions
+          wait.
+        </p>
         <div class="g-frames">
           <iframe class="g-frame" title="Landing page: Failing" src="landing.html?state=fail"></iframe>
           <iframe class="g-frame" title="Status page: Failing" src="status.html?state=fail"></iframe>
