@@ -75,7 +75,7 @@ is also how a config change takes effect; `restart` does too, with a gap, and re
 | `WATCH_FILE` | empty | The status file of a separate health watch, for one row on `/status`: when it last ran, how many problems it sees, and whether it can send alerts |
 | `VAULT_SYNC_WARN_HOURS` | `24` | `vault-git` warns when the vault's last fetch or commit is older |
 | `STATUS_FILE` | empty | For `status-file`: a Markdown file whose open `- [ ]` items are counted |
-| `SESSIONS_USERS` | the service's own account | Local accounts whose Claude sessions `/sessions` lists, space-separated, in page order. Only the service's own account shows working or idle and the facts below; any other shows processes only |
+| `SESSIONS_USERS` | the service's own account | Local accounts whose Claude sessions `/sessions` lists, space-separated, in page order. Only the service's own account shows working, waiting or idle and the facts below; any other shows processes only |
 | `SESSIONS_NAMES` | `off` | `on` titles the service account's sessions with their project folder's name and shows the branch class; otherwise rows read "Interactive session" |
 | `SESSIONS_INTERVAL` | `15` | Seconds between `sessions.json` refreshes, 10 at least |
 | `TOFU_DROP_DIR` | empty | The directory an exporter writes OpenTofu summaries into, one subdirectory per root. Empty: there is no `/tofu`. Restart after setting it |

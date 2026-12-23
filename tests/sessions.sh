@@ -241,7 +241,7 @@ eq "one group per configured account, in config order" "$J" 'd.groups.map((x) =>
   "portal:true,admin:false,worker:false"
 eq "sessions per group, oldest first" "$J" 'd.groups.map((x) => x.sessions.map((y) => y.pid).join("+")).join()' \
   "4242+4400+7001+4300,5100,5200"
-eq "counts" "$J" 'JSON.stringify(d.counts)' '{"sessions":6,"working":1,"idle":1,"unknown":4}'
+eq "counts" "$J" 'JSON.stringify(d.counts)' '{"sessions":6,"working":1,"waiting":0,"idle":1,"unknown":4}'
 eq "an account that is not listed is dropped" "$J" 'JSON.stringify(s(5300))' '{}'
 eq "the desktop app is not a session" "$J" 'JSON.stringify(s(5400))' '{}'
 eq "a claude under a claude is a child, not a session" "$J" 'JSON.stringify(s(61006))' '{}'
@@ -306,6 +306,26 @@ case $(ls -ld "$LG_STATE/sessions") in
 esac
 check "the salt is 32 hex" grep -Eq '^[a-f0-9]{32}$' "$LG_STATE/sessions/salt"
 
+# ---- the counts for the status page ----
+SUM=$LG_STATE/sessions/summary.json
+eq_sum() {
+  _got=$("$LG_NODE" -e 'const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    process.stdout.write(String(eval(process.argv[2])))' "$SUM" "$2" 2>&1)
+  is "$1" "$_got" "$3"
+}
+eq_sum "summary.json: counts and two times, and no other key" 'Object.keys(d).join()' \
+  "schema,at,sessions,working,waiting,idle,unknown,ended_24h,last_activity"
+eq_sum "  the counts are those of sessions.json" \
+  '[d.at, d.sessions, d.working, d.waiting, d.idle, d.unknown, d.ended_24h].join()' "$NOW,6,1,0,1,4,0"
+# The transcript was written just now, long after this build's own clock, so its time is held to the build's.
+eq_sum "  the last activity is never after the build" 'd.last_activity' "$NOW"
+check_fails "  no account, folder name, id, model or tool is in it" \
+  grep -Eq "portal|admin|fixture-project|$(q "$J" 's(4242).id')|claude|Bash|/" "$SUM"
+case $(ls -l "$SUM") in
+  -rw-------*) ok "  the file is private" ;;
+  *) fail "  the file is private" ;;
+esac
+
 # ---- a second build: stable ids, the cache, the ended list ----
 ID_4242=$(q "$J" 's(4242).id')
 ID_4300=$(q "$J" 's(4300).id')
@@ -330,7 +350,9 @@ eq "a session that is gone is in the ended list, with when it was last seen and 
 eq "a reused pid is a new session, and the old one has ended" "$J" \
   '[s(4400).id !== "'"$ID_4400"'", d.ended.some((x) => x.id === "'"$ID_4400"'"), d.ended.length].join()' \
   "true,true,2"
-eq "counts follow" "$J" 'JSON.stringify(d.counts)' '{"sessions":5,"working":1,"idle":0,"unknown":4}'
+eq "counts follow" "$J" 'JSON.stringify(d.counts)' '{"sessions":5,"working":1,"waiting":0,"idle":0,"unknown":4}'
+eq_sum "summary.json follows: the ended ones are counted" '[d.at, d.sessions, d.ended_24h].join()' \
+  "2026-12-18T19:15:00Z,5,2"
 check "still nothing that must not leave" clean "$T_TMP/out2" "$LG_STATE/sessions"
 
 # A failing or slow ps: valid JSON, exit 0, and nothing is said to have ended.
@@ -339,6 +361,8 @@ check "a failing ps still builds (exit 0)" build "$T_TMP/out3" LG_TEST_PS=fail L
 eq "ps failed: the source says so, no session is listed, the ended list stays" "$J" \
   '[d.sources.ps, d.counts.sessions, d.groups.map((x) => x.sessions.length).join("+"), d.ended.length].join()' \
   "failed,0,0+0+0,2"
+eq_sum "  the summary is left as it was, to grow old: no count is made up" '[d.at, d.sessions].join()' \
+  "2026-12-18T19:15:00Z,5"
 check "the build log says that ps failed, and with what status" grep -q "could not be read (status 1, " \
   "$T_TMP/build.log"
 check_fails "  and none of what ps printed: error text can carry a path" grep -q "$MARK" "$T_TMP/build.log"
@@ -384,6 +408,41 @@ is "a start one second off the registry's, from the first sighting on: the same 
 build "$T_TMP/out-jitter" LG_STATE="$T_TMP/state-jitter3" LG_TEST_PS="$T_TMP/ps-j3.txt"
 eq "a start three seconds off is another process: not joined" "$J" '[s(4242).source, s(4242).activity].join()' \
   "ps,unknown"
+
+# ---- a session that waits for an answer ----
+rm -rf "$T_TMP/c-wait"
+mkdir -p "$T_TMP/c-wait"
+cp -R "$CLAUDE/sessions" "$T_TMP/c-wait/sessions" 2>/dev/null
+rm -f "$T_TMP/c-wait/sessions"/*.key
+chmod 700 "$T_TMP/c-wait/sessions"
+SUM=$T_TMP/state-wait/sessions/summary.json
+J=$T_TMP/out-wait/sessions.json
+# wait_status WORD: a build in which the registry gives WORD, and what it waits for, as the status of 4242.
+wait_status() {
+  "$LG_NODE" -e '
+    const [from, to, status, mark] = process.argv.slice(1);
+    const d = JSON.parse(require("fs").readFileSync(from, "utf8"));
+    require("fs").writeFileSync(to, JSON.stringify({ ...d, status, waitingFor: mark }));
+  ' "$CLAUDE/sessions/4242.json" "$T_TMP/c-wait/sessions/4242.json" "$1" "$MARK"
+  build "$T_TMP/out-wait" LG_SESSIONS_CLAUDE_DIR="$T_TMP/c-wait" LG_STATE="$T_TMP/state-wait"
+}
+wait_status waiting
+eq "waiting in the registry: waiting, with its time and no tool" "$J" \
+  '[s(4242).source, s(4242).activity, s(4242).activity_since, s(4242).current_tool].join()' \
+  "registry,waiting,2026-12-18T18:55:00Z,"
+eq "  and counted" "$J" 'JSON.stringify(d.counts)' '{"sessions":6,"working":0,"waiting":1,"idle":1,"unknown":4}'
+eq_sum "  in the summary too" 'd.waiting' 1
+eq_sum "with no transcript to read, no activity is made up" 'd.last_activity' null
+check "  what it waits for is nowhere: not in the output, not in the state" clean "$T_TMP/out-wait" "$T_TMP/state-wait"
+sed 's/"last_activity": null/"last_activity": "2026-12-18T17:00:00Z"/' "$SUM" >"$T_TMP/sum" && cp "$T_TMP/sum" "$SUM"
+for word in Waiting 'waiting ' waiting_for_input blocked; do
+  wait_status "$word"
+  eq "any word but that one is unknown: '$word'" "$J" '[s(4242).activity, d.counts.waiting].join()' "unknown,0"
+done
+eq_sum "the last activity is carried from summary to summary" 'd.last_activity' "2026-12-18T17:00:00Z"
+sed 's/2026-12-18T17/2030-01-01T17/' "$SUM" >"$T_TMP/sum" && cp "$T_TMP/sum" "$SUM"
+wait_status waiting
+eq_sum "  but not one from the future" 'd.last_activity' null
 
 # ---- the registry as hostile input ----
 # reg_case DESC SETUP_COMMAND WANT_SOURCE: a fresh registry holding only what SETUP makes for pid 4242.
@@ -580,7 +639,7 @@ eq "the document's own fields are rebuilt, not copied" "$J" \
 eq "sessions with a bad id, no start or no tree are dropped; a repeated id is listed once" "$J" \
   'g("portal").sessions.map((x) => x.id).join()' "a1b2c3d4,b1b2c3d4,e1b2c3d4"
 eq "the counts are counted, not copied" "$J" 'JSON.stringify(d.counts)' \
-  '{"sessions":4,"working":2,"idle":0,"unknown":2}'
+  '{"sessions":4,"working":2,"waiting":0,"idle":0,"unknown":2}'
 eq "a good session passes whole" "$J" \
   'Object.values(g("portal").sessions[0]).map((v) => (v && typeof v === "object" ? "*" : v)).join()' \
   "a1b2c3d4,registry,false,interactive,working,2026-12-18T18:00:00Z,2026-12-18T12:00:00Z,4242,2.0.0,\
