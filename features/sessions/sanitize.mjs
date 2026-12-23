@@ -661,7 +661,13 @@ function main() {
     const entries = {};
     for (const id of Object.keys(candidate.next.cache)) if (keep.has(id)) entries[id] = candidate.next.cache[id];
     writeJson(`${stateDir}/cache.json`, { schema: SCHEMA, entries });
-    writeJson(`${stateDir}/summary.json`, summaryOf(doc, readSmallJson(`${stateDir}/summary.json`, SUMMARY_CAP).obj));
+    // The page is already written and does not need this file, so a failure here never fails the build.
+    try {
+      const summary = `${stateDir}/summary.json`;
+      writeJson(summary, summaryOf(doc, readSmallJson(summary, SUMMARY_CAP).obj));
+    } catch (e) {
+      warn(`could not write the summary: ${e && e.code ? e.code : "error"}`);
+    }
   }
   process.stdout.write(`count=${doc.counts.sessions}\n`);
   return 0;

@@ -408,13 +408,17 @@ function main() {
     checks = built.checks;
     features = buildFeatures(args.get("features"), args.get("build-dir"));
     saveMemory(args.get("memory"), built.nextChecks, built.nextCollectors);
-    agents = buildAgents(args.get("agents"), seconds("agents-interval", 15), now);
   } catch (e) {
     // Never reached in testing. If it is, an empty list (overall "unknown") is the honest answer.
     warn(`aggregation failed: ${e && e.name ? e.name : "error"}`);
     checks = [];
     features = [];
-    agents = null;
+  }
+  try {
+    agents = buildAgents(args.get("agents"), seconds("agents-interval", 15), now);
+  } catch (e) {
+    // On its own, so the agents' counts can never cost the page its checks.
+    warn(`agents: ${e && e.name ? e.name : "error"}`);
   }
 
   const { state, counts } = rollUp(checks, features);

@@ -136,7 +136,7 @@ check "landing: a <noscript> notice links status.json" sh -c '
   sed -n "/<noscript>/,/<\/noscript>/p" "$1" | grep -qF "href=\"/status.json\""' sh "$index"
 # The block under the verdict is drawn by status.js; an empty one takes no room, with JavaScript off or an old copy.
 check "landing: the glance block is empty, and lists three rows at most" has "$index" \
-  '<div class="lg-glance" id="lg-glance" data-lg-max="3"></div>'
+  '<div class="lg-glance" id="lg-glance" data-lg-max="3" data-state="loading"></div>'
 check "landing: the verdict is a polite live region" has "$index" \
   'class="lg-verdict" data-state="loading" aria-live="polite"'
 
@@ -154,7 +154,7 @@ check "status page: the interval is filled in" has "$page" '<span class="lg-inte
 check "status page: no template token is left" lacks "$page" '@LG_'
 check "status page: has the container the rows are drawn into" has "$page" 'id="lg-groups"'
 check "status page: the glance block is empty, and lists every row" has "$page" \
-  '<div class="lg-glance" id="lg-glance"></div>'
+  '<div class="lg-glance" id="lg-glance" data-state="loading"></div>'
 check "status page: a <noscript> notice links status.json" sh -c '
   sed -n "/<noscript>/,/<\/noscript>/p" "$1" | grep -qF "href=\"/status.json\""' sh "$page"
 

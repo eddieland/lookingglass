@@ -276,8 +276,8 @@
     return list;
   }
 
-  // One line on the agent sessions, and the link to them. Stale counts carry their time.
-  function agentsLine() {
+  // One line on the agent sessions. Stale counts carry their time.
+  function agentsFact() {
     var g = data.agents;
     var known = g.working + g.waiting + g.idle;
     var parts = ["working", "waiting", "idle", "unknown"]
@@ -288,62 +288,71 @@
         return g[k] + " " + k;
       });
     var last = ms(g.last_activity);
-    var a = link(AGENTS_URL, "lg-agents");
     // On a phone the line wraps between two facts, not inside one.
     var whole = function (s) {
       return s.replace(/ /g, "\u00a0");
     };
-    var text = el("span");
-    text.append(
-      el("span", "n", "Agents"),
-      " " +
-        join([
-          !g.sessions
-            ? "none running"
-            : known
-              ? parts.join(", ")
-              : g.sessions + plural(g.sessions, " session", " sessions"),
-          g.ended_24h ? whole(g.ended_24h + (g.ended_24h >= ENDED_CAP ? " or more" : "") + " ended in 24 h") : "",
-          whole(isStale() ? "as of " + clock(ms(g.at)) : last == null ? "" : "last active " + age(last)),
-        ]),
-    );
-    a.append(text);
-    return a;
+    return join([
+      !g.sessions
+        ? "none running"
+        : known
+          ? parts.join(", ")
+          : g.sessions + plural(g.sessions, " session", " sessions"),
+      g.ended_24h ? whole(g.ended_24h + (g.ended_24h >= ENDED_CAP ? " or more" : "") + " ended in 24 h") : "",
+      whole(isStale() ? "as of " + clock(ms(g.at)) : last == null ? "" : "last active " + age(last)),
+    ]);
   }
 
-  // The block under the verdict. Stale data makes no claim about what needs a look: the verdict speaks for it.
+  // "Needs you", or one quiet line. Stale data makes no claim about what needs a look: the verdict speaks for it.
+  function needsBlock(max) {
+    if (!data || isStale()) return null;
+    var list = needs();
+    if (!list.length) return total() ? el("p", "lg-quiet", "No check needs a look") : null;
+    var sec = el("section", "lg-group");
+    var ul = el("ul", "lg-list");
+    ul.append.apply(ul, list.slice(0, max || list.length));
+    if (max && list.length > max) ul.append(checkRow(link("/status", "", "and " + (list.length - max) + " more")));
+    sec.append(el("h2", null, "Needs you"), ul);
+    return sec;
+  }
+
+  // The block under the verdict. What has not changed is left alone, so a tap or the keyboard focus is never lost
+  // to the age that ticks in the agents line.
   function glance() {
     var root = $("#lg-glance");
     if (!root) return;
-    var next = root.cloneNode(false);
-    if (data || failed) next.removeAttribute("data-state");
-    else next.dataset.state = "loading";
-    if (data && !isStale()) {
-      var list = needs();
-      var max = Number(root.dataset.lgMax) || list.length;
-      if (list.length) {
-        var sec = el("section", "lg-group");
-        var ul = el("ul", "lg-list");
-        ul.append.apply(ul, list.slice(0, max));
-        if (list.length > max) ul.append(checkRow(link("/status", "", "and " + (list.length - max) + " more")));
-        sec.append(el("h2", null, "Needs you"), ul);
-        next.append(sec);
-      } else if (total()) {
-        next.append(el("p", "lg-quiet", "No check needs a look"));
+    if (data || failed) root.removeAttribute("data-state");
+    else setState(root, "loading");
+
+    var old = $(".lg-group, .lg-quiet", root);
+    var next = needsBlock(Number(root.dataset.lgMax));
+    if (!next) {
+      if (old) old.remove();
+    } else if (!old) {
+      root.prepend(next);
+    } else if (!next.isEqualNode(old)) {
+      var href = old.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+      old.replaceWith(next);
+      if (href) {
+        // Each address is in the list once at most.
+        var same = $('a[href="' + href + '"]', next);
+        if (same) same.focus({ preventScroll: true });
       }
     }
-    if (data && data.agents) next.append(agentsLine());
-    // Swapped in only when it differs, and the keyboard keeps its place on a link that is still there.
-    if (next.isEqualNode(root)) return;
-    var active = document.activeElement;
-    var href = root.contains(active) ? active.getAttribute("href") : null;
-    root.replaceWith(next);
-    if (!href) return;
-    Array.prototype.some.call(next.querySelectorAll("a"), function (a) {
-      if (a.getAttribute("href") !== href) return false;
-      a.focus({ preventScroll: true });
-      return true;
-    });
+
+    var line = $(".lg-agents", root);
+    if (!data || !data.agents) {
+      if (line) line.remove();
+      return;
+    }
+    if (!line) {
+      line = link(AGENTS_URL, "lg-agents");
+      var text = el("span");
+      text.append(el("span", "n", "Agents"), " ", el("span", "f"));
+      line.append(text);
+      root.append(line);
+    }
+    setText($(".f", line), agentsFact());
   }
 
   function groups() {

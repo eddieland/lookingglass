@@ -443,6 +443,11 @@ eq_sum "the last activity is carried from summary to summary" 'd.last_activity' 
 sed 's/2026-12-18T17/2030-01-01T17/' "$SUM" >"$T_TMP/sum" && cp "$T_TMP/sum" "$SUM"
 wait_status waiting
 eq_sum "  but not one from the future" 'd.last_activity' null
+# The page comes first: a summary that cannot be written costs the status page its line, not the sessions their build.
+rm -f "$SUM" && mkdir "$SUM"
+check "a summary that cannot be written does not fail the build" wait_status waiting
+eq "  and the page has the sessions" "$J" 'd.counts.waiting' 1
+rmdir "$SUM"
 
 # ---- the registry as hostile input ----
 # reg_case DESC SETUP_COMMAND WANT_SOURCE: a fresh registry holding only what SETUP makes for pid 4242.

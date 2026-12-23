@@ -198,7 +198,8 @@ code {
   transition: background-color 0.15s ease-out;
 }
 /* Without JavaScript nothing will ever fill the verdict in: the <noscript> notice stands in for it. */
-html:not(.lg-js) .lg-verdict[data-state="loading"] {
+html:not(.lg-js) .lg-verdict[data-state="loading"],
+html:not(.lg-js) .lg-glance[data-state="loading"] {
   display: none;
 }
 .lg-verdict h1 {
@@ -258,7 +259,7 @@ html:not(.lg-js) .lg-verdict[data-state="loading"] {
 .lg-glance:empty {
   display: none;
 }
-/* The two lines of a box that is fine are reserved while loading, so nothing below moves when the data lands. */
+/* The two lines of a box that is fine are reserved while loading, so nothing below moves when that data lands. */
 .lg-glance[data-state="loading"] {
   display: flex;
   min-height: calc(1.3125rem + 4px + 44px);
@@ -461,7 +462,7 @@ html:not(.lg-js) .lg-verdict[data-state="loading"] {
     gap: 0 16px;
   }
   /* A row without a badge. */
-  .lg-check .m:last-child {
+  .lg-glance .lg-check .m:last-child {
     grid-column: 2/-1;
   }
   .lg-check .v:not(:empty) + .t:not(:empty)::before {

@@ -116,8 +116,8 @@ colour is never the only signal.
    with every feature card for up to four features.
 3. **Glance.** What needs you, then one line on the agents. "Needs you" lists every check and feature build that is
    not OK, with its reason or value and when it was last OK, then the agent sessions waiting for an answer: three rows
-   at most here, then "and _n_ more", which links to `/status`. With nothing to list it is one quiet line, "Nothing
-   needs you". The agents line has the sessions working, waiting and idle, how many ended in the last 24 h and when
+   at most here, then "and _n_ more", which links to `/status`. With nothing to list it is one quiet line, "No check
+   needs a look". The agents line has the sessions working, waiting and idle, how many ended in the last 24 h and when
    one was last active, and links to `/sessions`. When every check is OK, the verdict, this block and four cards fit a
    390 by 844 phone.
 4. **Feature cards.** One per manifest, in directory order: title, one-line summary, the feature's badge, and one fact
