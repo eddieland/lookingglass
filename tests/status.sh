@@ -133,7 +133,8 @@ check_fails "no stray sleep from the slow collector" sh -c "ps -A -o command | g
 
 eq "schema is 1" "$J" 'd.schema' 1
 eq "top-level keys in order" "$J" 'Object.keys(d).join()' \
-  "schema,generated_at,interval,host,state,counts,checks,features"
+  "schema,generated_at,interval,host,state,counts,checks,features,agents"
+eq "no sessions build has left its counts: agents is null" "$J" 'd.agents' null
 eq "check keys in order" "$J" 'Object.keys(d.checks[0]).join()' "id,group,label,state,value,unit,at,last_ok_at,reason"
 eq "interval comes from STATUS_INTERVAL" "$J" 'd.interval' 45
 eq "generated_at is an ISO UTC time" "$J" '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(d.generated_at)' true
@@ -298,6 +299,64 @@ agg "$R" --features "$R/features" --build-dir "$R/build"
 eq "free text in a state file is dropped" "$R/status.json" \
   '[f("feat").state, f("feat").reason, f("feat").count, f("feat").count_unit, f("feat").built_at].join()' "fail,,,,"
 check "and never reaches status.json" no_marker "$R/status.json"
+
+# ---- the counts the sessions build leaves ----
+raw "$R" ok
+SUM=$R/summary.json
+# agents DESC SUMMARY WANT [ARG…]: the agents key when the summary file holds SUMMARY.
+agents() {
+  _desc=$1 _want=$3
+  printf '%s' "$2" >"$SUM"
+  shift 3
+  agg "$R" --agents "$SUM" "$@"
+  eq "agents: $_desc" "$R/status.json" 'd.agents' "$_want"
+}
+# sum AT [MORE]: a good summary written at AT; MORE is put after its own fields, so it wins over them.
+sum() {
+  printf '{"schema":1,"at":"%s","sessions":4,"working":1,"waiting":2,"idle":1,"unknown":0,"ended_24h":7,%s%s}' "$1" \
+    '"last_activity":"2026-12-18T14:01:00Z"' "${2:-}"
+}
+AT=2026-12-18T14:02:50Z
+COUNTS='"sessions":4,"working":1,"waiting":2,"idle":1,"unknown":0,"ended_24h":7'
+GOOD_AGENTS="{$COUNTS,\"last_activity\":\"2026-12-18T14:01:00Z\",\"at\":\"$AT\"}"
+# quiet AT: what the key holds when no activity was recorded.
+quiet() { printf '{%s,"last_activity":null,"at":"%s"}' "$COUNTS" "$1"; }
+agents "a good summary is taken" "$(sum $AT)" "$GOOD_AGENTS"
+eq "agents: sessions that wait change neither the verdict nor the counts" "$R/status.json" \
+  'd.state + JSON.stringify(d.counts)' 'ok{"ok":1,"warn":0,"fail":0,"unknown":0}'
+check "agents: nor the count for the core" grep -qx 'count=1' "$R/stdout"
+agents "keys of any other name are dropped" "$(sum $AT ",\"account\":\"$MARK\",\"project\":\"$MARK\"")" "$GOOD_AGENTS"
+check "  and never reach status.json" no_marker "$R/status.json"
+agents "no last activity is null, and the rest stays" "$(sum $AT ',"last_activity":null')" \
+  "$(quiet 2026-12-18T14:02:50Z)"
+agents "five minutes old is still taken" "$(sum 2026-12-18T13:58:00Z ',"last_activity":null')" \
+  "$(quiet 2026-12-18T13:58:00Z)"
+agents "older is not" "$(sum 2026-12-18T13:57:59Z ',"last_activity":null')" null
+agents "  unless the sessions build runs less often than that" "$(sum 2026-12-18T13:50:00Z ',"last_activity":null')" \
+  "$(quiet 2026-12-18T13:50:00Z)" \
+  --agents-interval 600
+agents "one from the future is not" "$(sum 2026-12-18T14:05:00Z)" null
+agents "nor one with no time" "$(sum "$MARK")" null
+for more in '"working":"1"' '"idle":-1' '"waiting":1.5' '"sessions":5' '"ended_24h":null' '"unknown":1e9' \
+  "\"last_activity\":\"$MARK\"" '"last_activity":"2026-12-18T14:02:59Z"'; do
+  agents "a bad field gives null: $more" "$(sum $AT ",$more")" null
+done
+for text in '' null '[1]' '{}' "not json $MARK" '{"__proto__":{"sessions":1}}'; do
+  agents "not a summary gives null: '$text'" "$text" null
+done
+agents "over 4 KB gives null" "$(sum $AT)$(printf '%5000s' '')" null
+sum $AT >"$R/elsewhere.json"
+rm -f "$SUM"
+agg "$R" --agents "$SUM"
+eq "agents: a missing file gives null" "$R/status.json" 'd.agents' null
+ln -s "$R/elsewhere.json" "$SUM"
+agg "$R" --agents "$SUM"
+eq "agents: a link gives null" "$R/status.json" 'd.agents' null
+rm -f "$SUM"
+mkfifo "$SUM"
+agg "$R" --agents "$SUM"
+eq "agents: a FIFO gives null and does not hang the build" "$R/status.json" 'd.agents' null
+rm -f "$SUM"
 
 # ---- hostile input, straight through the aggregator ----
 raw "$R" ok ok ok ok ok ok
@@ -510,11 +569,14 @@ fi
 
 # ---- the real collectors through build.sh ----
 J=$T_TMP/out5/status.json
+mkdir -p "$LG_STATE/sessions"
+sum "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ',"last_activity":null' >"$LG_STATE/sessions/summary.json"
 check "build with the real collectors exits 0" \
   build "$T_TMP/out5" OPTIONAL_COLLECTORS="vault-git status-file" VAULT_PATH="$V" STATUS_FILE="$SF"
 ids_box=uptime:box,disk:box,tailscale:box
 eq "every check, in order" "$J" 'd.checks.map((x) => x.id + ":" + x.group).join()' \
   "$ids_box,service:portal,version:portal,update:portal,vault_git:optional,status_file:optional"
+eq "the counts of the sessions build, from the state directory" "$J" '[d.agents.sessions, d.agents.waiting].join()' 4,2
 eq "none of them is unknown" "$J" 'd.checks.filter((x) => x.state === "unknown").length' 0
 eq "status file: the count and nothing else" "$J" '[c("status_file").value, c("status_file").unit].join()' "3,open"
 eq "tailscale: a word from the list" "$J" 'c("tailscale").value' connected

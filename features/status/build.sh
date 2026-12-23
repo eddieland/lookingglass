@@ -100,6 +100,8 @@ done >"$raw/features"
   --features "$raw/features" \
   --build-dir "$LG_STATE/build" \
   --memory "$LG_STATE/status/last_ok.json" \
+  --agents "$LG_STATE/sessions/summary.json" \
+  --agents-interval "${SESSIONS_INTERVAL:-15}" \
   --interval "${STATUS_INTERVAL:-60}" \
   --host "$(uname -n)" \
   --out "$out/status.json" >"$raw/result"
