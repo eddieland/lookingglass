@@ -27,6 +27,9 @@ phone).
 
 ## Hard rules
 
+- This repository is public. No host name, network address, path, account name, other service or real data of any
+  installation goes into a file, a commit, a branch name, a pull request or a log. Sample data is invented:
+  `examplebox`, `example.com`, `com.example.*`. Docs describe the product, never one deployment or person.
 - Never commit secrets (tokens, OAuth client secrets, login links) or vault content. `lookingglass.conf`, env files and
   build output are gitignored; keep it that way.
 - Never enable `tailscale funnel`. The HTTP server never listens on `0.0.0.0` or a public interface.
@@ -34,14 +37,14 @@ phone).
   note in this repo and an auth review before any code.
 - The service may replace itself with a verified release, on a timer or a signal. No route may trigger or influence
   an update.
-- The status page never shows content from mail, news digests or notes: only states, timestamps and counts.
+- The status page never shows content from messages, notes or any other file: only states, timestamps and counts.
 - Pages beyond the status page may show names, and each follows [design/visibility.md](design/visibility.md).
   `/sessions`: fixed words, times, counts, allow-listed names and, when `SESSIONS_NAMES` is on, a shape-checked
   project folder name; never a command line, a prompt, a path or anything from a transcript's text. `/tofu`: resource
   addresses, actions and changed values from plans; never a value OpenTofu marks sensitive, raw plan or error text,
   or the state file itself.
 - No sudo in scripts. Anything that needs root (such as the macOS LaunchDaemon for a headless box) is a documented
-  manual step for Eddie.
+  manual step for the maintainer.
 - After the initial commit, never push to `main`: every change is a pull request.
 - Rust for the CLI and the service, following the Rust template's lints ([design/rust.md](design/rust.md)). POSIX
   shell only for `install.sh`, the launch shim and feature build scripts. No Docker requirement. Pin every downloaded
@@ -50,7 +53,8 @@ phone).
   to its list of jobs that may be skipped. `scripts/ci-changes.sh` decides which jobs a pull request may skip: a path
   is skipped only by being listed there, and when Rust starts to read a path listed as shell-only, the same pull
   request moves it.
-- The release signing key is Eddie's. Never generate one, never ask for it or its passphrase, and never put either
-  in the repo, a pull request or a log. Only the public half is committed, in `src/release-keys.pub`, by a pull
-  request. The `sign` job of `release.yml` runs no cargo build and no action from outside the `actions` organisation.
+- The release signing key is the maintainer's. Never generate one, never ask for it or its passphrase, and never put
+  either in the repo, a pull request or a log. Only the public half is committed, in `src/release-keys.pub`, by a
+  pull request. The `sign` job of `release.yml` runs no cargo build and no action from outside the `actions`
+  organisation.
 - Small conventional commits.
