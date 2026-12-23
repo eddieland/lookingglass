@@ -93,7 +93,17 @@ window.LG_FIXTURES.ok = {
       "count_unit": "pages",
       "reason": null
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 3,
+    "working": 2,
+    "waiting": 0,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 4,
+    "last_activity": "2026-12-18T14:02:40Z",
+    "at": "2026-12-18T14:02:50Z"
+  }
 };
 window.LG_FIXTURES.warn = {
   "schema": 1,
@@ -187,7 +197,17 @@ window.LG_FIXTURES.warn = {
       "count_unit": "pages",
       "reason": null
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 2,
+    "working": 0,
+    "waiting": 1,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 0,
+    "last_activity": "2026-12-18T13:59:00Z",
+    "at": "2026-12-18T14:02:50Z"
+  }
 };
 window.LG_FIXTURES.fail = {
   "schema": 1,
@@ -314,7 +334,17 @@ window.LG_FIXTURES.fail = {
       "count_unit": "pages",
       "reason": "exit"
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 4,
+    "working": 1,
+    "waiting": 2,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 7,
+    "last_activity": "2026-12-18T14:02:25Z",
+    "at": "2026-12-18T14:02:50Z"
+  }
 };
 window.LG_FIXTURES.unknown = {
   "schema": 1,
@@ -408,7 +438,8 @@ window.LG_FIXTURES.unknown = {
       "count_unit": null,
       "reason": "not_built"
     }
-  ]
+  ],
+  "agents": null
 };
 window.LG_FIXTURES.stale = {
   "schema": 1,
@@ -502,7 +533,17 @@ window.LG_FIXTURES.stale = {
       "count_unit": "pages",
       "reason": null
     }
-  ]
+  ],
+  "agents": {
+    "sessions": 3,
+    "working": 2,
+    "waiting": 0,
+    "idle": 1,
+    "unknown": 0,
+    "ended_24h": 4,
+    "last_activity": "2026-12-01T08:59:40Z",
+    "at": "2026-12-01T08:59:50Z"
+  }
 };
 window.LG_FIXTURES.empty = {
   "schema": 1,
@@ -517,5 +558,6 @@ window.LG_FIXTURES.empty = {
     "unknown": 0
   },
   "checks": [],
-  "features": []
+  "features": [],
+  "agents": null
 };

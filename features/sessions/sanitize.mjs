@@ -12,7 +12,8 @@
 //        node sanitize.mjs --filter FILE --accounts NAME:UID,… --out FILE [--names on] [--now ISO]
 //   --names on     show project folder names; anything else, or nothing, leaves them out
 //   --ps FILE      what collect-ps.sh wrote; --ps-rc its exit status (124 = timed out)
-//   --state DIR    private state: the salt, history.json (for the ended list) and cache.json (transcript counts)
+//   --state DIR    private state: the salt, history.json (for the ended list), cache.json (transcript counts) and
+//                  summary.json (counts and two times, which the status build reads)
 //   --filter FILE  run only the policy over a candidate document; this is how the tests attack it
 // Prints "count=<sessions>" on stdout. Exits non-zero only when FILE could not be written or the state is broken.
 
@@ -45,7 +46,7 @@ const RE_PROJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const RE_SALT = /^[a-f0-9]{32,64}$/;
 const SOURCES = ["ok", "missing", "rejected", "failed"];
 const KINDS = ["interactive", "background", "other"];
-const ACTIVITIES = ["working", "idle", "unknown"];
+const ACTIVITIES = ["working", "waiting", "idle", "unknown"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // Executable names that may be shown. Anything else is "other".
@@ -218,7 +219,7 @@ export function emit(c, ctx) {
   const candidates = Array.isArray(get(doc, "groups")) ? get(doc, "groups").filter(isObject) : [];
   const groups = [];
   const seen = new Set();
-  const counts = { sessions: 0, working: 0, idle: 0, unknown: 0 };
+  const counts = { sessions: 0, working: 0, waiting: 0, idle: 0, unknown: 0 };
   let truncated = get(doc, "truncated") === true;
   for (const account of ctx.accounts) {
     const g = candidates.find((x) => get(x, "account") === account);
@@ -438,6 +439,26 @@ function loadCache(stateDir) {
   return isObject(entries) ? entries : {};
 }
 
+// summary.json: what the status page may say about the sessions. Counts and times, taken from the finished document,
+// so nothing the policy dropped can come back. The time of the last activity is carried from the summary before:
+// it stays true after the session it came from has ended.
+const SUMMARY_CAP = 4096;
+function summaryOf(doc, before) {
+  const times = doc.groups
+    .flatMap((g) => g.sessions.map((s) => s.last_activity))
+    .filter((t) => t !== null)
+    .map((t) => (t > doc.generated_at ? doc.generated_at : t)); // written while this build ran
+  const known = iso(get(before, "last_activity"));
+  if (known && known <= doc.generated_at) times.push(known);
+  return {
+    schema: SCHEMA,
+    at: doc.generated_at,
+    ...doc.counts,
+    ended_24h: doc.ended.length,
+    last_activity: times.sort().pop() ?? null,
+  };
+}
+
 // ---- the registry -----------------------------------------------------------------------------------------------
 
 // The registry record for PID, joined to the process by pid and start. The start may differ by START_SLACK_S, the
@@ -455,6 +476,7 @@ function registryRecord(dir, p) {
 
 function activityOf(status) {
   if (status === "busy") return "working";
+  if (status === "waiting") return "waiting"; // for an answer; what it waits for is not read
   if (status === "idle") return "idle";
   return "unknown";
 }
@@ -639,6 +661,13 @@ function main() {
     const entries = {};
     for (const id of Object.keys(candidate.next.cache)) if (keep.has(id)) entries[id] = candidate.next.cache[id];
     writeJson(`${stateDir}/cache.json`, { schema: SCHEMA, entries });
+    // The page is already written and does not need this file, so a failure here never fails the build.
+    try {
+      const summary = `${stateDir}/summary.json`;
+      writeJson(summary, summaryOf(doc, readSmallJson(summary, SUMMARY_CAP).obj));
+    } catch (e) {
+      warn(`could not write the summary: ${e && e.code ? e.code : "error"}`);
+    }
   }
   process.stdout.write(`count=${doc.counts.sessions}\n`);
   return 0;

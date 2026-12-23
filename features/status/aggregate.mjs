@@ -4,10 +4,11 @@
 // below reach the output, so "states, timestamps and counts only" holds in the data, whatever a collector does.
 //
 // usage: node aggregate.mjs --raw DIR --out FILE [--features FILE] [--build-dir DIR] [--memory FILE]
-//                           [--interval SECONDS] [--host NAME] [--now ISO]
+//                           [--agents FILE] [--agents-interval SECONDS] [--interval SECONDS] [--host NAME] [--now ISO]
 //   DIR/index         one line per collector that was run: SEQ <tab> c|o <tab> FILENAME
 //   DIR/SEQ.out       what it printed;  DIR/SEQ.rc  its exit status (124 = timed out, "missing" = no such file)
 //   --features FILE   one line per feature: NAME <tab> ROUTE <tab> TITLE
+//   --agents FILE     the counts the sessions build left, written again every --agents-interval seconds
 // Prints "count=<checks + features>" on stdout. Exits non-zero only when FILE could not be written.
 
 import fs from "node:fs";
@@ -16,6 +17,10 @@ import os from "node:os";
 const SCHEMA = 1;
 const OUTPUT_CAP = 64 * 1024;
 const SMALL_CAP = 64 * 1024;
+const AGENTS_CAP = 4096;
+const AGENTS_MAX_AGE_S = 300;
+const AGENTS_AHEAD_S = 60;
+const AGENTS_COUNT_MAX = 9999;
 const MAX_ITEMS = 64;
 const MAX_ROWS = 32;
 
@@ -51,11 +56,14 @@ function parseArgs(argv) {
   return a;
 }
 
-// Reads at most cap + 1 bytes, so a collector that printed a gigabyte costs nothing. Null when unreadable.
-function readCapped(file, cap) {
+// Reads at most cap + 1 bytes, so a collector that printed a gigabyte costs nothing. Null when unreadable, and,
+// when STRICT, when FILE is a link or anything else but a regular file.
+function readCapped(file, cap, strict = false) {
   let fd;
   try {
-    fd = fs.openSync(file, "r");
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+    fd = fs.openSync(file, strict ? O_RDONLY | O_NOFOLLOW | O_NONBLOCK : "r");
+    if (strict && !fs.fstatSync(fd).isFile()) return null;
     const buf = Buffer.alloc(cap + 1);
     let n = 0;
     while (n < buf.length) {
@@ -78,8 +86,8 @@ function readCapped(file, cap) {
 }
 
 // Strict UTF-8 text of a small file, or null.
-function readText(file, cap) {
-  const r = readCapped(file, cap);
+function readText(file, cap, strict = false) {
+  const r = readCapped(file, cap, strict);
   if (!r || r.over) return null;
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(r.bytes);
@@ -345,6 +353,34 @@ function buildFeatures(listFile, buildDir) {
   return features;
 }
 
+// What the sessions build counted, or null when there is nothing to go by: no file, one that is too old, or one with
+// a single field that is not what it should be. Counts and times only, and no say in the roll-up.
+function buildAgents(file, interval, now) {
+  const text = file ? readText(file, AGENTS_CAP, true) : null;
+  if (text === null) return null;
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(j)) return null;
+  const get = (k) => (own(j, k) ? j[k] : undefined);
+  const out = {};
+  for (const k of ["sessions", "working", "waiting", "idle", "unknown", "ended_24h"]) {
+    const n = get(k);
+    if (!Number.isInteger(n) || n < 0 || n > AGENTS_COUNT_MAX) return null;
+    out[k] = n;
+  }
+  if (out.working + out.waiting + out.idle + out.unknown !== out.sessions) return null;
+  out.last_activity = iso(get("last_activity"));
+  out.at = iso(get("at"));
+  if (!out.at || (get("last_activity") !== null && !out.last_activity)) return null;
+  if (out.last_activity && out.last_activity > out.at) return null;
+  const age = (Date.parse(now) - Date.parse(out.at)) / 1000;
+  return age > Math.max(AGENTS_MAX_AGE_S, 3 * interval) || age < -AGENTS_AHEAD_S ? null : out;
+}
+
 function rollUp(checks, features) {
   const counts = { ok: 0, warn: 0, fail: 0, unknown: 0 };
   for (const x of [...checks, ...features]) counts[x.state] += 1;
@@ -360,10 +396,12 @@ function main() {
     return 2;
   }
   const now = iso(args.get("now")) ?? `${new Date().toISOString().slice(0, 19)}Z`;
-  const interval = /^[1-9]\d{0,6}$/.test(args.get("interval") ?? "") ? Number(args.get("interval")) : 60;
+  const seconds = (k, otherwise) => (/^[1-9]\d{0,6}$/.test(args.get(k) ?? "") ? Number(args.get(k)) : otherwise);
+  const interval = seconds("interval", 60);
 
   let checks = [];
   let features = [];
+  let agents = null;
   try {
     const mem = loadMemory(args.get("memory"));
     const built = buildChecks(args.get("raw"), mem, now);
@@ -376,6 +414,12 @@ function main() {
     checks = [];
     features = [];
   }
+  try {
+    agents = buildAgents(args.get("agents"), seconds("agents-interval", 15), now);
+  } catch (e) {
+    // On its own, so the agents' counts can never cost the page its checks.
+    warn(`agents: ${e && e.name ? e.name : "error"}`);
+  }
 
   const { state, counts } = rollUp(checks, features);
   const doc = {
@@ -387,6 +431,7 @@ function main() {
     counts,
     checks,
     features,
+    agents,
   };
   const tmp = `${out}.tmp.${process.pid}`;
   try {

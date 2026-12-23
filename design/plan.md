@@ -100,7 +100,9 @@ colour is never the only signal.
 - **Nothing disappears.** A failed or unknown check keeps its row. A feature whose build failed keeps serving its last
   good build, and its row says so.
 - **Order.** Rows keep a fixed order inside fixed groups. They never re-sort by severity: position is how a daily
-  visitor finds a row.
+  visitor finds a row. The "Needs you" list above them is the exception: it holds only what is not OK, worst first.
+- **Agents have no say.** An agent session that waits for an answer is listed under "Needs you", and changes neither
+  the verdict nor the counts: the state words mean the health of the box.
 - **Times.** Relative first, absolute second: `40 s ago · 14:02`. Units are s, min, h, d. Absolute times use the
   browser's zone, 24-hour, with a date once it is not today (`17 Dec 14:02`).
 
@@ -112,9 +114,15 @@ colour is never the only signal.
 2. **Verdict.** One sentence and one badge for the whole box, with a freshness line under them. The panel takes the
    state's tint when the state is not OK. It must be fully visible on a 390 by 844 phone without scrolling, together
    with every feature card for up to four features.
-3. **Feature cards.** One per manifest, in directory order: title, one-line summary, the feature's badge, and one fact
+3. **Glance.** What needs you, then one line on the agents. "Needs you" lists every check and feature build that is
+   not OK, with its reason or value and when it was last OK, then the agent sessions waiting for an answer: three rows
+   at most here, then "and _n_ more", which links to `/status`. With nothing to list it is one quiet line, "No check
+   needs a look". The agents line has the sessions working, waiting and idle, how many ended in the last 24 h and when
+   one was last active, and links to `/sessions`. When every check is OK, the verdict, this block and four cards fit a
+   390 by 844 phone.
+4. **Feature cards.** One per manifest, in directory order: title, one-line summary, the feature's badge, and one fact
    line of times and counts. The whole card is the link. One column on phones, two columns from 600px.
-4. **Meta line.** Host name and a link to `/status.json`.
+5. **Meta line.** Host name and a link to `/status.json`.
 
 States to build: loading (the verdict reads "Reading status…", cards show no badge, nothing shifts when data lands),
 all OK, warn, fail, unknown, stale, status fetch failed, JavaScript off (a `<noscript>` notice replaces the verdict), a
@@ -123,7 +131,7 @@ feature with no status entry (card without a badge), and a long `SITE_TITLE` (wr
 ### Status page `/status`
 
 1. **Bar**, with Status marked current.
-2. **Verdict**, the same component as the landing page.
+2. **Verdict** and **glance**, the same components as on the landing page; here "Needs you" lists every row.
 3. **Groups** in fixed order: **Box** (uptime, disk, Tailscale), **Portal** (service, one row per feature build),
    **Optional** (vault sync, status file; absent when no optional collector is enabled). Each group is a heading and
    one panel of rows.
@@ -194,6 +202,7 @@ All three use the bar and the verdict component, and load only `lg.css`. The 403
 | Verdict      | `.lg-verdict`             | `<section aria-live="polite">`: sentence, badge, freshness   | Loading, each of the five states, unavailable           |
 | Badge        | `.lg-badge`               | A dot and one word, `data-state` on the element              | `ok warn fail unknown stale`                            |
 | Freshness    | `.lg-fresh`               | Relative age, then absolute time                             | Ticking, stale, unavailable                             |
+| Glance       | `.lg-glance`              | "Needs you" as check rows or `.lg-quiet`, then `.lg-agents`  | Loading, rows, nothing, stale (no claims), no agents    |
 | Check row    | `.lg-check` in `.lg-list` | `<li>`: name, value line, badge; `.lg-group` wraps a heading | Each state; with reason; with "last OK" time; long value |
 | Feature card | `.lg-card`                | `<a>`: title, summary, badge, fact line                      | Each state; no status entry; hover and focus            |
 | Notice       | `.lg-notice`              | A bordered paragraph                                         | Stale, JavaScript off                                   |
@@ -223,7 +232,9 @@ This is the shape the two working screens need. It is proposed here and is not y
     { "name": "notes", "route": "/notes", "title": "Notes", "state": "fail",
       "built_at": "2026-12-18T13:45:00Z", "attempted_at": "2026-12-18T14:00:00Z",
       "count": 200, "count_unit": "pages", "reason": "exit" }
-  ]
+  ],
+  "agents": { "sessions": 3, "working": 1, "waiting": 1, "idle": 1, "unknown": 0, "ended_24h": 4,
+    "last_activity": "2026-12-18T14:02:40Z", "at": "2026-12-18T14:02:50Z" }
 }
 ```
 
@@ -235,6 +246,9 @@ This is the shape the two working screens need. It is proposed here and is not y
 - **No free text.** `reason` matches `^[a-z_]{1,24}$` and `value` strings come from a fixed list in the collector. The
   aggregator drops anything else. This enforces "states, timestamps and counts only" in the data, so it does not rest
   on each collector's care.
+- **`agents`** is the sessions build's own count of its sessions, or `null`. That build leaves it in the private state
+  directory (`sessions/summary.json`); the aggregator takes it only when every field is a count or a time and it is
+  under five minutes old (three of its own intervals, if that is longer). Never a name, an account or an id.
 - **The page** sets every string with `textContent`, never `innerHTML`.
 - **Manifests gain two keys** for the landing page: `TITLE` ("Notes") and `SUMMARY` ("The vault, built by Quartz").
   The landing page is generated from manifests, so adding a feature directory adds its card and its bar link with no
