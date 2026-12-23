@@ -5,19 +5,17 @@ plan, apply and drift run of an OpenTofu root, and writes summaries into a share
 reads that directory. The design is in [design/visibility.md](../../design/visibility.md), "OpenTofu state and
 plans".
 
-The first exporter is `ci/export.sh` in the GitHub-settings repo, with the filters `ci/export-run.jq` and
-`ci/export-state.jq`. Samples of everything below, written by that exporter, are in
-[tests/fixtures/tofu](../../tests/fixtures/tofu).
+The reference exporter is a shell script with two jq filters, kept in the repository of the OpenTofu root it exports.
+Samples of everything below, written by it, are in [tests/fixtures/tofu](../../tests/fixtures/tofu).
 
-Depth, on Eddie's word (2026-12-18, "Pretty deep. Access isn't my concern."): every attribute that changes is listed
-with its value before and after. There is no allow-list. Two kinds of value are never written: those OpenTofu marks
-sensitive, and those that match the exporter's own rules in "What the exporter removes". The files are readable by
-every account on the box.
+Depth (decided 2026-12-18): every attribute that changes is listed with its value before and after. There is no
+allow-list. Two kinds of value are never written: those OpenTofu marks sensitive, and those that match the exporter's
+own rules in "What the exporter removes". The files are readable by other local accounts, by design.
 
 ## Layout
 
 ```text
-<drop>/                                     default: /Users/Shared/lookingglass/tofu
+<drop>/                                     the directory `TOFU_DROP_DIR` names
   <root>/                                   one directory per OpenTofu root
     state.json                              the latest state summary
     runs/
@@ -36,9 +34,9 @@ every account on the box.
 - An exporter that finds no drop directory, or cannot write to it, writes nothing. A missing `<root>`, a missing
   `state.json` and an empty `runs/` are all normal.
 - An exporter writes only into a drop directory that is its own account's, that no other account can write to, and
-  whose parent is root's (or its own) and equally closed. The default lives under `/Users/Shared`, which every
-  account can write to: a directory somebody else made there first could hold links where the files go. Its
-  temporary files get names nobody can guess, and a name that exists is never opened.
+  whose parent is root's (or its own) and equally closed. A drop directory under a parent every account can write to
+  (on macOS, for example, `/Users/Shared`) needs care: a directory somebody else made there first could hold links
+  where the files go. Its temporary files get names nobody can guess, and a name that exists is never opened.
 
 ## What the portal must still do
 
@@ -81,15 +79,15 @@ input (the design note's words):
 | `kind`  | `ok`                                  | `changes`                          | `failed`                         |
 | ------- | ------------------------------------- | ---------------------------------- | -------------------------------- |
 | `plan`  | the plan ran and changes nothing      | the plan ran and changes resources | the plan did not complete        |
-| `drift` | GitHub matches the configuration      | it differs; `resources` says where | the plan did not complete        |
+| `drift` | the resources match the configuration | they differ; `resources` says where | the plan did not complete        |
 | `apply` | the apply finished; `resources` is what it applied | never                 | the plan or the apply did not complete |
 
 A failed run has `"resources": []`, `"resources_total": 0` and every count `0`, whatever was planned: no plan text
 and no error text is ever exported, so the page shows `failed` and nothing more. A failed apply may have changed some
 resources before it stopped; the next drift run shows what is left.
 
-`commit` is the commit the workflow checked out. For a plan on a pull request that is GitHub's merge commit for the
-pull request, the same seven characters the plan comment on the pull request shows.
+`commit` is the commit the workflow checked out. For a plan on a pull request that is the merge commit made for the
+pull request.
 
 `counts` are over every resource of the run, capped or not, and match OpenTofu's own summary line: a replace counts
 once under `add` and once under `destroy`; `import` counts resources that are imported, whether or not they also
@@ -101,11 +99,11 @@ One entry per resource instance whose planned action is not `no-op`.
 
 | Key               | Type           | Allowed                                                                              |
 | ----------------- | -------------- | ------------------------------------------------------------------------------------ |
-| `address`         | string         | OpenTofu's address, at most 300 characters: `github_repository.this`, `module.repo["a"].github_branch.x[0]` |
+| `address`         | string         | OpenTofu's address, at most 300 characters: `example_thing.this`, `module.app["a"].example_part.x[0]` |
 | `mode`            | string         | `managed` or `data`                                                                  |
 | `type`            | string         | the resource type, at most 100 characters; expect `^[a-z][a-z0-9_]*$`                |
 | `name`            | string         | the resource name, at most 100 characters; expect `^[A-Za-z_][A-Za-z0-9_-]*$`        |
-| `module`          | string or null | the module's address (`module.repo["a"]`), or null in the root module                |
+| `module`          | string or null | the module's address (`module.app["a"]`), or null in the root module                |
 | `actions`         | array          | one or two of `create`, `update`, `delete`, `replace`, `read`, `import`, `forget`    |
 | `replace_order`   | string or null | `delete_then_create` or `create_then_delete` when `actions` has `replace`, else null |
 | `reason`          | string or null | OpenTofu's `action_reason`, `^[a-z_]{1,80}$`: `replace_because_cannot_update`, `delete_because_no_resource_config`, ... |
@@ -120,7 +118,7 @@ both become `["replace"]`, and `replace_order` keeps which came first. When the 
 
 Seen from a real OpenTofu 1.13 plan: `create`, `update`, `delete`, both replace orders, `forget` (a `removed` block
 with `destroy = false`), and both import forms. `read` (a data source read during apply) is passed through but was
-not produced in the spike.
+not produced in the test.
 
 ### `attrs[]`
 
@@ -143,8 +141,8 @@ not know them loses nothing but the wording: it shows the text as a string.
 
 `path` is the attribute name, then one segment per level: `.name` for an object key or a nested block's attribute,
 `[3]` for a position in a list, set or repeated block, and `["any text"]` (JSON string quoting) for a map key that is
-not a plain name (`^[A-Za-z_][A-Za-z0-9_-]*$`). Examples: `visibility`, `topics[2]`, `pages[0].source.branch`,
-`labels["needs: triage"]`.
+not a plain name (`^[A-Za-z_][A-Za-z0-9_-]*$`). Examples: `size`, `tags[2]`, `rules[0].source.name`,
+`labels["a b"]`.
 
 How to read `before` and `after`:
 
@@ -157,7 +155,7 @@ How to read `before` and `after`:
   other value is ever JSON text: lists and objects are always taken apart into their leaves.
 - An integer past 2^53 is written as its digits in a string, with `before_as` or `after_as` set to `number`: a JSON
   reader that keeps numbers as doubles would round it, and two values that differ would read the same. This needs
-  jq 1.7 in the exporter (macOS ships it); jq 1.6 has already rounded the number when the filter sees it.
+  jq 1.7 or later in the exporter; jq 1.6 has already rounded the number when the filter sees it.
 - `unknown: true` is OpenTofu's "known after apply". In an apply's run, the exporter reads the state after the
   apply (`tofu show -json`) and compares each resource the plan left a value unknown in with what the state now
   holds, under the marks of both: the values are there, `unknown` is false, and a value that turned out the same
@@ -176,20 +174,20 @@ All of this happens in the exporting account, in the filter, before a file exist
    values. Where either says `true`, for a leaf or a whole subtree, the entry is one line at that path with both
    values null and `sensitive: true`.
 
-2. **Values under a denied name or in a denied shape, marked or not.** Any object key in the path that contains,
-   in any letter case, one of `secret`, `token`, `password`, `passphrase`, `credential`, `private_key`,
+2. **Values under a denied name or in a denied shape, marked or not.** Any object key in the path that contains, in
+   any letter case, one of `secret`, `token`, `password`, `passphrase`, `credential`, `private_key`,
    `encrypted_value`, `plaintext_value`, `api_key`, `access_key`, `authorization`, `pem`, `dsn` or
    `connection_string` (with `-`, `_` or nothing between the words), or that is exactly `key` or `auth`, is treated
    as sensitive, with everything below it. So is any string that holds a PEM block (`-----BEGIN`) or a URL with a
    user name or a query string. This is belt and braces, and it over-matches on purpose: an attribute such as
    `secret_scanning` reads "sensitive" although its value is only `enabled`. Left off the list on purpose, because
-   they would hide settings that matter here: `cert`, `signature` (`required_signatures`) and `key` or `auth` inside
-   a longer name (`deploy_keys_enabled`, `commit_author_email_pattern`).
+   they would hide settings that matter in practice: `cert`, `signature` (`required_signatures`) and `key` or `auth`
+   inside a longer name (`deploy_keys_enabled`, `commit_author_email_pattern`).
 
 3. **Copies of values OpenTofu marks sensitive.** Every string, number and map key that rule 1 removed anywhere in
    the plan, and the value of every variable declared sensitive, is collected. A copy is then removed the same way
    wherever it turns up: in another value, as a map key in a `path` (the key reads `["(sensitive)"]`), or as an
-   instance key in an `address` or a `module` (the same placeholder). The spike showed why: OpenTofu does not mark
+   instance key in an `address` or a `module` (the same placeholder). A test root showed why: OpenTofu does not mark
    every copy (see below). How a copy is recognised:
    - a text of 6 characters or more: any string that contains it, as it is or as a JSON string escapes it (so a
      multi-line secret inside a `jsonencode()` value is caught), and any number equal to it;
@@ -208,12 +206,12 @@ All of this happens in the exporting account, in the filter, before a file exist
    `planned_values` and output changes, the state's attribute values, outputs and lineage, and every line OpenTofu
    printed, are never read into a file.
 
-What the spike showed (OpenTofu 1.13.11, state and plan encrypted with `pbkdf2` and `aes_gcm`, `enforced = true`):
+What a test root showed (OpenTofu 1.13, with state and plan encryption on):
 
 - `tofu show -json <planfile>` on an encrypted plan file prints the plan in clear. So does `tofu show -json` and
   `tofu state pull` for the state. Encryption protects the files, not what the commands print.
-- That JSON holds every variable's value in clear under `variables`, sensitive ones included. For the
-  GitHub-settings root that is the state passphrase itself. Hence rule 4.
+- That JSON holds every variable's value in clear under `variables`, sensitive ones included. Where the
+  encryption passphrase is passed as a variable, that is the passphrase itself. Hence rule 4.
 - A value copied from a sensitive one can lose its mark: `terraform_data.output` held the sensitive input in clear,
   with nothing in `before_sensitive`, and `tofu plan` printed it in its own text output. Hence rule 3.
 - `after_unknown`, `before_sensitive` and `after_sensitive` are sparse: `{}` where nothing is marked, `true` for a
@@ -284,12 +282,12 @@ Not part of the contract, but what it was built for. The design note's section "
   totals.
 - The portal checks every file again (the list under "What the portal must still do"), removes values again by the
   names and shapes of rule 2, and drops a run whose `at` is not the time in its `id`.
-- `/tofu.json`: the page's data, like `/status.json`. The box's own check of this feature (the setup repo's R13.4)
-  expects an object with `generated_at` (ISO-8601 UTC) and `interval` (seconds), generated within three intervals,
-  that holds the newest run's `id` as a string somewhere in it.
+- `/tofu.json`: the page's data, like `/status.json`. An outside check may rely on this much: an object with
+  `generated_at` (ISO-8601 UTC) and `interval` (seconds), generated within three intervals, that holds the newest
+  run's `id` as a string somewhere in it.
 
 ## Changing this
 
 A change that a reader of schema 1 would misread needs `"schema": 2` and a portal that reads both for a while. New
-optional keys do not: the portal ignores keys it does not know. The filters, their test (`ci/test/export.sh` in the
-exporter's repo), this file and the fixtures change together.
+optional keys do not: the portal ignores keys it does not know. The filters, their test, this file and the fixtures
+change together.
