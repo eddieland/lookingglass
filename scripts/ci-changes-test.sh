@@ -33,7 +33,7 @@ for path in lookingglass install.sh .nvmrc features/tofu/build.sh features/notes
 done
 
 # Neither.
-for path in README.md AGENTS.md CLAUDE.md SPEC.md PRODUCT.md LICENSE design/rust.md .claude/settings.json \
+for path in README.md AGENTS.md SPEC.md PRODUCT.md LICENSE design/rust.md .claude/settings.json \
   .github/dependabot.yml .rumdl.toml .editorconfig .editorconfig-checker.json scripts/minisign.sh \
   scripts/release-sign.sh scripts/release-lib.sh scripts/release-test.sh; do
   expect false false "$path"
