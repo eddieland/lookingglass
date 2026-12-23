@@ -329,7 +329,7 @@
         sec.append(el("h2", null, "Needs you"), ul);
         next.append(sec);
       } else if (total()) {
-        next.append(el("p", "lg-quiet", "Nothing needs you"));
+        next.append(el("p", "lg-quiet", "No check needs a look"));
       }
     }
     if (data && data.agents) next.append(agentsLine());
