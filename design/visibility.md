@@ -288,6 +288,12 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
   One document with everything could reach 50 MiB a root, and the list refetches every minute on a phone. A run's
   file holds only what is set (no null value, no false flag), and a build links the file from the build before
   when its bytes are the same, so a build every minute does not rewrite every run.
+- **`/tofu` with more than one root is an overview.** Each root has its name, the last drift check, apply and plan,
+  and one link to its own page, `/tofu?root=<root>`; a root that is not `ok` also has its state and the reason beside
+  its name. Stacked in full, a second root started several screens down on a phone. The verdict speaks of every
+  root when all are well, and names the worst one otherwise. A root's page has the state panel, the 10 newest runs
+  with a link to all of them (`&runs=all`), and the resources by type. With one root `/tofu` is that page. A name
+  that is malformed or unknown reads "This root is not listed" without being echoed.
 - **The run page is `/tofu/run?root=<root>&id=<id>`.** Without `root` it looks the id up in `/tofu.json`. Both
   values are checked against the schema's patterns in the browser before they are used in a path, and a bad or
   unknown one reads "This run is not listed" without being echoed. Resources are in groups by what happens to them,
