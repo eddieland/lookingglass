@@ -8,11 +8,11 @@ vocabulary, the tokens and the data the pages read.
 the screen, the state of the box, phone or desktop width and the theme. `prototype/lg.css` and `prototype/status.js`
 are the reference for packages A, C and D below. Where they and this page differ, they win.
 
-Decisions taken with Eddie:
+Decisions taken with the owner:
 
 - The landing page carries the health verdict.
 - The notes theme may use Quartz config plus one custom stylesheet, with no custom Quartz components. (Widened after
-  the first build, when Eddie saw the result: see "Decisions made during the build".)
+  the first build, when the owner saw the result: see "Decisions made during the build".)
 - The look is plain and conventional, with no visual metaphor.
 
 ## Surfaces
@@ -210,19 +210,19 @@ This is the shape the two working screens need. It is proposed here and is not y
   "schema": 1,
   "generated_at": "2026-12-18T14:03:00Z",
   "interval": 60,
-  "host": "agentbox",
+  "host": "examplebox",
   "state": "fail",
   "counts": { "ok": 3, "warn": 1, "fail": 1, "unknown": 1 },
   "checks": [
     { "id": "disk", "group": "box", "label": "Disk", "state": "ok",
-      "value": 81, "unit": "% free", "at": null, "last_ok_at": "2026-12-18T14:03:00Z", "reason": null },
+      "value": 80, "unit": "% free", "at": null, "last_ok_at": "2026-12-18T14:03:00Z", "reason": null },
     { "id": "tailscale", "group": "box", "label": "Tailscale", "state": "unknown",
       "value": null, "unit": null, "at": null, "last_ok_at": "2026-12-18T14:00:00Z", "reason": "timeout" }
   ],
   "features": [
     { "name": "notes", "route": "/notes", "title": "Notes", "state": "fail",
       "built_at": "2026-12-18T13:45:00Z", "attempted_at": "2026-12-18T14:00:00Z",
-      "count": 212, "count_unit": "pages", "reason": "exit" }
+      "count": 200, "count_unit": "pages", "reason": "exit" }
   ]
 }
 ```
@@ -272,7 +272,7 @@ fetching `/status.json` when no fixture is loaded.
 
 ## Open decisions
 
-- **Thresholds.** When disk space or vault sync age becomes `warn` or `fail` is for the collector authors and Eddie.
+- **Thresholds.** When disk space or vault sync age becomes `warn` or `fail` is for the collector authors and the owner.
   The design only needs the three states.
 - **History.** A strip of each check's last runs would show when a problem began. It needs the aggregator to keep a
   short log, so it is left out of version 1.
@@ -302,8 +302,8 @@ What changed between this plan and what shipped. The prototype is kept as it was
   `features/notes/check-output.mjs` fails a build that names another host.
 - **The portal bar on notes, and a home page that is not empty.** This was the open decision "a link home at the
   top of notes". The first build kept to config and CSS: a white Quartz page with its own "Notes" title and the way
-  back in the footer, and for a vault with no `index.md` a home page with a title and nothing else. Eddie opened it
-  on his phone and found the home page empty and the notes unlike the rest of the site, so the decision was taken:
+  back in the footer, and for a vault with no `index.md` a home page with a title and nothing else. The first
+  look on a phone found the home page empty and the notes unlike the rest of the site, so the decision was taken:
   `quartz.layout.ts` now defines two small components.
   - `Bar` goes in Quartz's header slot. `build.sh` passes `SITE_TITLE` and the feature list (`bar.sh`, the same
     rules as `lib/site.sh`) in the environment; the component prints them as text. Every link has
@@ -314,7 +314,7 @@ What changed between this plan and what shipped. The prototype is kept as it was
     folder cannot appear, and it uses Quartz's own slugs, so a name needs no escaping and a link cannot resolve to a
     same-named note. Quartz's built-in `RecentNotes` follows it, on the home page only.
   - Quartz's `PageTitle` and `Footer` are gone: the bar says "Notes" and carries the way back.
-- **What the second look at the notes changed.** A review of the above on the owner's vault found every note title
+- **What the second look at the notes changed.** A review of the above on a real vault found note titles
   printed two or three times, and smaller differences from the portal. Since then:
   - A `LeadingTitle` transformer in `quartz.config.ts` makes a note's first `# Heading` its title and removes it
     from the body, when the front matter names no title or the same one. Breadcrumbs no longer end with the page.

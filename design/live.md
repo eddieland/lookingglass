@@ -1,6 +1,6 @@
 # Live updates
 
-Eddie wants the pages to update themselves the moment something changes (2026-12-19), instead of on a timer. This
+The pages should update themselves the moment something changes, instead of on a timer (decided 2026-12-19). This
 note fixes how, before any code: one read-only event stream, behind the same auth as every page, that says *what*
 changed and never *what it changed to*. It also settles how the portal's own pages are generated, since live
 updates move the drawing into the browser.
@@ -72,8 +72,8 @@ arrive with this route.
 
 ### `tailscale serve`
 
-serve is Go's reverse proxy, which flushes a `text/event-stream` response as it is written. That is checked on the
-box before the pages rely on it: `curl -N` through the tailnet address must print the `hello` at once.
+serve is Go's reverse proxy, which flushes a `text/event-stream` response as it is written. That is checked on a
+deployed box before the pages rely on it: `curl -N` through the tailnet address must print the `hello` at once.
 
 ## The pages
 
@@ -106,8 +106,8 @@ design/visibility.md gains a row for the stream in "`/api/v1` and the access log
 ## In order
 
 1. **The stream:** the route, the watcher, the limits and the timeouts, with tests that open a stream, publish a
-   build, and read the event; that a 403 opens no stream; and that the 33rd stream is 503. Then on the box, through
-   `tailscale serve`.
+   build, and read the event; that a 403 opens no stream; and that the 33rd stream is 503. Then on a deployed box,
+   through `tailscale serve`.
 2. **The landing page and `/status`** listen to it, polling as the fallback.
 3. **`/sessions` and `/tofu`** the same.
 4. **The render:** minijinja templates, the bar and cards drawn by `status.js`, `lib/site.sh` and its token

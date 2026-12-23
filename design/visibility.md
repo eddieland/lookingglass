@@ -1,22 +1,22 @@
 # Visibility: sessions, and what else the box can show
 
-Eddie, after seeing version 1 on his phone: "start building out more visibility", for example "a deep dive into
-active Claude sessions and their subprocesses", and "not sure what else". This note proposes one new feature,
-`/sessions` (a list and a per-session process tree), built in four small pull requests after a one-hour spike. It
-ranks what else is worth seeing and starts that track with one power row on `/status`. Every route stays read-only,
-and nothing here needs root. The choices that are Eddie's are in "Decisions for Eddie".
+The goal after version 1 is more visibility: a deep dive into active Claude sessions and their subprocesses, and
+whatever else is worth seeing. This note proposes one new feature, `/sessions` (a list and a per-session process
+tree), built in four small pull requests after a one-hour spike. It ranks what else is worth seeing and starts that
+track with one power row on `/status`. Every route stays read-only, and nothing here needs root. The choices that are
+the owner's are in "Decisions for the owner".
 
-Accounts are named by role throughout: the **portal account** (runs lookingglass and the agent's sessions), the
-**admin account** (Eddie's own) and the **digest account** (mail and news; its content never leaves it).
+Accounts are named by role throughout: the **portal account** (runs lookingglass and the sessions it can describe in
+full) and **other accounts** (any other local account: the portal sees their processes, never their files).
 
 ## What the box can tell us
 
-Three scouts looked at the live box from the admin account, read-only. What shapes the design:
+What shapes the design, from a read-only look at a machine that runs Claude Code sessions:
 
 | Signal                                                        | Who can read it      | Sensitivity                                      |
 | ------------------------------------------------------------- | -------------------- | ------------------------------------------------ |
 | Process skeleton: pid, parent, user, start, CPU, memory, tty, executable name | Any account, for every account | Low                              |
-| Full command line (`ps args`)                                 | Any account          | High: prompts, a system prompt, whole tool scripts |
+| Full command line (`ps args`)                                 | Any account          | High: it can carry prompts and whole scripts      |
 | Environment, working directory, open files                    | The owning account   | Secret or private                                |
 | Session registry: one small file per live session (pid, `busy` or `idle`, kind, version, working directory, a session name) | The owning account | Low, except the name and directory |
 | Transcripts: model, tool names, row counts, subagent files, last write time | The owning account | Low for those keys; everything else in them is content |
@@ -26,15 +26,15 @@ Three scouts looked at the live box from the admin account, read-only. What shap
   about 0.07 s.
 - **Subagents are not processes.** They run inside the session, so they have no CPU or memory of their own and show
   only as counts from files on disk.
-- **The portal sees every account's tree and only its own account's detail.** Sessions run as the admin account get a
+- **The portal sees every account's tree and only its own account's detail.** Sessions of any other account get a
   tree and nothing else, unless that account runs an exporter (see "Not in this round").
-- **Command lines are the hazard.** They are world-readable on this box and carry prompts and scripts. The design
-  never asks `ps` for them.
+- **Command lines are the hazard.** Any local account can read them, and they can carry prompts and scripts. The
+  design never asks `ps` for them.
 - **The registry's session name is derived from the conversation,** so it is content. Next to each registry file sits
   a key file that must never be opened.
 - **Detached children cannot be traced back** to the session that started them.
-- **Not verified:** the registry's shape under the portal account, and whether headless runs or runs started by the
-  agent gateway write a registry file at all. Nothing separates "idle, done" from "idle, waiting for an answer".
+- **Not verified:** the registry's shape under the portal account, and whether headless runs or runs started by
+  another program write a registry file at all. Nothing separates "idle, done" from "idle, waiting for an answer".
 
 ## The recommended design
 
@@ -122,9 +122,9 @@ Activity is its own closed list, shown as a grey tag with no state colour. The f
   "counts": { "sessions": 3, "working": 1, "idle": 1, "unknown": 1 },
   "groups": [ { "account": "<account>", "own": true, "sessions": [ {
     "id": "a1b2c3d4", "source": "registry", "headless": false, "kind": "interactive",
-    "activity": "working", "activity_since": "<ISO>", "started": "<ISO>", "pid": 4242, "version": "2.1.352",
-    "totals": { "procs": 4, "rss_kb": 510096, "cpu_pct": 7.5 }, "truncated": false,
-    "tree": { "exe": "claude", "elapsed_s": 23352, "cpu_pct": 7.5, "rss_kb": 502880, "children": [] } } ] } ],
+    "activity": "working", "activity_since": "<ISO>", "started": "<ISO>", "pid": 4242, "version": "1.2.3",
+    "totals": { "procs": 4, "rss_kb": 400000, "cpu_pct": 7.5 }, "truncated": false,
+    "tree": { "exe": "claude", "elapsed_s": 20000, "cpu_pct": 7.5, "rss_kb": 390000, "children": [] } } ] } ],
   "ended": [ { "id": "0f9e8d7c", "account": "<account>", "headless": true,
                "started": "<ISO>", "last_seen": "<ISO>", "first_missing": "<ISO>" } ] }
 ```
@@ -169,13 +169,13 @@ in the portal's private state directory.
   link, at most 16 KB, in a directory nobody else can write. The sanitiser reads eight keys and nothing else (see
   "As built" for which).
 - **Other accounts are processes-only by construction.** The portal cannot read their files, and no exporter exists
-  in this round. For the digest account this is the mail and news rule holding without a filter.
+  in this round. For every other account the content rule therefore holds without a filter.
 - **Refresh.** `INTERVAL=${SESSIONS_INTERVAL:-15}`. The page polls every 15 s while the tab is visible and is stale
   after 45 s. A build costs about 5% of one core at most. No ticker and no interval under 10 s.
 - **Failure.** A collector that fails or times out gives valid JSON with one `failed` source, and the build exits 0,
   so a sessions fault never turns the whole box red. Only a crash in the sanitiser fails the build; the last good
   page then stays and goes stale.
-- **Trust.** The reader is the one allowed login, who already reads the vault at `/notes`. What is defended is the
+- **Trust.** The reader is an allowed login, who can already read the vault at `/notes`. What is defended is the
   JSON, which agents read too, and anything that should not leave its account. Every input is treated as hostile and
   the sanitiser drops any key or value outside the table above.
 - **Cross-user drop directory: not used.** If an exporter is ever wanted, the rules are in "Not in this round".
@@ -188,7 +188,7 @@ in the portal's private state directory.
 | No funnel; the server never public     | Yes        | No listener, host or route kind is added                                         |
 | Every route is read-only               | Yes        | Three GET routes of static files. No control, so no auth review is triggered     |
 | The status page shows only states, timestamps and counts | Yes, for `/status` | It gains one automatic row with a count. `/sessions` goes further: see below |
-| No mail, digest or notes content       | Yes        | The digest account is a process skeleton; its command line is never requested    |
+| No content from messages, notes or files | Yes      | Another account is a process skeleton; its command line is never requested       |
 | No sudo in scripts                     | Yes        | Nothing in pull requests 1 to 4 needs root                                       |
 | Never push to `main`                   | Yes        | Each phase is a pull request                                                     |
 | POSIX shell glue, pinned tools         | Yes        | `sh` and `awk` for collection; the sanitiser uses the Node already pinned        |
@@ -212,44 +212,40 @@ Proposed addition to AGENTS.md, after the status-page rule (accepted on 2026-12-
 
 | # | Surface                          | What it answers                                             | Where                      |
 | - | -------------------------------- | ----------------------------------------------------------- | -------------------------- |
-| 1 | Power and sleep                  | Is it on the charger? Did it sleep? (It was on battery when scouted, and the portal did not say so) | more rows on `/status` |
-| 2 | Service health per LaunchDaemon  | Is everything that should run running? Did a scheduled one fail? | rows on `/status`: built |
-| 7 | Requirement checks               | Is the box still set up correctly? Counts and the file's age, no ids | later                |
-| 8 | "Needs attention" and a timeline | What changed since I last looked?                           | later                      |
+| 1 | Power and sleep                  | Is it on the charger? Did it sleep? | more rows on `/status` |
+| 2 | Service health per launchd service  | Is everything that should run running? Did a scheduled one fail? | rows on `/status`: built |
+| 3 | Requirement checks               | Is the box still set up as intended? Counts and an age only | later                      |
+| 4 | "Needs attention" and a timeline | What changed since I last looked?                           | later                      |
 
 Row 2 is `features/status/collectors/45-services`: a row for each launchd label in `SERVICES`, with the label's last
 part as its name, a state, one word (`running`, `idle`, `waiting`, `stopped`, `failed`, `killed`, `missing`). Never a
-path, an argument, an exit code or a log line. Row 7 waits for something to run the check on a schedule. Vault sync is
+path, an argument, an exit code or a log line. Row 3 waits for something to run the check on a schedule. Vault sync is
 already shipped as an optional collector and only needs turning on.
 
-The box has its own health watch, a program that checks the daemons, the digests, the backup and more every ten
-minutes and posts problems to a chat. The portal does not repeat its checks. `features/status/collectors/46-watch`
-shows the one thing it cannot report, itself: when it last ran, how many problems it sees, and whether it can send
-alerts. Never which problems.
+A box may run a separate health watch that keeps its own state in a small JSON file (`WATCH_FILE`). The portal does
+not repeat its checks. `features/status/collectors/46-watch` shows the one thing such a watch cannot report, itself:
+when it last ran, how many problems it sees, and whether it can send alerts. Never which problems.
 
-**Dropped: the digest pipeline (4), which the watch checks, and backup freshness (3), the agent gateway (5) and
-scheduled jobs (6).** Those three belong to Hermes, the agent on the same box: the backup is one of its cron jobs, and
-its web app shows its jobs, connections, sessions and inbox. The portal does not repeat what Hermes shows (Eddie,
-2026-12-22). It shows what Hermes does not see: the vault, the box, services under launchd (the mail and news digests
-among them), Claude Code sessions and OpenTofu.
+**Left out: backups and late scheduled jobs.** Any box has them (is the newest backup recent, did a job miss its
+run), but where another tool already reports them the portal does not repeat it (decided 2026-12-22). The portal shows
+the vault, the box, services under launchd, Claude Code sessions and OpenTofu. A scheduled job that launchd runs, a
+backup for example, can still be a service row.
 
 ## OpenTofu state and plans
 
-Eddie asked for this after the first draft of this note: "OpenTofu state + plans deep dive / recent plans". It is a
-second page, built after `/sessions`, and it is the first feature that needs a file written by another account.
+Added after the first draft of this note: OpenTofu state and recent plans in depth. It is a second page, built
+after `/sessions`, and it is the first feature that needs a file written by another account.
 
-**What exists.** One OpenTofu root runs on the box: the GitHub-settings repo. Its three workflows run on the
-self-hosted runner as the settings account: a plan on every pull request, an apply on every push to the default
-branch, and a drift plan once a day. State is a local file in that account's home, and state and plan files are
-encrypted with a passphrase from its env file. The home is closed to every other account, so the portal can read
-none of it, and it must never hold the passphrase.
+**What it assumes.** An OpenTofu root is planned and applied by automation that runs as another local account: a plan
+on every pull request, an apply on every push to the default branch, and a scheduled drift plan. Its state and plan
+files stay in that account's home, which the portal cannot read, and they may be encrypted. The portal must never hold
+the passphrase.
 
-**How the data gets out.** The settings account exports; the portal only reads. After each plan, apply and drift run,
-one new step in the workflow runs `tofu show -json` on the plan it has just made and passes it through a small
-filter, which writes one summary file into a shared drop directory (the pattern the digests already use for their
-status files). The portal's collector treats that directory as hostile input: regular files only, no links followed,
-a size cap, every field checked against the policy below, and anything else dropped. The filter runs where the
-secrets are, so a secret is removed before the file exists, not after.
+**How the data gets out.** That account exports; the portal only reads. After each plan, apply and drift run, one
+step runs `tofu show -json` on the plan just made and passes it through a small filter, which writes one summary
+file into a shared drop directory. The portal's collector treats that directory as hostile input: regular files
+only, no links followed, a size cap, every field checked against the policy below, and anything else dropped. The
+filter runs where the secrets are, so a secret is removed before the file exists, not after.
 
 **Pages.** `/tofu` is the list: one panel for the state (resources by type as counts, the state serial, when it last
 changed, and the last drift run with how many resources differed), then recent runs, newest first, one row each:
@@ -270,16 +266,15 @@ built" below.)
 | Attribute values, before/after | Shown for every attribute that changes, length-capped, unless OpenTofu marks the value sensitive or not yet known; those read "sensitive" or "known after apply" (on an apply, the exporter reads them from the state after it, and only those it could not read say "set by the apply") |
 | Raw plan text, error text     | Never exported. A failed run shows `failed` and links nowhere                      |
 
-Resource addresses carry repository and ruleset names. That is the same step beyond "states, timestamps and counts"
-as the project name on `/sessions`, and the same sentence in AGENTS.md would cover it.
+Resource addresses carry the names of the managed resources. That is the same step beyond "states, timestamps and
+counts" as the project name on `/sessions`, and the same sentence in AGENTS.md would cover it.
 
-**What needs whom.** The exporter step is a change to that repo's workflows, which the box's rules allow only on a
-branch, through a pull request Eddie merges. Creating the drop directory with the right owner and mode is a root step,
-so it is a script in the setup repo that Eddie runs. The portal side (collector, sanitiser, two pages) is an ordinary
-feature directory and needs neither.
+**What needs whom.** The exporter step is a change to the automation of the root it exports, in that root's own
+repository. Creating the drop directory with the right owner and mode is a root step, done by hand. The portal side
+(collector, sanitiser, two pages) is an ordinary feature directory and needs neither.
 
 **Not verified.** Nothing here was run: the shape of `tofu show -json` for an encrypted plan file, and whether the
-runner's job can write outside its work directory, both need a spike as the settings account.
+exporting job can write outside its work directory, both need a spike as the account that runs OpenTofu.
 
 ### `/tofu` as built
 
@@ -295,19 +290,18 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
   when its bytes are the same, so a build every minute does not rewrite every run.
 - **The run page is `/tofu/run?root=<root>&id=<id>`.** Without `root` it looks the id up in `/tofu.json`. Both
   values are checked against the schema's patterns in the browser before they are used in a path, and a bad or
-  unknown one reads "This run is not listed" without being echoed. Resources are in groups by what happens to
-  them, what is destroyed or replaced first. In a group, addresses are a tree: the steps two or more resources
-  share (a module call such as `module.repo["skills"]`, a resource with several keys) are written once, with the
-  resources under them, each named by the rest of its address. A switch above the groups, two links, shows the
-  addresses in full instead (`&view=flat`, kept by every link of the run); it is there only when the tree has a
-  branch. A run of more than 50 resources opens as an index: a list of what happens with counts, linking down to
-  its group; in a group, one panel for each block of configuration (the address without the keys that differ
-  between its resources, such as
-  `module.repo.github_repository.this`), in the same tree, and in it the resources by what they change. When
-  they all change the same few attributes to the same short values, the panel says so once ("All 120 change: `x`
-  1 → 2"); else it names the attributes. Each resource is a link, its key as the text, to its own page
-  (`&r=<n>`), which has "Previous" and "Next" in the order the run's page draws them and goes back to the same
-  place in the index. Nothing is hidden.
+  unknown one reads "This run is not listed" without being echoed. Resources are in groups by what happens to them,
+  what is destroyed or replaced first. In a group, addresses are a tree: the steps two or more resources share (a
+  module call such as `module.site["a"]`, a resource with several keys) are written once, with the resources under
+  them, each named by the rest of its address. A switch above the groups, two links, shows the addresses in full
+  instead (`&view=flat`, kept by every link of the run); it is there only when the tree has a branch. A run of more
+  than 50 resources opens as an index: a list of what happens with counts, linking down to its group; in a group,
+  one panel for each block of configuration (the address without the keys that differ between its resources, such as
+  `module.site.example_thing.this`), in the same tree, and in it the resources by what they change. When they all
+  change the same few attributes to the same short values, the panel says so once ("All 120 change: `x` 1 → 2");
+  else it names the attributes. Each resource is a link, its key as the text, to its own page (`&r=<n>`), which has
+  "Previous" and "Next" in the order the run's page draws them and goes back to the same place in the index. Nothing
+  is hidden.
 - **`run_url` is never served,** not even in the JSON: only the workflow run's number, as text. Nothing the portal
   serves names another host.
 - **The collector removes sensitive values again.** A path that contains one of the schema's denied names (any
@@ -322,14 +316,14 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
 - **Limits of one build:** 8 roots, the newest 50 runs a root (200 files tried), 64 MiB read in all.
 - **Feature state.** `fail`: the newest apply failed. `warn`: the newest drift run found differences or did not
   finish; nothing has run for 48 hours (the schema's first draft said 26); no drift run has for 48 hours, whatever
-  else ran, so a dead nightly job cannot hide behind pull-request plans; or the drop directory cannot be listed.
+  else ran, so a dead scheduled job cannot hide behind pull-request plans; or the drop directory cannot be listed.
   `unknown`: nothing has been exported yet. A root with no runs has no say while another has some. A failed plan on
   a pull request is `fail` on its own row only, and the verdict sentence speaks of the last drift check and the
   last apply, nothing else. The newest apply and drift are taken from the run files and from `state.json`,
   whichever is later, so they survive pruning.
 - **Two badges that are not states.** A plan or an apply that finished and changes resources reads "Changes", and
   one that destroys or replaces any reads "Destroys" or "Destroyed", in a badge with no state colour (grey outline;
-  filled in the ink colour). A green "OK" on a plan that deletes two repositories was the wrong glance. The five
+  filled in the ink colour). A green "OK" on a plan that deletes resources was the wrong glance. The five
   states and their colours are untouched; the destroy count is also first and bold in the row.
 - **Values.** A string is shown in quotes with its line breaks and inner quotes as they are. One that is exactly
   compact JSON is laid out over lines and says so. In long values the part that differs from the other side is
@@ -348,8 +342,8 @@ The contract with the exporter is [features/tofu/SCHEMA.md](../features/tofu/SCH
 
 | Step | Pull request | Done when |
 | ---- | ------------ | --------- |
-| 0. Spike | None. A read-only hour as the portal account, recording shapes only | Known: the registry's shape there; whether headless and gateway-started runs register; whether `pmset` and `launchctl print` answer for that account |
-| 1. Page | `feat(sessions)`: trees for every listed account, `working` and `idle` for the portal's own | `make check` and `doctor` pass; on his phone Eddie sees a session go from working to idle within 30 s |
+| 0. Spike | None. A read-only hour as the portal account, recording shapes only | Known: the registry's shape there; whether headless and program-started runs register; whether `pmset` and `launchctl print` answer for that account |
+| 1. Page | `feat(sessions)`: trees for every listed account, `working` and `idle` for the portal's own | `make check` and `doctor` pass; on a phone, a session is seen to go from working to idle within 30 s |
 | 1b. Power | `feat(status)`: one `power` collector in the Box group, in parallel | Unplugging the charger shows a warning on `/` within two minutes |
 | 2. Finished | `feat(sessions)`: the ended list, from a small history file in the state directory | A headless run appears under "Finished in the last 24 h"; entries age out; a reused pid is a new session |
 | 3. Depth | `feat(sessions)`: model, last activity, counts, current tool and subagents from the portal account's transcripts | The detail page shows them; the build stays under 1 s with a warm cache |
@@ -374,28 +368,27 @@ Tests, in `tests/sessions.sh`, run from `make test`:
 - **Pull request 3 adds** synthetic transcripts with a canary in every content field, checked against the JSON and
   the cache; a broken first line; a 400 KB line; and proof that key files are never opened.
 
-**Root, through the box's setup repo:** nothing in steps 0 to 4. Root is needed only for things outside this round:
-an exporter for another account, a schedule for the requirement check, and moving the digest's system prompt off its
-command line (an exposure on the box today that this work found and does not worsen).
+**Root:** nothing in steps 0 to 4. Root is needed only for things outside this round: an exporter for another account
+and a schedule for the requirement check.
 
-After the sessions feature: `/tofu`, in three steps. A spike as the settings account (the two unverified points
-above); the exporter and the drop directory (one workflow pull request and one root script); then the portal feature
-with fixtures for a plan, an apply, a drift run with differences and a failed run.
+After the sessions feature: `/tofu`, in three steps. A spike as the account that runs OpenTofu (the two unverified
+points above); the exporter and the drop directory (one workflow pull request and one root script); then the portal
+feature with fixtures for a plan, an apply, a drift run with differences and a failed run.
 
-## Decisions for Eddie
+## Decisions for the owner
 
 1. **Accept that `/sessions` shows more than states, times and counts,** and add the sentence above to AGENTS.md.
    Recommended: yes. Cost: the rule now has a second, looser page that every later change must be held to.
 2. **Show the project folder name** (pull request 4). Recommended: yes for the portal account's sessions, basename
-   only, branch as `default` or `other`, off in the repo and on in the box's config. Cost: private project names
-   appear in a JSON document that agents with the allowed identity can read. Without it rows read "Session a1b2c3d4".
-3. **Show the root pid on the session page.** Recommended: yes; with no stop button it is what Eddie needs to act
-   over SSH. Cost: one more identifier on the page, though any local account can already list it.
+   only, branch as `default` or `other`, off by default. Cost: private project names appear in a JSON document that
+   every allowed login can read. Without it rows read "Session a1b2c3d4".
+3. **Show the root pid on the session page.** Recommended: yes; with no stop button it is what an operator needs to
+   act from a shell. Cost: one more identifier on the page, though any local account can already list it.
 4. **Keep a "finished in the last 24 h" list** (pull request 2). Recommended: yes, holding only id, account, kind and
    times. Cost: a small history file, and runs shorter than 15 s can be missed. Without it the page is often empty
    between headless runs.
-5. **Which accounts are listed, and how much for the admin account.** Recommended: list all three; the admin and
-   digest accounts show processes only, with no exporter. Cost: Eddie's own sessions show a tree and no status.
+5. **Which accounts are listed, and how much for the others.** Recommended: every account in `SESSIONS_USERS`; all
+   but the portal's own show processes only, with no exporter. Cost: their sessions show a tree and no status.
 6. **Should a session ever colour the verdict?** Recommended: no. Cost: a session that has hung is visible only on
    `/sessions`, not on the landing page.
 7. **Start the "what else" track now with the power row,** warning whenever the box is on battery. Recommended: yes.
@@ -406,28 +399,28 @@ with fixtures for a plan, an apply, a drift run with differences and a failed ru
 
 ### Decided, 2026-12-18
 
-Eddie answered the two that shape the rest:
+The two that shape the rest:
 
-- **Names may be shown on pages beyond `/status`** (decisions 1 and 2): "Yes". AGENTS.md gains a rule for these
+- **Names may be shown on pages beyond `/status`** (decisions 1 and 2): yes. AGENTS.md gains a rule for these
   pages in the same change as this note, and project names are shown for the portal account's sessions.
-- **The OpenTofu deep dive** (decision 8): "Pretty deep. Access isn't my concern." So there is no allow-list: every
-  changed attribute shows its before and after values, except values OpenTofu marks sensitive, which are removed
-  by the exporter before the file is written. The drop directory is readable by other local accounts.
+- **The OpenTofu deep dive** (decision 8): every changed attribute shows its before and after values, and there is no
+  allow-list. Values OpenTofu marks sensitive are the exception: the exporter removes them before the file is written.
+  The drop directory is readable by other local accounts, by design.
 
-Decisions 3 to 7 stand as recommended until he says otherwise.
+Decisions 3 to 7 stand as recommended.
 
 ### As built, 2026-12-18
 
-Pull requests 1 to 4 were built together as `features/sessions/`. A read-only spike came first, run as the admin
-account on the box (macOS), whose own sessions stood in for "the account the collector runs as". Where the box or
-the build differ from the text above, this list wins.
+Pull requests 1 to 4 were built together as `features/sessions/`. A read-only spike came first, on macOS, as a second
+account whose own sessions stood in for "the account the collector runs as". Where the spike or the build differ from
+the text above, this list wins.
 
 **What the spike found.**
 
 - **The registry** is `~/.claude/sessions/<pid>.json`, one file per live session, in a directory only its owner can
   enter. Next to it sits `<pid>.<64 hex>.key`, which the file-name rule already excludes and nothing opens.
 - **The start time in it is text,** `procStart`, written the way `ps -o lstart` prints a start in UTC ("Fri Dec 18
-  17:00:24 2026"). So the collector runs `ps` under `TZ=UTC0`, and the join is: same pid, and both texts parse to
+  12:00:00 2026"). So the collector runs `ps` under `TZ=UTC0`, and the join is: same pid, and both texts parse to
   the same second. A file whose start is missing, unreadable or different is not used.
 - **Eight keys are read.** `pid` and `procStart` for the join. `status` (`busy` is `working`, `idle` is `idle`, any
   other word is no tag), `statusUpdatedAt`, `kind` and `version` go through the policy. `cwd` and `sessionId` are
@@ -435,7 +428,7 @@ the build differ from the text above, this list wins.
 - **Transcripts** are `~/.claude/projects/<the working directory, every character outside A-Z a-z 0-9 as "-">/`
   `<session id>.jsonl`. Subagent transcripts are `agent-*.jsonl` files under `<session id>/subagents/`, some of
   them nested in workflow folders, so they are counted down to four levels.
-- **Rows can be large:** one was 385 KB. The reader takes rows up to 4 MB, skips a longer one unread, reads only
+- **Rows can be large:** several hundred KB. The reader takes rows up to 4 MB, skips a longer one unread, reads only
   what was appended since the last build and stops after 32 MB of one transcript in one build; the rest waits for
   the next build, and until then the counts are those of the part read. A small cache in the state directory
   holds counts, offsets and a hash of each pending tool call's id: no text from a transcript.
@@ -458,8 +451,8 @@ the build differ from the text above, this list wins.
 - **`branch_class`** comes from the branch the transcript records (`main` or `master` is `default`). No `git` runs.
 - **`current_tool`** is the last tool call with no result yet, and only while the session is `working`. A new
   turn clears it, so a tool that was interrupted does not stay "running" for ever.
-- **Names are off unless the config says `SESSIONS_NAMES=on`** (decision 2: off in the repo, on in the box's
-  config). `yes`, `1` and `true` also count, in any case; unset, misspelt or an unreadable config is off.
+- **Names are off unless the config says `SESSIONS_NAMES=on`** (decision 2: off by default). `yes`, `1` and `true`
+  also count, in any case; unset, misspelt or an unreadable config is off.
 - **`project` is checked for shape, not against a list.** It is the last part of the session's working
   directory: at most 32 characters of `A-Z a-z 0-9 . _ -`, with at most one dot (a host name has more), no part
   over 16 characters or that reads as a hash (a token), and not the name of a listed account (a home directory).
@@ -503,8 +496,8 @@ its code path with the link-count check, which is. The leak test copies the pinn
 (macOS kills a copy of one of its own tools) and starts it with no parent, because under a real session it would
 be that session's child and not a session.
 
-**Still not verified.** The code path as the real portal account; whether headless runs and runs started by the
-agent gateway write a registry file (if not, they show a tree and no tag); what `procStart` holds on Linux (if it
+**Still not verified.** The code path as the real portal account; whether headless runs and runs started by
+another program write a registry file (if not, they show a tree and no tag); what `procStart` holds on Linux (if it
 is not the `lstart` text, sessions there show no tag); what a session's `status` reads while it waits for an
 answer; and the size of the scheduler's log at one line per 15 s build.
 
@@ -523,13 +516,13 @@ What the Rust server (design/http.md) adds, behind the same auth as every page:
 ## Not in this round
 
 - **Actions (stop, kill).** A state-changing route needs its own design note and an auth review first.
-- **One reverse proxy for every app.** A proxy route fronts endpoints that change state, so it falls under the same
-  rule; plain links to the other apps cost nothing meanwhile.
-- **History charts.** The plan rules out charts, and nothing yet keeps the samples; a text timeline is item 8.
+- **A reverse proxy in front of other apps.** A proxy route fronts endpoints that change state, so it falls under
+  the same rule; plain links to other apps cost nothing meanwhile.
+- **History charts.** The plan rules out charts, and nothing yet keeps the samples; a text timeline is row 4.
 - **A sessions exporter for other accounts.** (The OpenTofu page does need an exporter, and is where that pattern
   gets built first.) For sessions it needs a root step and a private drop directory nobody has tested. If built:
   it decorates only sessions the portal itself sees in `ps` as owned by the file's owner; figures always come from
   the portal's own `ps`; the file is opened without following links and checked for owner, link count and size; the
-  exporter runs from a root-owned copy the portal account cannot write; the digest account never gets one.
+  exporter runs from a root-owned copy the portal account cannot write; an account whose data is private never gets one.
 - **Reading command lines** for subcommand words or flags, a "detached processes" list, token sums and cost: small
   gains that each open a leak or a guess.
