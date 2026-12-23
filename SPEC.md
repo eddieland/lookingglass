@@ -1,9 +1,9 @@
 # lookingglass v1 spec
 
-Eddie's personal "agentbox portal": a tailnet-only web front door for a small always-on Mac (and any box it moves to).
-Version 1 has two features: a notes viewer for the Obsidian vault at `/notes`, and a read-only status page at
-`/status`. It must be portable: an agent on any Mac or Linux box clones it, runs one command, and has the daemon
-running. The repo is private and personal, so documentation stays lean; install and test quality stay high.
+A tailnet-only web front door for a small always-on box. Version 1 has two features: a notes viewer for an Obsidian
+vault at `/notes`, and a read-only status page at `/status`. It must be portable: an agent on any Mac or Linux box
+clones it, runs one command, and has the daemon running. The repo is public. Documentation stays lean; install and
+test quality stay high.
 
 ## Stack (decided)
 
@@ -62,7 +62,7 @@ running. The repo is private and personal, so documentation stays lean; install 
 - Optional collectors under `collectors-optional/`, enabled via config: last-sync time of the vault git repo (from git,
   no content), and a parser of a `STATUS.md`-style file at a configured path, showing a summary. Status and counts
   only.
-- Hard rule (AGENTS.md): the status page never displays content from mail, news digests or notes. Only states,
+- Hard rule (AGENTS.md): the status page never displays content from messages, notes or any other file. Only states,
   timestamps and counts.
 - Mobile-first, readable on a phone, no external CDN or font dependencies.
 
@@ -88,7 +88,7 @@ running. The repo is private and personal, so documentation stays lean; install 
 - Short README: what it is, quickstart (clone, copy conf, `./install.sh`), config reference, the auth trust model, how
   to add a feature, uninstall.
 - `AGENTS.md`: how an agent installs, updates and verifies this, plus the hard rules.
-- `.gitignore` for conf, node_modules, build output, `.bin/`, content dirs. No license file (private repo).
+- `.gitignore` for conf, node_modules, build output, `.bin/`, content dirs. No license file yet.
 - CI (GitHub Actions): shellcheck, then a smoke test that builds against `tests/fixture-vault/` (a few notes with
   wikilinks, a callout, and an excluded `digests/` folder), starts Caddy on a temp port, and asserts: the excluded
   folder is absent from the output, a request with the right `Tailscale-User-Login` gets 200, a wrong or missing header
@@ -98,26 +98,24 @@ running. The repo is private and personal, so documentation stays lean; install 
 ## Constraints
 
 - No secrets, tokens or login links in the repo or in any output.
-- No sudo. Anything that needs it is a documented manual step for Eddie.
-- No employer or work material in this repo or on the box.
+- No sudo. Anything that needs it is a documented manual step for whoever administers the box.
+- The repo is public: only material that belongs in a public repo.
 
 ## Done means
 
-Run it on the box against the real vault path and show: `./lookingglass doctor` output, the 200 and 403 checks against
+Run it on a box against a real vault and show: `./lookingglass doctor` output, the 200 and 403 checks against
 the real socket, `tailscale serve status`, and a passing `tests/smoke.sh`. Report what was verified and what could not
-be (for example the phone test, which Eddie does). If `tailscale serve` with a unix target doesn't work as the `agent`
-user, say exactly what failed and which fallback was used.
+be (for example a test from a phone). If `tailscale serve` with a unix target doesn't work as the service's user, say
+exactly what failed and which fallback was used.
 
 ## Notes
 
-- `ALLOWED_LOGINS` needs Eddie's Tailscale login (the email-style name in the Tailscale admin console); the installer
-  stops and asks for it.
+- `ALLOWED_LOGINS` needs the owner's Tailscale login (the email-style name in the Tailscale admin console); the
+  installer stops and asks for it.
 - Header auth is only as strong as the transport: that is why the unix socket is preferred and `doctor` tests the 403
   path.
-- Mail and news digests on the box belong to another user (`digest`). Their content stays off the status page: counts
-  and states only.
-- The repo is `eddieland/lookingglass` (private). `eddie-agentbox` has Write and its token covers it; `main` requires a
-  pull request with one approval, and only admins may create `v*` tags.
+- Data that belongs to other accounts on the box stays off the status page: counts and states only.
+- Changes reach `main` only by pull request (AGENTS.md).
 
 ## Decisions made during the build
 
@@ -165,9 +163,9 @@ Where these differ from the text above, these are what shipped.
   `serve` and a full `build` (a failing build does not). `restart` checks them first and leaves a running service
   alone.
 - **State is private.** The CLI runs with umask 077 and keeps `.run/` and `.cache/` at mode 0700: they hold
-  note text, and the box has other local accounts.
-- **`EXCLUDE` entries are globs** matched from the vault root, ignoring case on every filesystem, so `digests/` also
-  leaves out `Digests/`.
+  note text, and a box may have other local accounts.
+- **`EXCLUDE` entries are globs** matched from the vault root, ignoring case on every filesystem, so `private/` also
+  leaves out `Private/`.
 - **Doctor checks more than listed:** POST is 405, every feature route answers, Funnel on another port warns,
   `status.json` is not stale, and the tailnet URL is probed from the box.
 - **CI** runs the full lint (`make lint`) and `tests/smoke.sh`, which runs the five package tests and then the

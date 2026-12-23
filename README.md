@@ -1,6 +1,6 @@
 # lookingglass
 
-A tailnet-only web front door for a small always-on box (today: agentbox). One URL on the tailnet, with a landing page
+A tailnet-only web front door for a small always-on box. One URL on the tailnet, with a landing page
 and these features:
 
 - `/notes`: the Obsidian vault, built into a static site by Quartz.
@@ -180,26 +180,25 @@ A tree with no `.git` builds as `build 0 (unknown commit)` unless `LG_BUILD_NUMB
 `LG_BUILD_DATE` say otherwise; a malformed value fails the build. If a `.git` is there and git cannot read it (the
 checkout belongs to another account, say), the build warns and carries on as if there were none.
 
-Building on the box is for testing. The service there will run only a released binary, downloaded and verified;
-never one built in a checkout.
+Building on a box is for testing. The service runs only a released binary, downloaded and verified; never one built
+in a checkout.
 
 A merge to `main` that changes what the binary is built from makes a release, tagged `build-<N>` with the build
-number: a tarball per target, `SHA256SUMS` and its minisign signature. Nothing is published until Eddie has made the
-signing key and its public half is in `src/release-keys.pub`. [design/release.md](design/release.md) has his steps,
-the rotation, and what each job of `.github/workflows/release.yml` checks.
+number: a tarball per target, `SHA256SUMS` and its minisign signature. Releases are signed with the maintainer's key,
+whose public half is in `src/release-keys.pub`. [design/release.md](design/release.md) has the key steps, the
+rotation, and what each job of `.github/workflows/release.yml` checks.
 
-`lib/versions.sh` pins one release, and `install` (or `serve`, as it starts) downloads it into
-`.cache/release/` and checks it against the pin and against `SHA256SUMS`; `doctor` fails if it is missing or another
-build. After each release the workflow pushes a branch `release/pin-build-<N>` that moves the pin. A pull request
-from it is opened only when the box needs that build. `./lookingglass` runs that release, or an
-applied one that is newer. When the pinned one is missing and cannot be fetched, the commands that must work offline
-(`stop` above all) use an earlier build that is still in the cache.
+`lib/versions.sh` pins one release, and `install` (or `serve`, as it starts) downloads it into `.cache/release/` and
+checks it against the pin and against `SHA256SUMS`; `doctor` fails if it is missing or another build. After each
+release the workflow pushes a branch `release/pin-build-<N>` that moves the pin. A pull request from it is opened
+only when a deployment needs that build. `./lookingglass` runs that release, or an applied one that is newer. When
+the pinned one is missing and cannot be fetched, the commands that must work offline (`stop` above all) use an
+earlier build that is still in the cache.
 
 CI skips the Rust jobs only when every path a pull request changes is listed as shell-only or as documentation, and
 the smoke test only when every path is listed as Rust-only or as documentation. `scripts/ci-changes.sh` holds the
-lists, a path on none of them runs both, and `make test-changes` checks the answers. The package was started from
-[eddieland/rust-template](https://github.com/eddieland/rust-template) at commit `f0d95b7`: its lints, `clippy.toml`,
-`deny.toml`, `rustfmt.toml` and pinned toolchain.
+lists, a path on none of them runs both, and `make test-changes` checks the answers. The package was started from a
+Rust project template: its lints, `clippy.toml`, `deny.toml`, `rustfmt.toml` and pinned toolchain.
 
 ## Uninstall
 

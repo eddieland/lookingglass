@@ -10,8 +10,8 @@ ALLOWED_LOGINS=
 VAULT_PATH=~/vault
 
 # Vault paths never built into /notes: space-separated, no spaces inside an entry. Each entry is a glob matched
-# against the path from the top of VAULT_PATH, ignoring case: digests/ also excludes Digests/, but not
-# projects/digests/ (write */digests for that). Write a space in a folder name as ?, as in Daily?Notes/.
+# against the path from the top of VAULT_PATH, ignoring case: private/ also excludes Private/, but not
+# projects/private/ (write */private for that). Write a space in a folder name as ?, as in My?Notes/.
 EXCLUDE="digests/ .obsidian/ .trash/ templates/"
 
 # How the server listens: auto, unix or tcp.
@@ -52,7 +52,7 @@ STATUS_FILE=
 # alive must be running; one that runs on a schedule is judged by how its last run ended.
 SERVICES=
 
-# The status file of a separate health watch on this box (JSON: last_run, checks, post_error), for one row that says
+# The status file of a separate health watch (JSON: last_run, checks, post_error), for one row that says
 # when it last ran, how many problems it sees and whether it can send alerts. Empty: no row.
 WATCH_FILE=
 
@@ -69,7 +69,7 @@ SESSIONS_USERS=
 # on: a session of the service's own account is titled with its project folder's name (the last path segment
 # only, and only when it has the shape of a folder name), and its branch shows as "the default branch" or
 # "another branch". Anything else, or nothing: rows read "Interactive session". The names then appear in
-# /sessions/sessions.json, which every allowed login and its agents can read.
+# /sessions/sessions.json, which every allowed login can read.
 SESSIONS_NAMES=off
 # Seconds between refreshes of /sessions/sessions.json. 10 at least.
 SESSIONS_INTERVAL=15
