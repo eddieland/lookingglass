@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Rules for any agent (or person) working on lookingglass, a read-only web front door for an always-on box, served on
-its tailnet alone. [README.md](README.md) says what it does. [SPEC.md](SPEC.md) is the v1 design; read it before
-changing behaviour.
+its tailnet alone. [PRODUCT.md](PRODUCT.md) says why it exists, for whom, and what good looks like.
+[README.md](README.md) says what it does. [SPEC.md](SPEC.md) is the v1 design; read it before changing behaviour.
 
 ## Commands
 
